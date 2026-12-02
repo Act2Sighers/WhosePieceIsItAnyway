@@ -1,0 +1,169 @@
+import { deployColumns, inDeployZone } from '../core/formations';
+import { MAX_NON_KING, PIECES, type PieceId } from '../core/pieces';
+import type { Placement, Team, TeamSetup } from '../core/types';
+import { CELL, PAD, cellCenter, drawBoard, drawPiece } from './draw';
+
+export type Tool = PieceId | 'erase';
+
+/** 編成画面の状態と操作 */
+export class Editor {
+  tool: Tool = 'FU';
+  hover: { x: number; y: number } | null = null;
+  drag: { team: Team; x: number; y: number; px: number; py: number; moved: boolean } | null = null;
+
+  constructor(public setups: [TeamSetup, TeamSetup], private onChange: () => void) {}
+
+  pieceAt(x: number, y: number): { team: Team; p: Placement } | null {
+    for (const team of [0, 1] as const) {
+      const p = this.setups[team].pieces.find((q) => q.x === x && q.y === y);
+      if (p) return { team, p };
+    }
+    return null;
+  }
+
+  teamOfCell(x: number): Team | null {
+    if (inDeployZone(0, x)) return 0;
+    if (inDeployZone(1, x)) return 1;
+    return null;
+  }
+
+  nonKingCount(team: Team) {
+    return this.setups[team].pieces.filter((p) => !PIECES[p.kind].isKing).length;
+  }
+
+  setKing(team: Team, kind: PieceId) {
+    const k = this.setups[team].pieces.find((p) => PIECES[p.kind].isKing);
+    if (k) k.kind = kind;
+    else this.setups[team].pieces.push({ kind, x: deployColumns(team)[0], y: 4 });
+    this.onChange();
+  }
+
+  kingOf(team: Team): PieceId {
+    return this.setups[team].pieces.find((p) => PIECES[p.kind].isKing)?.kind ?? 'OU';
+  }
+
+  /** クリック（ドラッグなし）でのツール適用 */
+  applyTool(x: number, y: number) {
+    const team = this.teamOfCell(x);
+    if (team === null) return;
+    const hit = this.pieceAt(x, y);
+    if (this.tool === 'erase') {
+      if (hit && !PIECES[hit.p.kind].isKing) this.remove(x, y);
+      return;
+    }
+    if (hit && PIECES[hit.p.kind].isKing) return; // 王駒は置き換えない
+    if (hit) {
+      hit.p.kind = this.tool;
+    } else {
+      if (this.nonKingCount(team) >= MAX_NON_KING) return;
+      this.setups[team].pieces.push({ kind: this.tool, x, y });
+    }
+    this.onChange();
+  }
+
+  remove(x: number, y: number) {
+    const hit = this.pieceAt(x, y);
+    if (!hit || PIECES[hit.p.kind].isKing) return;
+    const arr = this.setups[hit.team].pieces;
+    arr.splice(arr.indexOf(hit.p), 1);
+    this.onChange();
+  }
+
+  /** 同じ陣営内で駒を移動（移動先に駒があれば入れ替え） */
+  moveOrSwap(fx: number, fy: number, tx: number, ty: number) {
+    const from = this.pieceAt(fx, fy);
+    if (!from || this.teamOfCell(tx) !== from.team) return;
+    const to = this.pieceAt(tx, ty);
+    if (to) {
+      to.p.x = fx;
+      to.p.y = fy;
+    }
+    from.p.x = tx;
+    from.p.y = ty;
+    this.onChange();
+  }
+
+  render(ctx: CanvasRenderingContext2D) {
+    drawBoard(ctx, { zones: true });
+    const h = this.hover;
+    if (h && this.teamOfCell(h.x) !== null) {
+      ctx.fillStyle = 'rgba(255,255,255,0.28)';
+      ctx.fillRect(PAD + h.x * CELL, PAD + h.y * CELL, CELL, CELL);
+    }
+    for (const team of [0, 1] as const) {
+      for (const p of this.setups[team].pieces) {
+        if (this.drag?.moved && this.drag.x === p.x && this.drag.y === p.y) continue;
+        const [cx, cy] = cellCenter(p.x, p.y);
+        drawPiece(ctx, p.kind, team, cx, cy, CELL * 0.9);
+        if (PIECES[p.kind].isKing) {
+          ctx.fillStyle = '#f2d36b';
+          ctx.font = 'bold 11px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('王', cx + CELL * 0.36, cy - CELL * 0.33);
+        }
+      }
+    }
+    if (this.drag?.moved) {
+      const hit = this.pieceAt(this.drag.x, this.drag.y);
+      if (hit) {
+        ctx.globalAlpha = 0.85;
+        drawPiece(ctx, hit.p.kind, hit.team, this.drag.px, this.drag.py, CELL * 0.95);
+        ctx.globalAlpha = 1;
+      }
+    }
+  }
+}
+
+/** 駒の動き方の図（前方 = 右）を描く */
+export function drawMoveDiagram(ctx: CanvasRenderingContext2D, kind: PieceId, px: number) {
+  const def = PIECES[kind];
+  const n = 5, c = px / n, mid = 2;
+  ctx.fillStyle = '#e9d3a3';
+  ctx.fillRect(0, 0, px, px);
+  ctx.strokeStyle = '#8a6a35';
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= n; i++) {
+    ctx.beginPath(); ctx.moveTo(i * c, 0); ctx.lineTo(i * c, px); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, i * c); ctx.lineTo(px, i * c); ctx.stroke();
+  }
+  const center = (f: number, s: number): [number, number] => [(mid + f + 0.5) * c, (mid + s + 0.5) * c];
+
+  // 突進方向：線と矢印
+  ctx.strokeStyle = '#2f6fd6';
+  ctx.fillStyle = '#2f6fd6';
+  ctx.lineWidth = 3;
+  for (const [f, s] of def.slides) {
+    const [x0, y0] = center(0, 0);
+    const [x1, y1] = center(f * 2.3, s * 2.3);
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+    const ang = Math.atan2(y1 - y0, x1 - x0);
+    ctx.beginPath();
+    ctx.moveTo(x1 + Math.cos(ang) * 6, y1 + Math.sin(ang) * 6);
+    ctx.lineTo(x1 + Math.cos(ang + 2.5) * 8, y1 + Math.sin(ang + 2.5) * 8);
+    ctx.lineTo(x1 + Math.cos(ang - 2.5) * 8, y1 + Math.sin(ang - 2.5) * 8);
+    ctx.fill();
+  }
+  // 1マス型：塗りの丸
+  ctx.fillStyle = '#1d8a3a';
+  for (const [f, s] of def.steps) {
+    const [x, y] = center(f, s);
+    ctx.beginPath(); ctx.arc(x, y, c * 0.22, 0, Math.PI * 2); ctx.fill();
+  }
+  // 初回2マス：白抜きの丸
+  if (def.pawnDouble) {
+    const [x, y] = center(2, 0);
+    ctx.strokeStyle = '#1d8a3a';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, y, c * 0.22, 0, Math.PI * 2); ctx.stroke();
+  }
+  // 攻撃専用：×
+  ctx.strokeStyle = '#c0261c';
+  ctx.lineWidth = 3;
+  for (const [f, s] of def.extraAttacks) {
+    const [x, y] = center(f, s);
+    const r = c * 0.2;
+    ctx.beginPath(); ctx.moveTo(x - r, y - r); ctx.lineTo(x + r, y + r); ctx.moveTo(x + r, y - r); ctx.lineTo(x - r, y + r); ctx.stroke();
+  }
+  const [cx, cy] = center(0, 0);
+  drawPiece(ctx, kind, 0, cx, cy, c * 0.95);
+}

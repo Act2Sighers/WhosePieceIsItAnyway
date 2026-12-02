@@ -1,0 +1,324 @@
+import { Battle, SIM_DT } from './core/battle';
+import { PRESETS, makePreset, validateSetup, type PresetId } from './core/formations';
+import { KING_IDS, MAX_NON_KING, PALETTE_GROUPS, PIECES, slideMultiplier, type PieceId } from './core/pieces';
+import { Rng, randomSeed } from './core/rng';
+import type { Team, TeamSetup } from './core/types';
+import { BattleView, type LogEntry } from './ui/battleView';
+import { CANVAS_PX, CELL, PAD, drawPiece, hpColor, setupCanvas } from './ui/draw';
+import { Editor, drawMoveDiagram, type Tool } from './ui/editor';
+
+const STORAGE_KEY = 'wpiia.setups.v1';
+const $ = <T extends HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
+
+// ---------------- 状態 ----------------
+type Mode = 'editor' | 'battle';
+let mode: Mode = 'editor';
+let battle: Battle | null = null;
+let view: BattleView | null = null;
+let running = false;
+let speed = 1;
+let acc = 0;
+let viewClock = 0;
+let battleSetups: [TeamSetup, TeamSetup] | null = null;
+
+function loadSetups(): [TeamSetup, TeamSetup] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const s = JSON.parse(raw) as [TeamSetup, TeamSetup];
+      if (!validateSetup(0, s[0]) && !validateSetup(1, s[1])) return s;
+    }
+  } catch { /* 壊れた保存データは無視 */ }
+  const rng = new Rng(randomSeed());
+  return [makePreset('shogi', 0, rng), makePreset('chessBlack', 1, rng)];
+}
+
+const editor = new Editor(loadSetups(), () => {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(editor.setups));
+  refreshPanels();
+});
+
+// ---------------- キャンバス ----------------
+const canvas = $<HTMLCanvasElement>('#board');
+const ctx = setupCanvas(canvas, CANVAS_PX, CANVAS_PX);
+const tooltip = $<HTMLDivElement>('#tooltip');
+
+function canvasPoint(ev: MouseEvent): [number, number] {
+  const r = canvas.getBoundingClientRect();
+  return [((ev.clientX - r.left) / r.width) * CANVAS_PX, ((ev.clientY - r.top) / r.height) * CANVAS_PX];
+}
+function cellOf(px: number, py: number): { x: number; y: number } | null {
+  const x = Math.floor((px - PAD) / CELL), y = Math.floor((py - PAD) / CELL);
+  return x >= 0 && y >= 0 && x < 9 && y < 9 ? { x, y } : null;
+}
+
+canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
+canvas.addEventListener('mousedown', (ev) => {
+  if (mode !== 'editor') return;
+  const [px, py] = canvasPoint(ev);
+  const c = cellOf(px, py);
+  if (!c) return;
+  if (ev.button === 2) {
+    editor.remove(c.x, c.y);
+    return;
+  }
+  const hit = editor.pieceAt(c.x, c.y);
+  if (hit) editor.drag = { team: hit.team, x: c.x, y: c.y, px, py, moved: false };
+  else editor.applyTool(c.x, c.y);
+});
+window.addEventListener('mousemove', (ev) => {
+  const [px, py] = canvasPoint(ev);
+  const c = cellOf(px, py);
+  if (mode === 'editor') {
+    editor.hover = c;
+    const d = editor.drag;
+    if (d) {
+      if (!c || c.x !== d.x || c.y !== d.y) d.moved = true;
+      d.px = px;
+      d.py = py;
+    }
+    const hit = c && editor.pieceAt(c.x, c.y);
+    if (hit) showInfo(hit.p.kind);
+  } else if (view && battle) {
+    const inside = px >= 0 && py >= 0 && px <= CANVAS_PX && py <= CANVAS_PX;
+    const u = inside ? view.unitAtPixel(px, py, viewClock) : null;
+    view.hoverUid = u?.uid ?? null;
+    if (u) {
+      const d = PIECES[u.kind];
+      tooltip.innerHTML =
+        `<b style="color:${u.team === 0 ? '#79a6f0' : '#f08181'}">${u.team === 0 ? '左' : '右'}の${d.name}</b>` +
+        (u.stats.originalKind !== u.kind ? `（元：${PIECES[u.stats.originalKind].name}）` : '') +
+        `<br>HP ${u.hp} / ${u.maxHp}　攻撃 ${d.slides.length ? d.atk : d.stepAtk}　間隔 ${d.interval}s` +
+        `<br>与ダメージ ${u.stats.damageDealt}　撃破 ${u.stats.kills}`;
+      tooltip.classList.remove('hidden');
+      const r = canvas.getBoundingClientRect();
+      tooltip.style.left = `${ev.clientX - r.left + 14}px`;
+      tooltip.style.top = `${ev.clientY - r.top + 14}px`;
+    } else tooltip.classList.add('hidden');
+  }
+});
+window.addEventListener('mouseup', (ev) => {
+  const d = editor.drag;
+  if (mode !== 'editor' || !d) return;
+  editor.drag = null;
+  const [px, py] = canvasPoint(ev);
+  const c = cellOf(px, py);
+  if (!d.moved) editor.applyTool(d.x, d.y);
+  else if (c) editor.moveOrSwap(d.x, d.y, c.x, c.y);
+});
+
+// ---------------- 左右パネル ----------------
+const panels = [0, 1].map((t) => $<HTMLElement>(`.team-panel[data-team="${t}"]`));
+
+panels.forEach((panel, i) => {
+  const team = i as Team;
+  const kingSel = $<HTMLSelectElement>('.king-select', panel);
+  for (const k of KING_IDS) kingSel.add(new Option(PIECES[k].name, k));
+  kingSel.addEventListener('change', () => editor.setKing(team, kingSel.value as PieceId));
+
+  const presetSel = $<HTMLSelectElement>('.preset-select', panel);
+  for (const p of PRESETS) presetSel.add(new Option(p.label, p.id));
+  presetSel.value = team === 0 ? 'shogi' : 'chessBlack';
+  $<HTMLButtonElement>('.preset-apply', panel).addEventListener('click', () => {
+    const id = presetSel.value as PresetId;
+    const keepKing = id === 'random' ? undefined : editor.kingOf(team);
+    // チェス風プリセットで王駒が玉将のままなら、その色のキングにする
+    let king = keepKing;
+    if (id === 'chessBlack' && king === 'OU') king = 'BK';
+    if (id === 'chessWhite' && king === 'OU') king = 'WK';
+    if (id === 'shogi' && king !== 'OU') king = 'OU';
+    editor.setups[team] = makePreset(id, team, new Rng(randomSeed()), king);
+    editor.setKing(team, editor.kingOf(team));
+  });
+});
+
+function refreshPanels() {
+  panels.forEach((panel, i) => {
+    const team = i as Team;
+    $<HTMLSelectElement>('.king-select', panel).value = editor.kingOf(team);
+    $<HTMLElement>('.count', panel).textContent = `王駒以外：${editor.nonKingCount(team)} / ${MAX_NON_KING}`;
+    $<HTMLElement>('.error', panel).textContent = validateSetup(team, editor.setups[team]) ?? '';
+  });
+}
+
+// ---------------- パレット・駒情報 ----------------
+const palette = $<HTMLDivElement>('#palette');
+const toolButtons = new Map<Tool, HTMLButtonElement>();
+
+function selectTool(t: Tool) {
+  editor.tool = t;
+  toolButtons.forEach((b, k) => b.classList.toggle('active', k === t));
+  if (t !== 'erase') showInfo(t);
+}
+
+for (const g of PALETTE_GROUPS) {
+  const row = document.createElement('div');
+  row.className = 'group';
+  row.innerHTML = `<span class="group-label">${g.label}</span>`;
+  for (const id of g.ids) {
+    const b = document.createElement('button');
+    b.className = 'piece';
+    const c = document.createElement('canvas');
+    const cx = setupCanvas(c, 30, 30);
+    drawPiece(cx, id, 0, 15, 15, 28);
+    b.append(c, document.createTextNode(PIECES[id].name.replace(/^(黒|白)の/, '')));
+    b.title = PIECES[id].name;
+    b.addEventListener('click', () => selectTool(id));
+    b.addEventListener('mouseenter', () => showInfo(id));
+    toolButtons.set(id, b);
+    row.append(b);
+  }
+  palette.append(row);
+}
+{
+  const row = document.createElement('div');
+  row.className = 'group';
+  row.innerHTML = '<span class="group-label">その他</span>';
+  const b = document.createElement('button');
+  b.textContent = '消しゴム';
+  b.addEventListener('click', () => selectTool('erase'));
+  toolButtons.set('erase', b);
+  row.append(b);
+  palette.append(row);
+}
+
+const info = $<HTMLDivElement>('#piece-info');
+let infoKind: PieceId | null = null;
+function showInfo(kind: PieceId) {
+  if (infoKind === kind) return;
+  infoKind = kind;
+  const d = PIECES[kind];
+  const c = document.createElement('canvas');
+  drawMoveDiagram(setupCanvas(c, 130, 130), kind, 130);
+  const promo = d.promoteTo ? d.promoteTo.map((p) => PIECES[p].name.replace(/^(黒|白)の/, '')).join('／') : '—';
+  const atk = d.slides.length
+    ? `${d.atk}（突進1マス）〜${Math.round(d.atk * slideMultiplier(8))}（8マス）`
+    : String(d.stepAtk);
+  const t = document.createElement('div');
+  t.innerHTML = `<b>${d.name}</b><table>
+    <tr><td>HP</td><td>${d.hp}</td></tr>
+    <tr><td>攻撃力</td><td>${atk}</td></tr>
+    <tr><td>行動間隔</td><td>${d.interval}秒</td></tr>
+    <tr><td>成り</td><td>${promo}</td></tr></table>
+    <div class="legend">右が前方／●1マス移動 ○初回のみ<br>→突進 ×攻撃のみ</div>`;
+  info.replaceChildren(c, t);
+}
+
+// ---------------- 戦闘 ----------------
+const logEl = $<HTMLOListElement>('#log');
+function addLog(e: LogEntry) {
+  const li = document.createElement('li');
+  li.innerHTML = `<span class="t">${e.time.toFixed(1)}s</span><span class="${e.cls}">${e.text}</span>`;
+  logEl.prepend(li);
+  while (logEl.children.length > 200) logEl.lastChild!.remove();
+}
+
+function setMode(m: Mode) {
+  mode = m;
+  document.body.className = `mode-${m}`;
+  tooltip.classList.add('hidden');
+}
+
+function startBattle(setups: [TeamSetup, TeamSetup]) {
+  battleSetups = structuredClone(setups);
+  battle = new Battle(setups[0], setups[1], randomSeed());
+  view = new BattleView(battle, addLog);
+  logEl.replaceChildren();
+  acc = 0;
+  viewClock = 0;
+  running = true;
+  $<HTMLButtonElement>('#pause').textContent = '一時停止';
+  setMode('battle');
+  renderRosters();
+}
+
+$<HTMLButtonElement>('#start').addEventListener('click', () => {
+  for (const t of [0, 1] as const) {
+    const err = validateSetup(t, editor.setups[t]);
+    if (err) {
+      alert(`${t === 0 ? '左' : '右'}チーム：${err}`);
+      return;
+    }
+  }
+  startBattle(editor.setups);
+});
+$<HTMLButtonElement>('#pause').addEventListener('click', (ev) => {
+  running = !running;
+  (ev.target as HTMLButtonElement).textContent = running ? '一時停止' : '再開';
+});
+$<HTMLButtonElement>('#rematch').addEventListener('click', () => battleSetups && startBattle(battleSetups));
+$<HTMLButtonElement>('#back').addEventListener('click', () => {
+  battle = null;
+  view = null;
+  setMode('editor');
+});
+document.querySelectorAll<HTMLButtonElement>('.speed button').forEach((b) =>
+  b.addEventListener('click', () => {
+    speed = Number(b.dataset.speed);
+    document.querySelectorAll('.speed button').forEach((x) => x.classList.toggle('active', x === b));
+  }),
+);
+
+function renderRosters() {
+  if (!battle) return;
+  panels.forEach((panel, i) => {
+    const roster = $<HTMLElement>('.roster', panel);
+    const units = battle!.units.filter((u) => u.team === i);
+    if (roster.children.length !== units.length) {
+      roster.replaceChildren(...units.map(() => {
+        const row = document.createElement('div');
+        row.innerHTML = '<span class="name"></span><div class="bar"><div></div></div>';
+        return row;
+      }));
+    }
+    units.forEach((u, k) => {
+      const row = roster.children[k] as HTMLElement;
+      row.className = `unit${u.alive ? '' : ' dead'}${PIECES[u.kind].isKing ? ' king' : ''}`;
+      (row.children[0] as HTMLElement).textContent = PIECES[u.kind].name;
+      const bar = row.children[1].firstElementChild as HTMLElement;
+      const r = u.hp / u.maxHp;
+      bar.style.width = `${r * 100}%`;
+      bar.style.background = hpColor(r);
+    });
+  });
+  const st = $<HTMLElement>('#status');
+  st.textContent = `${battle.time.toFixed(1)}秒　残り 左${battle.alive(0).length}／右${battle.alive(1).length}`;
+}
+
+// ---------------- メインループ ----------------
+let last = performance.now();
+let rosterTimer = 0;
+function frame(now: number) {
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  if (mode === 'editor') {
+    editor.render(ctx);
+  } else if (battle && view) {
+    if (running) {
+      if (!battle.result) {
+        acc += dt * speed;
+        let n = 0;
+        while (acc >= SIM_DT && n++ < 2000 && !battle.result) {
+          battle.step();
+          acc -= SIM_DT;
+        }
+        view.consume(battle.drainEvents());
+        viewClock = battle.time;
+      } else {
+        viewClock += dt * speed;
+      }
+    }
+    view.render(ctx, viewClock);
+    rosterTimer += dt;
+    if (rosterTimer > 0.15) {
+      rosterTimer = 0;
+      renderRosters();
+    }
+  }
+  requestAnimationFrame(frame);
+}
+
+setMode('editor');
+refreshPanels();
+selectTool('FU');
+requestAnimationFrame(frame);

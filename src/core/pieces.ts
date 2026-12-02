@@ -1,0 +1,177 @@
+// 駒の定義データ。数値調整は基本的にこのファイルだけで完結するようにしている。
+//
+// ベクトルは [前方, 横] のローカル座標。
+//   前方 = 敵陣方向（左チームなら画面右、右チームなら画面左）
+//   横   = 画面の上下（全駒が左右対称なので符号は区別しない）
+
+export type Vec = readonly [number, number];
+
+export type PieceId =
+  // 将棋
+  | 'FU' | 'KY' | 'KE' | 'GI' | 'KI' | 'OU' | 'HI' | 'KA'
+  | 'TO' | 'NY' | 'NK' | 'NG' | 'RY' | 'UM'
+  // チェス（黒）
+  | 'BP' | 'BN' | 'BR' | 'BB' | 'BQ' | 'BK'
+  // チェス（白）
+  | 'WP' | 'WN' | 'WR' | 'WB' | 'WQ' | 'WK';
+
+export type Family = 'shogi' | 'chess';
+
+export interface PieceDef {
+  id: PieceId;
+  /** 正式名称（UI表示用） */
+  name: string;
+  /** 盤上に描く1文字 */
+  glyph: string;
+  family: Family;
+  /** チェス駒の色（将棋駒は undefined） */
+  color?: 'black' | 'white';
+  /** 成り駒かどうか（表示色の切り替え用） */
+  promoted?: boolean;
+
+  /** 1マス型の移動先（移動先に敵がいれば攻撃に変わる）。桂馬・ナイトの跳躍もここに入れる */
+  steps: Vec[];
+  /** 突進型の移動方向（任意マス数） */
+  slides: Vec[];
+  /** 攻撃専用マス（歩兵・香車・ポーンの前斜め） */
+  extraAttacks: Vec[];
+  /** 最初の移動に限り前方2マス進める */
+  pawnDouble?: boolean;
+
+  /** 成り先（複数ならランダム） */
+  promoteTo?: PieceId[];
+  /** 成り区域の列数（敵陣側の奥から数える） */
+  promoZone?: number;
+
+  isKing?: boolean;
+
+  hp: number;
+  /** 突進攻撃の基準攻撃力（1マス突進時のダメージ） */
+  atk: number;
+  /** 1マス型の攻撃・攻撃専用マスへの攻撃の攻撃力 */
+  stepAtk: number;
+  /** 行動間隔（秒） */
+  interval: number;
+  /** AIが用いる駒の価値 */
+  value: number;
+}
+
+// ---- 移動パターン ----
+const F: Vec = [1, 0];
+const ORTHO: Vec[] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const DIAG: Vec[] = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+const ALL8: Vec[] = [...ORTHO, ...DIAG];
+const GOLD: Vec[] = [[1, 0], [1, 1], [1, -1], [0, 1], [0, -1], [-1, 0]];
+const SILVER: Vec[] = [[1, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+const FWD_DIAG: Vec[] = [[1, 1], [1, -1]];
+const KEIMA: Vec[] = [[2, 1], [2, -1]];
+const KNIGHT: Vec[] = [[2, 1], [2, -1], [-2, 1], [-2, -1], [1, 2], [1, -2], [-1, 2], [-1, -2]];
+
+// ---- 数値テンプレート ----
+const S_PAWN = { hp: 70, atk: 10, stepAtk: 10, interval: 1.0, value: 10 };
+const S_LANCE = { hp: 80, atk: 12, stepAtk: 10, interval: 1.2, value: 15 };
+const S_KEIMA = { hp: 80, atk: 16, stepAtk: 16, interval: 1.1, value: 15 };
+const S_KNIGHT = { hp: 90, atk: 17, stepAtk: 17, interval: 1.1, value: 18 };
+const S_SILVER = { hp: 90, atk: 13, stepAtk: 13, interval: 1.0, value: 22 };
+const S_GOLD = { hp: 100, atk: 13, stepAtk: 13, interval: 1.0, value: 24 };
+const S_ROOK = { hp: 120, atk: 14, stepAtk: 14, interval: 1.25, value: 35 };
+const S_BISHOP = { hp: 110, atk: 14, stepAtk: 14, interval: 1.25, value: 33 };
+const S_QUEEN = { hp: 140, atk: 17, stepAtk: 17, interval: 1.3, value: 45 };
+const S_KING = { hp: 240, atk: 14, stepAtk: 14, interval: 1.0, value: 100 };
+const S_DRAGON = { hp: 130, atk: 15, stepAtk: 16, interval: 1.25, value: 45 };
+const S_HORSE = { hp: 120, atk: 15, stepAtk: 16, interval: 1.25, value: 43 };
+
+const SHOGI_ZONE = 3;
+const CHESS_ZONE = 1;
+
+const none: Vec[] = [];
+
+function shogi(
+  id: PieceId, name: string, glyph: string,
+  move: Pick<PieceDef, 'steps' | 'slides' | 'extraAttacks'> & Partial<PieceDef>,
+  stats: typeof S_PAWN,
+): PieceDef {
+  return { id, name, glyph, family: 'shogi', ...stats, ...move };
+}
+
+function chessPair(
+  base: 'P' | 'N' | 'R' | 'B' | 'Q' | 'K', name: string, glyph: string,
+  move: Pick<PieceDef, 'steps' | 'slides' | 'extraAttacks'> & Partial<PieceDef>,
+  stats: typeof S_PAWN,
+): PieceDef[] {
+  return (['B', 'W'] as const).map((c) => {
+    const id = (c + base) as PieceId;
+    const def: PieceDef = {
+      id,
+      name: `${c === 'B' ? '黒' : '白'}の${name}`,
+      glyph,
+      family: 'chess',
+      color: c === 'B' ? 'black' : 'white',
+      ...stats,
+      ...move,
+    };
+    if (base === 'P') {
+      def.promoteTo = (['N', 'R', 'B', 'Q'] as const).map((b) => (c + b) as PieceId);
+      def.promoZone = CHESS_ZONE;
+    }
+    return def;
+  });
+}
+
+const list: PieceDef[] = [
+  shogi('FU', '歩兵', '歩', { steps: [F], slides: none, extraAttacks: FWD_DIAG, pawnDouble: true, promoteTo: ['TO'], promoZone: SHOGI_ZONE }, S_PAWN),
+  shogi('KY', '香車', '香', { steps: none, slides: [F], extraAttacks: FWD_DIAG, promoteTo: ['NY'], promoZone: SHOGI_ZONE }, S_LANCE),
+  shogi('KE', '桂馬', '桂', { steps: KEIMA, slides: none, extraAttacks: none, promoteTo: ['NK'], promoZone: SHOGI_ZONE }, S_KEIMA),
+  shogi('GI', '銀将', '銀', { steps: SILVER, slides: none, extraAttacks: none, promoteTo: ['NG'], promoZone: SHOGI_ZONE }, S_SILVER),
+  shogi('KI', '金将', '金', { steps: GOLD, slides: none, extraAttacks: none }, S_GOLD),
+  shogi('OU', '玉将', '玉', { steps: ALL8, slides: none, extraAttacks: none, isKing: true }, S_KING),
+  shogi('HI', '飛車', '飛', { steps: none, slides: ORTHO, extraAttacks: none, promoteTo: ['RY'], promoZone: SHOGI_ZONE }, S_ROOK),
+  shogi('KA', '角行', '角', { steps: none, slides: DIAG, extraAttacks: none, promoteTo: ['UM'], promoZone: SHOGI_ZONE }, S_BISHOP),
+  shogi('TO', 'と金', 'と', { steps: GOLD, slides: none, extraAttacks: none, promoted: true }, { ...S_PAWN, stepAtk: 11, value: 20 }),
+  shogi('NY', '成香', '杏', { steps: GOLD, slides: none, extraAttacks: none, promoted: true }, { ...S_LANCE, stepAtk: 12, interval: 1.0, value: 20 }),
+  shogi('NK', '成桂', '圭', { steps: GOLD, slides: none, extraAttacks: none, promoted: true }, { ...S_KEIMA, stepAtk: 14, interval: 1.0, value: 20 }),
+  shogi('NG', '成銀', '全', { steps: GOLD, slides: none, extraAttacks: none, promoted: true }, { ...S_SILVER, value: 23 }),
+  shogi('RY', '龍王', '龍', { steps: DIAG, slides: ORTHO, extraAttacks: none, promoted: true }, S_DRAGON),
+  shogi('UM', '龍馬', '馬', { steps: ORTHO, slides: DIAG, extraAttacks: none, promoted: true }, S_HORSE),
+  ...chessPair('P', 'ポーン', '♟', { steps: [F], slides: none, extraAttacks: FWD_DIAG, pawnDouble: true }, S_PAWN),
+  ...chessPair('N', 'ナイト', '♞', { steps: KNIGHT, slides: none, extraAttacks: none }, S_KNIGHT),
+  ...chessPair('R', 'ルーク', '♜', { steps: none, slides: ORTHO, extraAttacks: none }, S_ROOK),
+  ...chessPair('B', 'ビショップ', '♝', { steps: none, slides: DIAG, extraAttacks: none }, S_BISHOP),
+  ...chessPair('Q', 'クイーン', '♛', { steps: none, slides: ALL8, extraAttacks: none }, S_QUEEN),
+  ...chessPair('K', 'キング', '♚', { steps: ALL8, slides: none, extraAttacks: none, isKing: true }, S_KING),
+];
+
+export const PIECES: Record<PieceId, PieceDef> = Object.fromEntries(list.map((d) => [d.id, d])) as Record<PieceId, PieceDef>;
+
+export const KING_IDS: PieceId[] = ['OU', 'BK', 'WK'];
+
+/** 編成画面で配置できる王駒以外の駒 */
+export const PALETTE_GROUPS: { label: string; ids: PieceId[] }[] = [
+  { label: '将棋', ids: ['FU', 'KY', 'KE', 'GI', 'KI', 'HI', 'KA'] },
+  { label: 'チェス（黒）', ids: ['BP', 'BN', 'BR', 'BB', 'BQ'] },
+  { label: 'チェス（白）', ids: ['WP', 'WN', 'WR', 'WB', 'WQ'] },
+];
+
+export const PLACEABLE_IDS: PieceId[] = PALETTE_GROUPS.flatMap((g) => g.ids);
+
+// ---- ルール定数 ----
+export const BOARD_SIZE = 9;
+/** 各陣営の配置可能列数 */
+export const DEPLOY_COLS = 2;
+/** 王駒以外の最大配置数 */
+export const MAX_NON_KING = 17;
+/** 突進移動1マスあたりの硬直（秒） */
+export const STIFF_PER_SQUARE = 0.12;
+/** 待機時のクールダウン（行動間隔に対する倍率） */
+export const WAIT_FACTOR = 0.5;
+/** 試合の制限時間（秒、ゲーム内時間） */
+export const TIME_LIMIT = 180;
+/** 開始時の行動タイミングのばらつき（秒） */
+export const START_JITTER = 0.5;
+/** ダメージの乱数幅（±） */
+export const DAMAGE_SPREAD = 0.1;
+
+/** 突進攻撃のダメージ倍率。n = 攻撃前に移動したマス数（0 は隣接への「突き」） */
+export function slideMultiplier(n: number): number {
+  return n === 0 ? 0.75 : 0.6 + 0.4 * n;
+}

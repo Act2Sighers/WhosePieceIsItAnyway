@@ -1,0 +1,95 @@
+import { BOARD_SIZE, PIECES, slideMultiplier, type PieceDef, type Vec } from './pieces';
+import type { Action, Team, Unit } from './types';
+
+export interface BoardLike {
+  at(x: number, y: number): Unit | null;
+}
+
+/** 左チームは +x、右チームは -x が前方 */
+export function forwardSign(team: Team): number {
+  return team === 0 ? 1 : -1;
+}
+
+export function toWorld(v: Vec, team: Team): [number, number] {
+  return [v[0] * forwardSign(team), v[1]];
+}
+
+export function inBounds(x: number, y: number): boolean {
+  return x >= 0 && y >= 0 && x < BOARD_SIZE && y < BOARD_SIZE;
+}
+
+export function defOf(u: Unit): PieceDef {
+  return PIECES[u.kind];
+}
+
+/** 成り区域に入っているか */
+export function inPromoZone(def: PieceDef, team: Team, x: number): boolean {
+  if (!def.promoteTo || !def.promoZone) return false;
+  return team === 0 ? x >= BOARD_SIZE - def.promoZone : x <= def.promoZone - 1;
+}
+
+export function slideDamage(def: PieceDef, dist: number): number {
+  return def.atk * slideMultiplier(dist);
+}
+
+/** 盤面上で駒 u が取りうる全行動（待機を含む） */
+export function generateActions(board: BoardLike, u: Unit): Action[] {
+  const def = defOf(u);
+  const out: Action[] = [{ kind: 'wait' }];
+  const occupantIs = (x: number, y: number) => {
+    const o = board.at(x, y);
+    if (!o) return 'empty' as const;
+    return o.team === u.team ? ('ally' as const) : ('enemy' as const);
+  };
+
+  // 1マス型（跳躍含む）
+  for (const v of def.steps) {
+    const [dx, dy] = toWorld(v, u.team);
+    const x = u.x + dx, y = u.y + dy;
+    if (!inBounds(x, y)) continue;
+    const occ = occupantIs(x, y);
+    if (occ === 'empty') out.push({ kind: 'move', x, y, dist: 0, slide: false });
+    else if (occ === 'enemy') out.push({ kind: 'attack', mode: 'step', target: board.at(x, y)!, endX: u.x, endY: u.y, dist: 0 });
+  }
+
+  // 攻撃専用マス
+  for (const v of def.extraAttacks) {
+    const [dx, dy] = toWorld(v, u.team);
+    const x = u.x + dx, y = u.y + dy;
+    if (inBounds(x, y) && occupantIs(x, y) === 'enemy') {
+      out.push({ kind: 'attack', mode: 'extra', target: board.at(x, y)!, endX: u.x, endY: u.y, dist: 0 });
+    }
+  }
+
+  // 初回の2マス前進（移動のみ）
+  if (def.pawnDouble && !u.hasMoved) {
+    const [dx] = toWorld([1, 0], u.team);
+    const x1 = u.x + dx, x2 = u.x + 2 * dx;
+    if (inBounds(x2, u.y) && occupantIs(x1, u.y) === 'empty' && occupantIs(x2, u.y) === 'empty') {
+      out.push({ kind: 'move', x: x2, y: u.y, dist: 0, slide: false });
+    }
+  }
+
+  // 突進型
+  for (const v of def.slides) {
+    const [dx, dy] = toWorld(v, u.team);
+    for (let k = 1; ; k++) {
+      const x = u.x + dx * k, y = u.y + dy * k;
+      if (!inBounds(x, y)) break;
+      const occ = occupantIs(x, y);
+      if (occ === 'empty') {
+        out.push({ kind: 'move', x, y, dist: k, slide: true });
+        continue;
+      }
+      if (occ === 'enemy') {
+        out.push({
+          kind: 'attack', mode: 'slide', target: board.at(x, y)!,
+          endX: u.x + dx * (k - 1), endY: u.y + dy * (k - 1), dist: k - 1,
+        });
+      }
+      break;
+    }
+  }
+
+  return out;
+}
