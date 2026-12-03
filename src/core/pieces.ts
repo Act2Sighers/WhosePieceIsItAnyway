@@ -70,6 +70,8 @@ const KEIMA: Vec[] = [[2, 1], [2, -1]];
 const KNIGHT: Vec[] = [[2, 1], [2, -1], [-2, 1], [-2, -1], [1, 2], [1, -2], [-1, 2], [-1, -2]];
 const ELEPHANT: Vec[] = [[2, 2], [2, -2], [-2, 2], [-2, -2]];
 const ORTHO2: Vec[] = [[2, 0], [-2, 0], [0, 2], [0, -2]];
+/** ガジャ：8方向ちょうど2マス（跳躍） */
+const GAJA: Vec[] = [...ORTHO2, ...ELEPHANT];
 
 // ---- 数値テンプレート ----
 const S_PAWN = { hp: 70, atk: 10, stepAtk: 10, interval: 1.0, value: 10 };
@@ -84,8 +86,8 @@ const S_QUEEN = { hp: 140, atk: 17, stepAtk: 17, interval: 1.3, value: 45 };
 const S_KING = { hp: 240, atk: 14, stepAtk: 14, interval: 1.0, value: 100 };
 const S_DRAGON = { hp: 130, atk: 15, stepAtk: 16, interval: 1.25, value: 45 };
 const S_HORSE = { hp: 120, atk: 15, stepAtk: 16, interval: 1.25, value: 43 };
-const S_GAJA = { hp: 90, atk: 14, stepAtk: 14, interval: 1.1, value: 22 };
-const S_MANTRI = { hp: 90, atk: 13, stepAtk: 13, interval: 1.0, value: 24 };
+const S_GAJA = { hp: 140, atk: 20, stepAtk: 20, interval: 1.1, value: 22 };
+const S_MANTRI = { hp: 105, atk: 15, stepAtk: 15, interval: 1.0, value: 20 };
 
 const SHOGI_ZONE = 3;
 const CHESS_ZONE = 1;
@@ -154,13 +156,12 @@ const list: PieceDef[] = [
   ...chessPair('B', 'ビショップ', '♝', { steps: none, slides: DIAG, extraAttacks: none }, S_BISHOP),
   ...chessPair('Q', 'クイーン', '♛', { steps: none, slides: ALL8, extraAttacks: none }, S_QUEEN),
   ...chessPair('K', 'キング', '♚', { steps: ALL8, slides: none, extraAttacks: none, isKing: true }, S_KING),
-  chaturanga('CP', 'パダーティ', '兵', { steps: [F], slides: none, extraAttacks: FWD_DIAG, pawnDouble: true, promoteTo: ['CM'], promoZone: CHATURANGA_ZONE }, S_PAWN),
+  chaturanga('CP', 'パダーティ', '兵', { steps: [F], slides: none, extraAttacks: FWD_DIAG, pawnDouble: true, promoteTo: ['CG', 'CA', 'CR', 'CM'], promoZone: CHATURANGA_ZONE }, S_PAWN),
   chaturanga('CA', 'アシュヴァ', '馬', { steps: KNIGHT, slides: none, extraAttacks: none }, S_KNIGHT),
-  // ガジャ：斜め2マスの跳躍＋前後左右1マス
-  chaturanga('CG', 'ガジャ', '象', { steps: [...ELEPHANT, ...ORTHO], slides: none, extraAttacks: none }, S_GAJA),
+  // ガジャ：前後左右・斜めのちょうど2マス先へ跳躍
+  chaturanga('CG', 'ガジャ', '象', { steps: GAJA, slides: none, extraAttacks: none }, S_GAJA),
   chaturanga('CR', 'ラタ', '船', { steps: none, slides: ORTHO, extraAttacks: none }, S_ROOK),
-  // マントリ：前後左右2マスの跳躍＋斜め1マス
-  chaturanga('CM', 'マントリ', '臣', { steps: [...ORTHO2, ...DIAG], slides: none, extraAttacks: none }, S_MANTRI),
+  chaturanga('CM', 'マントリ', '臣', { steps: DIAG, slides: none, extraAttacks: none }, S_MANTRI),
   chaturanga('CK', 'ラージャ', '王', { steps: ALL8, slides: none, extraAttacks: none, isKing: true }, S_KING),
 ];
 

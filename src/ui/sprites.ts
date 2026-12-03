@@ -39,12 +39,12 @@ export async function loadSprites(): Promise<void> {
 }
 
 /**
- * 駒の画像。チェス駒はポーンから成った場合 (prom) 版を使う。
+ * 駒の画像。ポーン・パダーティから成った駒は (prom) 版があればそれを使う。
  */
 export function spriteFor(kind: PieceId, promotedFromPawn = false): HTMLImageElement | undefined {
   const base = FILES[kind];
   if (!base) return undefined;
-  if (promotedFromPawn && PIECES[kind].family === 'chess') {
+  if (promotedFromPawn && PIECES[kind].family !== 'shogi') {
     const p = images.get(`${base}(prom)`);
     if (p) return p;
   }
