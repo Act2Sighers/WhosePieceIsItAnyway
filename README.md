@@ -16,6 +16,7 @@ npm run dev
 |---|---|
 | `npm run dev` | 開発サーバー起動 |
 | `npm run build` | 型チェック＋本番ビルド（`dist/`） |
+| `npm run artifact` | JS・CSS を埋め込んだ1枚の HTML を `artifact/index.html` に出力（claude.ai の Artifact 公開用） |
 | `npm run sim -- 400` | 画面なしで400試合を自動対戦し、駒ごとの活躍度を集計（数値調整用） |
 
 ## 遊び方

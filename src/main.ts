@@ -34,7 +34,9 @@ function loadSetups(): [TeamSetup, TeamSetup] {
 }
 
 const editor = new Editor(loadSetups(), () => {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(editor.setups));
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(editor.setups));
+  } catch { /* 保存できない環境では無視 */ }
   refreshPanels();
 });
 
@@ -53,7 +55,7 @@ function cellOf(px: number, py: number): { x: number; y: number } | null {
 }
 
 canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
-canvas.addEventListener('mousedown', (ev) => {
+canvas.addEventListener('pointerdown', (ev) => {
   if (mode !== 'editor') return;
   const [px, py] = canvasPoint(ev);
   const c = cellOf(px, py);
@@ -66,7 +68,7 @@ canvas.addEventListener('mousedown', (ev) => {
   if (hit) editor.drag = { team: hit.team, x: c.x, y: c.y, px, py, moved: false };
   else editor.applyTool(c.x, c.y);
 });
-window.addEventListener('mousemove', (ev) => {
+window.addEventListener('pointermove', (ev) => {
   const [px, py] = canvasPoint(ev);
   const c = cellOf(px, py);
   if (mode === 'editor') {
@@ -97,7 +99,7 @@ window.addEventListener('mousemove', (ev) => {
     } else tooltip.classList.add('hidden');
   }
 });
-window.addEventListener('mouseup', (ev) => {
+window.addEventListener('pointerup', (ev) => {
   const d = editor.drag;
   if (mode !== 'editor' || !d) return;
   editor.drag = null;
@@ -236,10 +238,11 @@ $<HTMLButtonElement>('#start').addEventListener('click', () => {
   for (const t of [0, 1] as const) {
     const err = validateSetup(t, editor.setups[t]);
     if (err) {
-      alert(`${t === 0 ? '左' : '右'}チーム：${err}`);
+      $<HTMLElement>('#start-error').textContent = `${t === 0 ? '左' : '右'}チーム：${err}`;
       return;
     }
   }
+  $<HTMLElement>('#start-error').textContent = '';
   startBattle(editor.setups);
 });
 $<HTMLButtonElement>('#pause').addEventListener('click', (ev) => {
