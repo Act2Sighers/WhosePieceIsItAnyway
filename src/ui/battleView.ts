@@ -193,9 +193,12 @@ export class BattleView {
       ctx.textAlign = 'center';
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(0,0,0,0.8)';
-      ctx.strokeText(p.text, p.x, p.y - age * 28);
+      // 盤の端で文字が見切れないよう横位置を収める
+      const half = ctx.measureText(p.text).width / 2 + 4;
+      const x = Math.min(CANVAS_PX - half, Math.max(half, p.x));
+      ctx.strokeText(p.text, x, p.y - age * 28);
       ctx.fillStyle = p.color;
-      ctx.fillText(p.text, p.x, p.y - age * 28);
+      ctx.fillText(p.text, x, p.y - age * 28);
       ctx.restore();
     }
 
