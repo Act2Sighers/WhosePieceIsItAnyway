@@ -1,7 +1,7 @@
 import type { Battle } from '../core/battle';
 import { PIECES } from '../core/pieces';
 import type { BattleEvent, Unit } from '../core/types';
-import { CANVAS_PX, CELL, PAD, TEAM_COLOR, cellCenter, drawBoard, drawPiece, hpColor } from './draw';
+import { CANVAS_PX, CELL, PAD, TEAM_COLOR, TEAM_PLATE, cellCenter, drawBoard, drawPiece, hpColor } from './draw';
 
 interface Slide { fx: number; fy: number; tx: number; ty: number; t0: number; dur: number }
 interface Visual {
@@ -125,7 +125,7 @@ export class BattleView {
   render(ctx: CanvasRenderingContext2D, t: number) {
     drawBoard(ctx, {});
     const b = this.battle;
-    const size = CELL * 0.9;
+    const size = 60;
 
     // 生存駒を後に描いて、倒れた駒の残像が下になるようにする
     const order = [...b.units].sort((a, c) => Number(a.alive) - Number(c.alive));
@@ -156,18 +156,20 @@ export class BattleView {
         ctx.stroke();
       }
       const scale = !u.alive ? 1 - Math.max(0, (t - (u.diedAt ?? t))) * 0.3 : 1;
-      drawPiece(ctx, u.kind, u.team, cx, cy - 4, size * scale);
-
+      // 所属チームの台座
+      ctx.fillStyle = TEAM_PLATE[u.team];
+      ctx.beginPath();
+      ctx.roundRect(cx - CELL / 2 + 3, cy - CELL / 2 + 3, CELL - 6, CELL - 6, 8);
+      ctx.fill();
       // 被弾フラッシュ
-      if (v?.hitT !== undefined && t >= v.hitT && t - v.hitT < 0.15) {
-        ctx.fillStyle = 'rgba(255,60,40,0.45)';
-        ctx.beginPath();
-        ctx.arc(cx, cy - 4, size * 0.42, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      const hit = v?.hitT !== undefined && t >= v.hitT && t - v.hitT < 0.15;
+      drawPiece(ctx, u.kind, u.team, cx, cy - 5, size * scale, {
+        promoted: u.stats.promotedAt !== null,
+        tint: hit ? { color: '#ff3c28', alpha: 0.6 } : undefined,
+      });
 
       if (u.alive) {
-        const bw = CELL * 0.78, bx = cx - bw / 2, by = cy + CELL * 0.33;
+        const bw = CELL * 0.78, bx = cx - bw / 2, by = cy + CELL / 2 - 10;
         const r = u.hp / u.maxHp;
         ctx.fillStyle = 'rgba(0,0,0,0.55)';
         ctx.fillRect(bx - 1, by - 1, bw + 2, 9);

@@ -26,11 +26,15 @@ header {
   border-bottom: 1px solid #383b44;
 }
 header h1 { margin: 0; font-size: 22px; letter-spacing: 0.02em; }
+header { align-items: center; }
+#logo { height: 90px; image-rendering: pixelated; display: block; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+canvas { image-rendering: pixelated; }
 .subtitle { color: var(--muted); font-size: 13px; }
 
 main {
   display: grid;
-  grid-template-columns: 220px minmax(0, 660px) 220px;
+  grid-template-columns: 220px minmax(0, 692px) 220px;
   justify-content: center;
   gap: 16px;
   padding: 14px 16px 0;
@@ -100,7 +104,7 @@ button.primary:hover { background: #4b9257; }
 #palette .group { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; flex-wrap: wrap; }
 #palette .group-label { width: 80px; font-size: 12px; color: var(--muted); }
 #palette button.piece { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px 3px 3px; }
-#palette button.piece canvas { width: 30px; height: 30px; }
+#palette button.piece canvas { width: 32px; height: 32px; }
 
 #piece-info { font-size: 13px; display: flex; gap: 12px; }
 #piece-info canvas { width: 130px; height: 130px; flex: none; }

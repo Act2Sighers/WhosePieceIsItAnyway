@@ -13,9 +13,11 @@ export type PieceId =
   // チェス（黒）
   | 'BP' | 'BN' | 'BR' | 'BB' | 'BQ' | 'BK'
   // チェス（白）
-  | 'WP' | 'WN' | 'WR' | 'WB' | 'WQ' | 'WK';
+  | 'WP' | 'WN' | 'WR' | 'WB' | 'WQ' | 'WK'
+  // チャトランガ
+  | 'CP' | 'CA' | 'CG' | 'CR' | 'CM' | 'CK';
 
-export type Family = 'shogi' | 'chess';
+export type Family = 'shogi' | 'chess' | 'chaturanga';
 
 export interface PieceDef {
   id: PieceId;
@@ -66,6 +68,7 @@ const SILVER: Vec[] = [[1, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 const FWD_DIAG: Vec[] = [[1, 1], [1, -1]];
 const KEIMA: Vec[] = [[2, 1], [2, -1]];
 const KNIGHT: Vec[] = [[2, 1], [2, -1], [-2, 1], [-2, -1], [1, 2], [1, -2], [-1, 2], [-1, -2]];
+const ELEPHANT: Vec[] = [[2, 2], [2, -2], [-2, 2], [-2, -2]];
 
 // ---- 数値テンプレート ----
 const S_PAWN = { hp: 70, atk: 10, stepAtk: 10, interval: 1.0, value: 10 };
@@ -80,6 +83,8 @@ const S_QUEEN = { hp: 140, atk: 17, stepAtk: 17, interval: 1.3, value: 45 };
 const S_KING = { hp: 240, atk: 14, stepAtk: 14, interval: 1.0, value: 100 };
 const S_DRAGON = { hp: 130, atk: 15, stepAtk: 16, interval: 1.25, value: 45 };
 const S_HORSE = { hp: 120, atk: 15, stepAtk: 16, interval: 1.25, value: 43 };
+const S_GAJA = { hp: 110, atk: 20, stepAtk: 20, interval: 1.1, value: 20 };
+const S_MANTRI = { hp: 100, atk: 14, stepAtk: 14, interval: 1.0, value: 20 };
 
 const SHOGI_ZONE = 3;
 const CHESS_ZONE = 1;
@@ -118,6 +123,14 @@ function chessPair(
   });
 }
 
+function chaturanga(
+  id: PieceId, name: string, glyph: string,
+  move: Pick<PieceDef, 'steps' | 'slides' | 'extraAttacks'> & Partial<PieceDef>,
+  stats: typeof S_PAWN,
+): PieceDef {
+  return { id, name, glyph, family: 'chaturanga', ...stats, ...move };
+}
+
 const list: PieceDef[] = [
   shogi('FU', '歩兵', '歩', { steps: [F], slides: none, extraAttacks: FWD_DIAG, pawnDouble: true, promoteTo: ['TO'], promoZone: SHOGI_ZONE }, S_PAWN),
   shogi('KY', '香車', '香', { steps: none, slides: [F], extraAttacks: FWD_DIAG, promoteTo: ['NY'], promoZone: SHOGI_ZONE }, S_LANCE),
@@ -139,17 +152,25 @@ const list: PieceDef[] = [
   ...chessPair('B', 'ビショップ', '♝', { steps: none, slides: DIAG, extraAttacks: none }, S_BISHOP),
   ...chessPair('Q', 'クイーン', '♛', { steps: none, slides: ALL8, extraAttacks: none }, S_QUEEN),
   ...chessPair('K', 'キング', '♚', { steps: ALL8, slides: none, extraAttacks: none, isKing: true }, S_KING),
+  // チャトランガには成りが無い
+  chaturanga('CP', 'パダーティ', '兵', { steps: [F], slides: none, extraAttacks: FWD_DIAG, pawnDouble: true }, S_PAWN),
+  chaturanga('CA', 'アシュヴァ', '馬', { steps: KNIGHT, slides: none, extraAttacks: none }, S_KNIGHT),
+  chaturanga('CG', 'ガジャ', '象', { steps: ELEPHANT, slides: none, extraAttacks: none }, S_GAJA),
+  chaturanga('CR', 'ラタ', '船', { steps: none, slides: ORTHO, extraAttacks: none }, S_ROOK),
+  chaturanga('CM', 'マントリ', '臣', { steps: DIAG, slides: none, extraAttacks: none }, S_MANTRI),
+  chaturanga('CK', 'ラージャ', '王', { steps: ALL8, slides: none, extraAttacks: none, isKing: true }, S_KING),
 ];
 
 export const PIECES: Record<PieceId, PieceDef> = Object.fromEntries(list.map((d) => [d.id, d])) as Record<PieceId, PieceDef>;
 
-export const KING_IDS: PieceId[] = ['OU', 'BK', 'WK'];
+export const KING_IDS: PieceId[] = ['OU', 'BK', 'WK', 'CK'];
 
 /** 編成画面で配置できる王駒以外の駒 */
 export const PALETTE_GROUPS: { label: string; ids: PieceId[] }[] = [
   { label: '将棋', ids: ['FU', 'KY', 'KE', 'GI', 'KI', 'HI', 'KA'] },
   { label: 'チェス（黒）', ids: ['BP', 'BN', 'BR', 'BB', 'BQ'] },
   { label: 'チェス（白）', ids: ['WP', 'WN', 'WR', 'WB', 'WQ'] },
+  { label: 'チャトランガ', ids: ['CP', 'CA', 'CG', 'CR', 'CM'] },
 ];
 
 export const PLACEABLE_IDS: PieceId[] = PALETTE_GROUPS.flatMap((g) => g.ids);

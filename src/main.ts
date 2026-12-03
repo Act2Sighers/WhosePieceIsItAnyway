@@ -6,6 +6,15 @@ import type { Team, TeamSetup } from './core/types';
 import { BattleView, type LogEntry } from './ui/battleView';
 import { CANVAS_PX, CELL, PAD, drawPiece, hpColor, setupCanvas } from './ui/draw';
 import { Editor, drawMoveDiagram, type Tool } from './ui/editor';
+import { TITLE_URL, loadSprites } from './ui/sprites';
+
+await loadSprites();
+if (TITLE_URL) {
+  const logo = document.querySelector<HTMLImageElement>('#logo')!;
+  logo.src = TITLE_URL;
+  logo.hidden = false;
+  document.querySelector<HTMLElement>('header h1')!.classList.add('visually-hidden');
+}
 
 const STORAGE_KEY = 'wpiia.setups.v1';
 const $ = <T extends HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
@@ -123,12 +132,14 @@ panels.forEach((panel, i) => {
   presetSel.value = team === 0 ? 'shogi' : 'chessBlack';
   $<HTMLButtonElement>('.preset-apply', panel).addEventListener('click', () => {
     const id = presetSel.value as PresetId;
-    const keepKing = id === 'random' ? undefined : editor.kingOf(team);
-    // チェス風プリセットで王駒が玉将のままなら、その色のキングにする
-    let king = keepKing;
-    if (id === 'chessBlack' && king === 'OU') king = 'BK';
-    if (id === 'chessWhite' && king === 'OU') king = 'WK';
-    if (id === 'shogi' && king !== 'OU') king = 'OU';
+    // 王駒はプリセットの流派に合わせる（チェス風は今の王駒がキングならその色を保つ）
+    const cur = editor.kingOf(team);
+    let king: PieceId | undefined;
+    if (id === 'shogi') king = 'OU';
+    else if (id === 'chaturanga') king = 'CK';
+    else if (id === 'chessBlack') king = cur === 'WK' ? 'WK' : 'BK';
+    else if (id === 'chessWhite') king = cur === 'BK' ? 'BK' : 'WK';
+    else if (id === 'empty') king = cur;
     editor.setups[team] = makePreset(id, team, new Rng(randomSeed()), king);
     editor.setKing(team, editor.kingOf(team));
   });
@@ -161,8 +172,8 @@ for (const g of PALETTE_GROUPS) {
     const b = document.createElement('button');
     b.className = 'piece';
     const c = document.createElement('canvas');
-    const cx = setupCanvas(c, 30, 30);
-    drawPiece(cx, id, 0, 15, 15, 28);
+    const cx = setupCanvas(c, 32, 32);
+    drawPiece(cx, id, 0, 16, 16, 30);
     b.append(c, document.createTextNode(PIECES[id].name.replace(/^(黒|白)の/, '')));
     b.title = PIECES[id].name;
     b.addEventListener('click', () => selectTool(id));

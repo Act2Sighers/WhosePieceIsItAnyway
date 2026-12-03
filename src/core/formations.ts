@@ -22,12 +22,13 @@ function fromRows(team: Team, back: (PieceId | null)[], front: (PieceId | null)[
   return { pieces };
 }
 
-export type PresetId = 'empty' | 'shogi' | 'chessBlack' | 'chessWhite' | 'random';
+export type PresetId = 'empty' | 'shogi' | 'chessBlack' | 'chessWhite' | 'chaturanga' | 'random';
 
 export const PRESETS: { id: PresetId; label: string }[] = [
   { id: 'shogi', label: '将棋風' },
   { id: 'chessBlack', label: 'チェス風（黒）' },
   { id: 'chessWhite', label: 'チェス風（白）' },
+  { id: 'chaturanga', label: 'チャトランガ風' },
   { id: 'random', label: 'ランダム' },
   { id: 'empty', label: '王駒のみ' },
 ];
@@ -46,6 +47,10 @@ export function makePreset(id: PresetId, team: Team, rng: Rng, king?: PieceId): 
         [p('R'), p('N'), p('B'), p('Q'), king ?? p('K'), null, p('B'), p('N'), p('R')],
         [p('P'), p('P'), p('P'), p('P'), p('P'), p('P'), p('P'), p('P'), p('P')]);
     }
+    case 'chaturanga':
+      return fromRows(team,
+        ['CR', 'CA', 'CG', 'CM', king ?? 'CK', null, 'CG', 'CA', 'CR'],
+        ['CP', 'CP', 'CP', 'CP', 'CP', 'CP', 'CP', 'CP', 'CP']);
     case 'random': {
       const [bx, fx] = deployColumns(team);
       const cells: [number, number][] = [];

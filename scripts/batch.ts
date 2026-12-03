@@ -7,7 +7,7 @@ import { Rng } from '../src/core/rng';
 
 const games = Number(process.argv[2] ?? 400);
 const rng = new Rng(12345);
-const presets: PresetId[] = ['shogi', 'chessBlack', 'chessWhite', 'random', 'random'];
+const presets: PresetId[] = ['shogi', 'chessBlack', 'chessWhite', 'chaturanga', 'random', 'random'];
 
 interface Agg { n: number; life: number; dmg: number; kills: number; earlyDeaths: number; survived: number; waits: number; actions: number; promoted: number }
 const agg = new Map<PieceId, Agg>();

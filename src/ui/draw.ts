@@ -1,13 +1,15 @@
 import { BOARD_SIZE, PIECES, type PieceId } from '../core/pieces';
 import type { Team } from '../core/types';
+import { spriteFor, tinted } from './sprites';
 
-export const CELL = 68;
+export const CELL = 72;
 export const PAD = 22;
 export const BOARD_PX = CELL * BOARD_SIZE;
 export const CANVAS_PX = BOARD_PX + PAD * 2;
 
 export const TEAM_COLOR = ['#2f6fd6', '#d64545'] as const;
 export const TEAM_TINT = ['rgba(47,111,214,0.16)', 'rgba(214,69,69,0.16)'] as const;
+export const TEAM_PLATE = ['rgba(47,111,214,0.32)', 'rgba(214,69,69,0.32)'] as const;
 
 /** マス座標 → キャンバス上の中心座標 */
 export function cellCenter(x: number, y: number): [number, number] {
@@ -76,11 +78,49 @@ export function drawBoard(ctx: CanvasRenderingContext2D, opts: { zones?: boolean
   }
 }
 
+export interface PieceDrawOpts {
+  /** ポーンから成った駒か（(prom) 画像を使う） */
+  promoted?: boolean;
+  /** シルエットに重ねる色（被弾フラッシュなど） */
+  tint?: { color: string; alpha: number };
+}
+
 /**
- * 駒を1つ描く。
- * 将棋駒は前方を向いた五角形、チェス駒は台座の円＋記号。所属チームは縁の色で示す。
+ * 駒を1つ描く。画像素材があればそれを使い、所属チームは縁取りの色で示す。
+ * 将棋駒の画像は前方（左チームは右、右チームは左）へ回転させる。
  */
 export function drawPiece(
+  ctx: CanvasRenderingContext2D, kind: PieceId, team: Team,
+  cx: number, cy: number, size: number, opts: PieceDrawOpts = {},
+) {
+  const img = spriteFor(kind, opts.promoted);
+  if (!img) {
+    drawPieceVector(ctx, kind, team, cx, cy, size);
+    return;
+  }
+  const raw = size / img.naturalWidth;
+  const scale = raw >= 1 ? Math.floor(raw) : raw;
+  const w = img.naturalWidth * scale, h = img.naturalHeight * scale;
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.translate(Math.round(cx), Math.round(cy));
+  if (PIECES[kind].family === 'shogi') ctx.rotate(team === 0 ? Math.PI / 2 : -Math.PI / 2);
+  const x0 = -w / 2, y0 = -h / 2;
+  const sil = tinted(img, TEAM_COLOR[team]);
+  const o = Math.max(1, scale);
+  for (const [dx, dy] of [[-o, 0], [o, 0], [0, -o], [0, o], [-o, -o], [o, -o], [-o, o], [o, o]]) {
+    ctx.drawImage(sil, x0 + dx, y0 + dy, w, h);
+  }
+  ctx.drawImage(img, x0, y0, w, h);
+  if (opts.tint) {
+    ctx.globalAlpha *= opts.tint.alpha;
+    ctx.drawImage(tinted(img, opts.tint.color), x0, y0, w, h);
+  }
+  ctx.restore();
+}
+
+/** 画像が無い場合の図形による描画 */
+function drawPieceVector(
   ctx: CanvasRenderingContext2D, kind: PieceId, team: Team,
   cx: number, cy: number, size: number,
 ) {

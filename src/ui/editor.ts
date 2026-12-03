@@ -94,7 +94,7 @@ export class Editor {
       for (const p of this.setups[team].pieces) {
         if (this.drag?.moved && this.drag.x === p.x && this.drag.y === p.y) continue;
         const [cx, cy] = cellCenter(p.x, p.y);
-        drawPiece(ctx, p.kind, team, cx, cy, CELL * 0.9);
+        drawPiece(ctx, p.kind, team, cx, cy, 60);
         if (PIECES[p.kind].isKing) {
           ctx.fillStyle = '#f2d36b';
           ctx.font = 'bold 11px system-ui, sans-serif';
@@ -107,7 +107,7 @@ export class Editor {
       const hit = this.pieceAt(this.drag.x, this.drag.y);
       if (hit) {
         ctx.globalAlpha = 0.85;
-        drawPiece(ctx, hit.p.kind, hit.team, this.drag.px, this.drag.py, CELL * 0.95);
+        drawPiece(ctx, hit.p.kind, hit.team, this.drag.px, this.drag.py, 60);
         ctx.globalAlpha = 1;
       }
     }
