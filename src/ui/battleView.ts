@@ -9,7 +9,24 @@ interface Visual {
   bump?: { dx: number; dy: number; t0: number };
   hitT?: number;
   promoteT?: number;
+  /** 撃破された駒が消え始める時刻（攻撃の着弾に合わせる） */
+  deathT?: number;
 }
+
+/** 攻撃演出。座標はキャンバス上のピクセル */
+type Fx =
+  /** 突進の軌跡：S から A まで駒と一緒に伸び、着弾時に T まで突き抜ける */
+  | { kind: 'streak'; sx: number; sy: number; ax: number; ay: number; tx: number; ty: number; color: string; t0: number; travel: number }
+  /** 跳躍攻撃の弧：A から T へ弧を描いて飛ぶ */
+  | { kind: 'arc'; ax: number; ay: number; tx: number; ty: number; color: string; t0: number; travel: number }
+  /** 隣接攻撃の突き */
+  | { kind: 'jab'; ax: number; ay: number; tx: number; ty: number; color: string; t0: number }
+  /** 着弾の波紋 */
+  | { kind: 'ring'; x: number; y: number; color: string; t0: number }
+  /** 攻撃した駒の光 */
+  | { kind: 'glow'; x: number; y: number; color: string; t0: number };
+
+const FX_FADE = 0.4;
 interface Popup { x: number; y: number; text: string; color: string; t0: number; big?: boolean }
 
 const DEATH_FADE = 0.7;
@@ -21,6 +38,7 @@ export interface LogEntry { time: number; text: string; cls: string }
 export class BattleView {
   private vis = new Map<number, Visual>();
   private popups: Popup[] = [];
+  private fx: Fx[] = [];
   hoverUid: number | null = null;
 
   constructor(private battle: Battle, private onLog: (e: LogEntry) => void) {}
@@ -57,15 +75,35 @@ export class BattleView {
           }
           const dx = Math.sign(e.tx - e.ax), dy = Math.sign(e.ty - e.ay);
           this.v(e.uid).bump = { dx, dy, t0: e.time + delay };
-          this.v(e.target).hitT = e.time + delay + 0.06;
+          const color = TEAM_COLOR[this.unit(e.uid).team];
+          const [sx, sy] = cellCenter(e.fx, e.fy);
+          const [ax, ay] = cellCenter(e.ax, e.ay);
           const [px, py] = cellCenter(e.tx, e.ty);
+          const reach = Math.max(Math.abs(e.tx - e.ax), Math.abs(e.ty - e.ay));
+          let impact: number;
+          if (e.mode === 'slide') {
+            impact = e.time + delay + 0.06;
+            this.fx.push({ kind: 'streak', sx, sy, ax, ay, tx: px, ty: py, color, t0: e.time, travel: delay });
+          } else if (reach >= 2) {
+            // 桂馬・ナイト・ガジャなど離れたマスへの攻撃は弧を描いて飛ぶ
+            const travel = 0.12 + 0.05 * reach;
+            impact = e.time + travel;
+            this.fx.push({ kind: 'arc', ax, ay, tx: px, ty: py, color, t0: e.time, travel });
+          } else {
+            impact = e.time + 0.06;
+            this.fx.push({ kind: 'jab', ax, ay, tx: px, ty: py, color, t0: e.time });
+          }
+          this.fx.push({ kind: 'glow', x: ax, y: ay, color, t0: e.time + delay });
+          this.fx.push({ kind: 'ring', x: px, y: py, color, t0: impact });
+          this.v(e.target).hitT = impact;
           const big = e.mode === 'slide' && e.dist >= 3;
-          this.popups.push({ x: px, y: py - 10, text: String(e.dmg), color: big ? '#ffd34d' : '#fff', t0: e.time + delay + 0.06, big });
+          this.popups.push({ x: px, y: py - 10, text: String(e.dmg), color: big ? '#ffd34d' : '#fff', t0: impact, big });
           break;
         }
         case 'death': {
           const u = this.unit(e.uid), k = this.unit(e.by);
-          this.v(e.uid).hitT = e.time + 0.06;
+          const v = this.v(e.uid);
+          v.deathT = Math.max(v.hitT ?? 0, e.time + 0.06);
           this.onLog({ time: e.time, text: `${this.label(k)} が ${this.label(u)} を撃破`, cls: k.team === 0 ? 'l' : 'r' });
           break;
         }
@@ -122,21 +160,142 @@ export class BattleView {
     return null;
   }
 
+  private fxEnd(f: Fx): number {
+    switch (f.kind) {
+      case 'streak': return f.t0 + f.travel + 0.08 + FX_FADE;
+      case 'arc': return f.t0 + f.travel + FX_FADE;
+      case 'jab': return f.t0 + 0.08 + 0.3;
+      case 'ring':
+      case 'glow': return f.t0 + 0.4;
+    }
+  }
+
+  /** 攻撃演出を描く。'under' は駒の下（攻撃した駒の光）、'over' は駒の上 */
+  private drawFx(ctx: CanvasRenderingContext2D, t: number, layer: 'under' | 'over') {
+    const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+    const stroke2 = (color: string, alpha: number, width: number, path: () => void) => {
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.globalAlpha = alpha * 0.55;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath(); path(); ctx.stroke();
+      ctx.globalAlpha = alpha * 0.9;
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = Math.max(1.5, width * 0.3);
+      ctx.beginPath(); path(); ctx.stroke();
+      ctx.restore();
+    };
+
+    for (const f of this.fx) {
+      if (t < f.t0) continue;
+      if (layer === 'under') {
+        if (f.kind !== 'glow') continue;
+        const p = (t - f.t0) / 0.4;
+        ctx.save();
+        ctx.globalAlpha = 1 - p;
+        ctx.fillStyle = f.color;
+        ctx.beginPath(); ctx.arc(f.x, f.y, CELL * 0.5, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+        continue;
+      }
+      switch (f.kind) {
+        case 'streak': {
+          // 移動中は駒の後ろに尾を引き、着弾時に標的まで突き抜ける
+          const p = f.travel > 0 ? ease(clamp01((t - f.t0) / f.travel)) : 1;
+          const hx = f.sx + (f.ax - f.sx) * p, hy = f.sy + (f.ay - f.sy) * p;
+          const len = Math.hypot(f.tx - f.ax, f.ty - f.ay) || 1;
+          const ux = (f.tx - f.ax) / len, uy = (f.ty - f.ay) / len;
+          const fadeStart = f.t0 + f.travel + 0.08;
+          const alpha = t < fadeStart ? 1 : 1 - (t - fadeStart) / FX_FADE;
+          const back = CELL * 0.3;
+          if (Math.hypot(hx - f.sx, hy - f.sy) > back) {
+            stroke2(f.color, alpha * 0.8, 12, () => { ctx.moveTo(f.sx, f.sy); ctx.lineTo(hx - ux * back, hy - uy * back); });
+          }
+          const q = clamp01((t - f.t0 - f.travel) / 0.08);
+          if (q > 0) {
+            const x0 = f.ax + ux * CELL * 0.4, y0 = f.ay + uy * CELL * 0.4;
+            const x1 = x0 + (f.tx - ux * CELL * 0.15 - x0) * q, y1 = y0 + (f.ty - uy * CELL * 0.15 - y0) * q;
+            stroke2(f.color, alpha, 9, () => { ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); });
+          }
+          break;
+        }
+        case 'arc': {
+          // 二次曲線で弧を描き、先頭に光る玉
+          const mx = (f.ax + f.tx) / 2, my = (f.ay + f.ty) / 2;
+          let nx = f.ty - f.ay, ny = -(f.tx - f.ax);
+          if (ny > 0 || (ny === 0 && nx < 0)) { nx = -nx; ny = -ny; } // 画面の上側へふくらませる
+          const cx = mx + nx * 0.35, cy = my + ny * 0.35;
+          const pt = (k: number): [number, number] => [
+            (1 - k) * (1 - k) * f.ax + 2 * (1 - k) * k * cx + k * k * f.tx,
+            (1 - k) * (1 - k) * f.ay + 2 * (1 - k) * k * cy + k * k * f.ty,
+          ];
+          const p = clamp01((t - f.t0) / f.travel);
+          const alpha = t < f.t0 + f.travel ? 1 : 1 - (t - f.t0 - f.travel) / FX_FADE;
+          const k0 = 0.12, k1 = k0 + (1 - k0) * p;
+          stroke2(f.color, alpha, 7, () => {
+            for (let i = 0; i <= 16; i++) {
+              const [x, y] = pt(k0 + ((k1 - k0) * i) / 16);
+              if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+            }
+          });
+          if (p < 1) {
+            const [hx, hy] = pt(k1);
+            ctx.save();
+            ctx.fillStyle = '#fff';
+            ctx.strokeStyle = f.color;
+            ctx.lineWidth = 3;
+            ctx.beginPath(); ctx.arc(hx, hy, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+            ctx.restore();
+          }
+          break;
+        }
+        case 'jab': {
+          const len = Math.hypot(f.tx - f.ax, f.ty - f.ay) || 1;
+          const ux = (f.tx - f.ax) / len, uy = (f.ty - f.ay) / len;
+          const q = clamp01((t - f.t0) / 0.08);
+          const alpha = t < f.t0 + 0.08 ? 1 : 1 - (t - f.t0 - 0.08) / 0.3;
+          const x0 = f.ax + ux * CELL * 0.35, y0 = f.ay + uy * CELL * 0.35;
+          const x1 = x0 + (f.tx - ux * CELL * 0.2 - x0) * q, y1 = y0 + (f.ty - uy * CELL * 0.2 - y0) * q;
+          stroke2(f.color, alpha, 8, () => { ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); });
+          break;
+        }
+        case 'ring': {
+          const p = (t - f.t0) / 0.4;
+          ctx.save();
+          ctx.globalAlpha = 1 - p;
+          ctx.strokeStyle = f.color;
+          ctx.lineWidth = 5 * (1 - p) + 1;
+          ctx.beginPath(); ctx.arc(f.x, f.y - 5, CELL * (0.2 + 0.35 * p), 0, Math.PI * 2); ctx.stroke();
+          ctx.restore();
+          break;
+        }
+        case 'glow':
+          break;
+      }
+    }
+  }
+
   render(ctx: CanvasRenderingContext2D, t: number) {
     drawBoard(ctx, {});
     const b = this.battle;
     const size = 60;
 
+    this.fx = this.fx.filter((f) => t < this.fxEnd(f));
+    this.drawFx(ctx, t, 'under');
+
     // 生存駒を後に描いて、倒れた駒の残像が下になるようにする
     const order = [...b.units].sort((a, c) => Number(a.alive) - Number(c.alive));
     for (const u of order) {
       let alpha = 1;
+      const v = this.vis.get(u.uid);
+      const deathT = v?.deathT ?? (u.diedAt ?? t) + 0.06;
       if (!u.alive) {
-        const since = t - (u.diedAt ?? t) - 0.06;
+        const since = t - deathT;
         if (since > DEATH_FADE) continue;
         alpha = since < 0 ? 1 : 1 - since / DEATH_FADE;
       }
-      const v = this.vis.get(u.uid);
       const [x, y] = this.position(u, t);
       const [cx, cy] = cellCenter(x, y);
 
@@ -155,7 +314,7 @@ export class BattleView {
         ctx.lineWidth = 4;
         ctx.stroke();
       }
-      const scale = !u.alive ? 1 - Math.max(0, (t - (u.diedAt ?? t))) * 0.3 : 1;
+      const scale = !u.alive ? 1 - Math.max(0, t - deathT) * 0.3 : 1;
       // 所属チームの台座
       ctx.fillStyle = TEAM_PLATE[u.team];
       ctx.beginPath();
@@ -181,6 +340,8 @@ export class BattleView {
       }
       ctx.restore();
     }
+
+    this.drawFx(ctx, t, 'over');
 
     // ダメージ数値など
     this.popups = this.popups.filter((p) => t - p.t0 < 0.9);
