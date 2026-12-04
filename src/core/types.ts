@@ -6,6 +6,8 @@ export interface Placement {
   kind: PieceId;
   x: number;
   y: number;
+  /** 王駒に指定されているか（各チームにちょうど1体） */
+  king?: boolean;
 }
 
 export interface TeamSetup {
@@ -30,6 +32,8 @@ export interface Unit {
   kind: PieceId;
   x: number;
   y: number;
+  /** 王駒か（駒の種類とは独立した「王位」。成っても引き継ぐ） */
+  isKing: boolean;
   hp: number;
   maxHp: number;
   /** 次の行動までの残り秒数 */

@@ -1,10 +1,10 @@
 import { Battle, SIM_DT } from './core/battle';
-import { PRESETS, makePreset, validateSetup, type PresetId } from './core/formations';
-import { KING_IDS, MAX_NON_KING, PALETTE_GROUPS, PIECES, slideMultiplier, type PieceId } from './core/pieces';
+import { PRESETS, makePreset, migrateSetup, validateSetup, type PresetId } from './core/formations';
+import { MAX_NON_KING, PALETTE_GROUPS, PIECES, ROYAL_HP_BONUS, slideMultiplier, type PieceId } from './core/pieces';
 import { Rng, randomSeed } from './core/rng';
 import type { Team, TeamSetup } from './core/types';
 import { BattleView, type LogEntry } from './ui/battleView';
-import { CANVAS_PX, CELL, PAD, drawPiece, hpColor, setupCanvas } from './ui/draw';
+import { CANVAS_PX, CELL, PAD, drawCrown, drawPiece, hpColor, setupCanvas } from './ui/draw';
 import { Editor, drawMoveDiagram, type Tool } from './ui/editor';
 import { TITLE_URL, loadSprites } from './ui/sprites';
 
@@ -34,7 +34,7 @@ function loadSetups(): [TeamSetup, TeamSetup] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      const s = JSON.parse(raw) as [TeamSetup, TeamSetup];
+      const s = (JSON.parse(raw) as [TeamSetup, TeamSetup]).map(migrateSetup) as [TeamSetup, TeamSetup];
       if (!validateSetup(0, s[0]) && !validateSetup(1, s[1])) return s;
     }
   } catch { /* 壊れた保存データは無視 */ }
@@ -98,6 +98,7 @@ window.addEventListener('pointermove', (ev) => {
       const d = PIECES[u.kind];
       tooltip.innerHTML =
         `<b style="color:${u.team === 0 ? '#79a6f0' : '#f08181'}">${u.team === 0 ? '左' : '右'}の${d.name}</b>` +
+        (u.isKing ? '<b style="color:#ffd34d">［王駒］</b>' : '') +
         (u.stats.originalKind !== u.kind ? `（元：${PIECES[u.stats.originalKind].name}）` : '') +
         `<br>HP ${u.hp} / ${u.maxHp}　攻撃 ${d.slides.length ? d.atk : d.stepAtk}　間隔 ${d.interval}s` +
         `<br>与ダメージ ${u.stats.damageDealt}　撃破 ${u.stats.kills}`;
@@ -123,32 +124,24 @@ const panels = [0, 1].map((t) => $<HTMLElement>(`.team-panel[data-team="${t}"]`)
 
 panels.forEach((panel, i) => {
   const team = i as Team;
-  const kingSel = $<HTMLSelectElement>('.king-select', panel);
-  for (const k of KING_IDS) kingSel.add(new Option(PIECES[k].name, k));
-  kingSel.addEventListener('change', () => editor.setKing(team, kingSel.value as PieceId));
-
   const presetSel = $<HTMLSelectElement>('.preset-select', panel);
   for (const p of PRESETS) presetSel.add(new Option(p.label, p.id));
   presetSel.value = team === 0 ? 'shogi' : 'chessBlack';
   $<HTMLButtonElement>('.preset-apply', panel).addEventListener('click', () => {
     const id = presetSel.value as PresetId;
-    // 王駒はプリセットの流派に合わせる（チェス風は今の王駒がキングならその色を保つ）
-    const cur = editor.kingOf(team);
-    let king: PieceId | undefined;
-    if (id === 'shogi') king = 'OU';
-    else if (id === 'chaturanga') king = 'CK';
-    else if (id === 'chessBlack') king = cur === 'WK' ? 'WK' : 'BK';
-    else if (id === 'chessWhite') king = cur === 'BK' ? 'BK' : 'WK';
-    else if (id === 'empty') king = cur;
-    editor.setups[team] = makePreset(id, team, new Rng(randomSeed()), king);
-    editor.setKing(team, editor.kingOf(team));
+    // 「王駒のみ」は今の王駒の種類を保つ。他のプリセットは各流派の王が王駒になる
+    const king = id === 'empty' ? editor.kingOf(team)?.kind : undefined;
+    editor.replace(team, makePreset(id, team, new Rng(randomSeed()), king));
   });
 });
 
 function refreshPanels() {
   panels.forEach((panel, i) => {
     const team = i as Team;
-    $<HTMLSelectElement>('.king-select', panel).value = editor.kingOf(team);
+    const k = editor.kingOf(team);
+    $<HTMLElement>('.king-info', panel).innerHTML = k
+      ? `王駒：<b>${PIECES[k.kind].name}</b>（HP ${PIECES[k.kind].hp}＋${ROYAL_HP_BONUS}）<small>パレットの「王冠」で別の駒に変更</small>`
+      : '王駒：<b>未指定</b><small>パレットの「王冠」で駒を王駒に指定</small>';
     $<HTMLElement>('.count', panel).textContent = `王駒以外：${editor.nonKingCount(team)} / ${MAX_NON_KING}`;
     $<HTMLElement>('.error', panel).textContent = validateSetup(team, editor.setups[team]) ?? '';
   });
@@ -161,7 +154,7 @@ const toolButtons = new Map<Tool, HTMLButtonElement>();
 function selectTool(t: Tool) {
   editor.tool = t;
   toolButtons.forEach((b, k) => b.classList.toggle('active', k === t));
-  if (t !== 'erase') showInfo(t);
+  if (t !== 'erase' && t !== 'crown') showInfo(t);
 }
 
 for (const g of PALETTE_GROUPS) {
@@ -191,7 +184,15 @@ for (const g of PALETTE_GROUPS) {
   b.textContent = '消しゴム';
   b.addEventListener('click', () => selectTool('erase'));
   toolButtons.set('erase', b);
-  row.append(b);
+  const cb = document.createElement('button');
+  cb.className = 'piece';
+  const cc = document.createElement('canvas');
+  drawCrown(setupCanvas(cc, 32, 32), 5, 8, 22);
+  cb.append(cc, document.createTextNode('王冠（王駒に指定）'));
+  cb.title = 'クリックした駒をそのチームの王駒にします';
+  cb.addEventListener('click', () => selectTool('crown'));
+  toolButtons.set('crown', cb);
+  row.append(b, cb);
   palette.append(row);
 }
 
@@ -209,7 +210,7 @@ function showInfo(kind: PieceId) {
     : String(d.stepAtk);
   const t = document.createElement('div');
   t.innerHTML = `<b>${d.name}</b><table>
-    <tr><td>HP</td><td>${d.hp}</td></tr>
+    <tr><td>HP</td><td>${d.hp}（王駒なら ${d.hp + ROYAL_HP_BONUS}）</td></tr>
     <tr><td>攻撃力</td><td>${atk}</td></tr>
     <tr><td>行動間隔</td><td>${d.interval}秒</td></tr>
     <tr><td>成り</td><td>${promo}</td></tr></table>
@@ -287,8 +288,8 @@ function renderRosters() {
     }
     units.forEach((u, k) => {
       const row = roster.children[k] as HTMLElement;
-      row.className = `unit${u.alive ? '' : ' dead'}${PIECES[u.kind].isKing ? ' king' : ''}`;
-      (row.children[0] as HTMLElement).textContent = PIECES[u.kind].name;
+      row.className = `unit${u.alive ? '' : ' dead'}${u.isKing ? ' king' : ''}`;
+      (row.children[0] as HTMLElement).textContent = (u.isKing ? '王：' : '') + PIECES[u.kind].name;
       const bar = row.children[1].firstElementChild as HTMLElement;
       const r = u.hp / u.maxHp;
       bar.style.width = `${r * 100}%`;

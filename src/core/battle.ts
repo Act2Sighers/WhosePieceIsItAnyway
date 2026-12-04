@@ -1,6 +1,6 @@
 import {
-  BOARD_SIZE, DAMAGE_SPREAD, PIECES, START_JITTER, STIFF_PER_SQUARE, TIME_LIMIT, WAIT_FACTOR,
-  type PieceId,
+  BOARD_SIZE, DAMAGE_SPREAD, START_JITTER, STIFF_PER_SQUARE, TIME_LIMIT, WAIT_FACTOR,
+  maxHpOf, type PieceId,
 } from './pieces';
 import { Rng } from './rng';
 import { defOf, forwardSign, inPromoZone, slideDamage, type BoardLike } from './rules';
@@ -26,7 +26,7 @@ export class Battle implements BoardLike {
     this.seed = seed;
     this.rng = new Rng(seed);
     for (const [team, setup] of [[0, left], [1, right]] as const) {
-      for (const p of setup.pieces) this.spawn(team, p.kind, p.x, p.y);
+      for (const p of setup.pieces) this.spawn(team, p.kind, p.x, p.y, !!p.king);
     }
     // 開始時点で王駒のみのチームがあれば即終局
     for (const team of [0, 1] as const) {
@@ -40,11 +40,11 @@ export class Battle implements BoardLike {
     }
   }
 
-  private spawn(team: Team, kind: PieceId, x: number, y: number): Unit {
-    const def = PIECES[kind];
+  private spawn(team: Team, kind: PieceId, x: number, y: number, isKing: boolean): Unit {
+    const hp = maxHpOf(kind, isKing);
     const u: Unit = {
-      uid: this.nextUid++, team, kind, x, y,
-      hp: def.hp, maxHp: def.hp, cd: 0, cdTotal: 1,
+      uid: this.nextUid++, team, kind, x, y, isKing,
+      hp, maxHp: hp, cd: 0, cdTotal: 1,
       hasMoved: false, alive: true, diedAt: null,
       stats: { originalKind: kind, damageDealt: 0, damageTaken: 0, flankDamageTaken: 0, kills: 0, actions: 0, waits: 0, promotedAt: null },
     };
@@ -62,7 +62,7 @@ export class Battle implements BoardLike {
   }
 
   king(team: Team): Unit | undefined {
-    return this.units.find((u) => u.team === team && defOf(u).isKing);
+    return this.units.find((u) => u.team === team && u.isKing);
   }
 
   drainEvents(): BattleEvent[] {
@@ -163,8 +163,8 @@ export class Battle implements BoardLike {
       this.grid[t.y * BOARD_SIZE + t.x] = null;
       u.stats.kills++;
       this.emit({ type: 'death', uid: t.uid, by: u.uid, time: this.time });
-      if (defOf(t).isKing) {
-        this.finish(u.team, `チェックメイト：${defOf(t).name}撃破`);
+      if (t.isKing) {
+        this.finish(u.team, `チェックメイト：王駒（${defOf(t).name}）撃破`);
         return;
       }
       if (this.onlyKingLeft(t.team)) {
@@ -180,17 +180,16 @@ export class Battle implements BoardLike {
     if (!inPromoZone(def, u.team, u.x)) return;
     const to = this.rng.pick(def.promoteTo!);
     const ratio = u.hp / u.maxHp;
-    const nd = PIECES[to];
     u.kind = to;
-    u.maxHp = nd.hp;
-    u.hp = Math.max(1, Math.round(nd.hp * ratio));
+    u.maxHp = maxHpOf(to, u.isKing);
+    u.hp = Math.max(1, Math.round(u.maxHp * ratio));
     u.stats.promotedAt = this.time;
     this.emit({ type: 'promote', uid: u.uid, from: def.id, to, time: this.time });
   }
 
   /** 王駒以外の駒が残っていないか */
   onlyKingLeft(team: Team): boolean {
-    return !this.units.some((u) => u.alive && u.team === team && !defOf(u).isKing);
+    return !this.units.some((u) => u.alive && u.team === team && !u.isKing);
   }
 
   private finish(winner: Team | null, reason: string) {

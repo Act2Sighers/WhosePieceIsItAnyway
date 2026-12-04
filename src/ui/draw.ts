@@ -175,6 +175,29 @@ function drawPieceVector(
   ctx.restore();
 }
 
+/** 王駒の印（王冠）。(x,y) は左上 */
+export function drawCrown(ctx: CanvasRenderingContext2D, x: number, y: number, w: number) {
+  const h = w * 0.75;
+  ctx.save();
+  ctx.translate(Math.round(x), Math.round(y));
+  ctx.beginPath();
+  ctx.moveTo(0, h);
+  ctx.lineTo(0, h * 0.25);
+  ctx.lineTo(w * 0.27, h * 0.6);
+  ctx.lineTo(w * 0.5, 0);
+  ctx.lineTo(w * 0.73, h * 0.6);
+  ctx.lineTo(w, h * 0.25);
+  ctx.lineTo(w, h);
+  ctx.closePath();
+  ctx.fillStyle = '#ffd34d';
+  ctx.strokeStyle = '#5a3d00';
+  ctx.lineWidth = 2;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  ctx.fill();
+  ctx.restore();
+}
+
 export function hpColor(ratio: number): string {
   if (ratio > 0.6) return '#4cc26a';
   if (ratio > 0.3) return '#e2b93b';

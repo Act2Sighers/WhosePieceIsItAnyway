@@ -17,9 +17,7 @@
       <aside class="team-panel" data-team="0">
         <h2 class="team-title left">左チーム</h2>
         <div class="editor-only">
-          <label>王駒
-            <select class="king-select"></select>
-          </label>
+          <div class="king-info"></div>
           <label>プリセット
             <span class="row">
               <select class="preset-select"></select>
@@ -40,7 +38,7 @@
         <div class="controls editor-only">
           <button id="start" class="primary">戦闘開始</button>
           <span id="start-error" class="error"></span>
-          <span class="hint">パレットで駒を選んでマスをクリックして配置／ドラッグで移動・入れ替え／右クリックで削除</span>
+          <span class="hint">パレットで駒を選んでマスをクリックして配置／ドラッグで移動・入れ替え／右クリックで削除／「王冠」で王駒を指定</span>
         </div>
         <div class="controls battle-only">
           <button id="pause">一時停止</button>
@@ -61,9 +59,7 @@
       <aside class="team-panel" data-team="1">
         <h2 class="team-title right">右チーム</h2>
         <div class="editor-only">
-          <label>王駒
-            <select class="king-select"></select>
-          </label>
+          <div class="king-info"></div>
           <label>プリセット
             <span class="row">
               <select class="preset-select"></select>

@@ -55,6 +55,9 @@ main {
 .team-title.left { border-color: var(--left); }
 .team-title.right { border-color: var(--right); }
 .count { font-size: 13px; }
+.king-info { font-size: 13px; margin-bottom: 10px; }
+.king-info b { color: #ffd34d; }
+.king-info small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
 .error { color: #ff8a7a; font-size: 12px; min-height: 1em; margin-top: 6px; }
 
 .roster { font-size: 12px; display: flex; flex-direction: column; gap: 3px; max-height: 560px; overflow-y: auto; }
@@ -97,8 +100,8 @@ button.primary:hover { background: #4b9257; }
 }
 .bottom h3 { margin: 0 0 8px; font-size: 14px; color: var(--muted); }
 .palette-wrap, .info-wrap, .log-wrap { background: var(--panel); border-radius: 8px; padding: 12px; }
-.palette-wrap { width: 720px; }
-.info-wrap { width: 300px; }
+.palette-wrap { width: 800px; max-width: 100%; }
+.info-wrap { width: 340px; }
 .log-wrap { width: 900px; max-width: 100%; }
 
 #palette .group { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; flex-wrap: wrap; }
@@ -110,6 +113,7 @@ button.primary:hover { background: #4b9257; }
 #piece-info canvas { width: 130px; height: 130px; flex: none; }
 #piece-info table { border-collapse: collapse; }
 #piece-info td { padding: 1px 6px 1px 0; }
+#piece-info td:first-child { white-space: nowrap; }
 #piece-info .legend { color: var(--muted); font-size: 11px; margin-top: 6px; line-height: 1.5; }
 
 #log { margin: 0; padding-left: 0; list-style: none; max-height: 180px; overflow-y: auto; font-size: 12px; font-variant-numeric: tabular-nums; }

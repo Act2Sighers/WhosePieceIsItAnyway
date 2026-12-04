@@ -1,7 +1,7 @@
 import type { Battle } from '../core/battle';
 import { PIECES } from '../core/pieces';
 import type { BattleEvent, Unit } from '../core/types';
-import { CANVAS_PX, CELL, PAD, TEAM_COLOR, TEAM_PLATE, cellCenter, drawBoard, drawPiece, hpColor } from './draw';
+import { CANVAS_PX, CELL, PAD, TEAM_COLOR, TEAM_PLATE, cellCenter, drawBoard, drawCrown, drawPiece, hpColor } from './draw';
 
 interface Slide { fx: number; fy: number; tx: number; ty: number; t0: number; dur: number }
 interface Visual {
@@ -326,6 +326,7 @@ export class BattleView {
         promoted: u.stats.promotedAt !== null,
         tint: hit ? { color: '#ff3c28', alpha: 0.6 } : undefined,
       });
+      if (u.isKing) drawCrown(ctx, cx - CELL * 0.33, cy - CELL * 0.36, 16);
 
       if (u.alive) {
         const bw = CELL * 0.78, bx = cx - bw / 2, by = cy + CELL / 2 - 10;

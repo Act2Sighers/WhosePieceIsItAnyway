@@ -1,6 +1,6 @@
 // 全駒共通の行動AI。
 // 取りうる行動をすべて列挙し、「得られるもの − 危険」を点数化して最も高い行動を選ぶ。
-import { BOARD_SIZE, PIECES, STIFF_PER_SQUARE, type PieceDef } from './pieces';
+import { BOARD_SIZE, PIECES, ROYAL_VALUE, STIFF_PER_SQUARE, type PieceDef } from './pieces';
 import { defOf, forwardSign, generateActions, inBounds, inPromoZone, slideDamage, toWorld, type BoardLike } from './rules';
 import type { Rng } from './rng';
 import type { Action, Unit } from './types';
@@ -67,9 +67,9 @@ let decisive: Unit | null = null;
 
 /** 駒 t に dmg を与えることの価値 */
 function attackValue(dmg: number, t: Unit): number {
-  const tv = PIECES[t.kind].value;
+  const tv = t.isKing ? ROYAL_VALUE : PIECES[t.kind].value;
   let v = (Math.min(dmg, t.hp) / t.maxHp) * tv;
-  if (dmg >= t.hp) v += PIECES[t.kind].isKing || t === decisive ? AI.kingKillBonus : tv * AI.killBonus;
+  if (dmg >= t.hp) v += t.isKing || t === decisive ? AI.kingKillBonus : tv * AI.killBonus;
   return v;
 }
 
@@ -163,12 +163,12 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
   if (actions.length === 1) return actions[0];
 
   const def = defOf(u);
-  const isKing = !!def.isKing;
+  const isKing = u.isKing;
   const enemies = ctx.units.filter((e) => e.alive && e.team !== u.team);
-  const enemyNonKings = enemies.filter((e) => !PIECES[e.kind].isKing);
+  const enemyNonKings = enemies.filter((e) => !e.isKing);
   decisive = enemyNonKings.length === 1 ? enemyNonKings[0] : null;
   // 自分が味方最後の王駒以外の駒なら、倒されると終局するので王駒並みに身を守る
-  const lastStanding = !isKing && !ctx.units.some((a) => a.alive && a.team === u.team && a !== u && !PIECES[a.kind].isKing);
+  const lastStanding = !isKing && !ctx.units.some((a) => a.alive && a.team === u.team && a !== u && !a.isKing);
   const selfValue = isKing || lastStanding ? AI.kingSelfValue : def.value;
   const aggression = 1 + Math.max(0, ctx.time - AI.aggressionStart) / AI.aggressionRamp;
   // 味方がほぼいなくなった王駒は前に出て戦う
@@ -179,8 +179,8 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
     : AI.risk / aggression;
   const threat = threatMap(ctx, u);
 
-  const myKing = ctx.units.find((k) => k.alive && k.team === u.team && PIECES[k.kind].isKing);
-  const enemyKing = enemies.find((k) => PIECES[k.kind].isKing);
+  const myKing = ctx.units.find((k) => k.alive && k.team === u.team && k.isKing);
+  const enemyKing = enemies.find((k) => k.isKing);
 
   // 接近の目標距離：最も近い敵（自王に迫る敵ほど近いとみなす）と敵王
   const fwdOnly = isForwardOnly(def);

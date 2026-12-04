@@ -1,4 +1,4 @@
-import { BOARD_SIZE, DEPLOY_COLS, KING_IDS, MAX_NON_KING, PIECES, PLACEABLE_IDS, type PieceId } from './pieces';
+import { BOARD_SIZE, DEPLOY_COLS, MAX_NON_KING, NATIVE_KING_IDS, PLACEABLE_IDS, type PieceId } from './pieces';
 import type { Rng } from './rng';
 import type { Placement, Team, TeamSetup } from './types';
 
@@ -13,11 +13,17 @@ export function inDeployZone(team: Team, x: number): boolean {
   return deployColumns(team).includes(x);
 }
 
-/** 後列・前列それぞれ上から9マス分の並びで陣形を作る（null は空き） */
-function fromRows(team: Team, back: (PieceId | null)[], front: (PieceId | null)[]): TeamSetup {
+/**
+ * 後列・前列それぞれ上から9マス分の並びで陣形を作る（null は空き）。
+ * 後列の kingRow 番目の駒を王駒にし、king が指定されていればその駒の種類にする。
+ */
+function fromRows(team: Team, back: (PieceId | null)[], front: (PieceId | null)[], king?: PieceId, kingRow = 4): TeamSetup {
   const [bx, fx] = deployColumns(team);
   const pieces: Placement[] = [];
-  back.forEach((k, y) => k && pieces.push({ kind: k, x: bx, y }));
+  back.forEach((k, y) => {
+    if (y === kingRow) pieces.push({ kind: king ?? k!, x: bx, y, king: true });
+    else if (k) pieces.push({ kind: k, x: bx, y });
+  });
   front.forEach((k, y) => k && pieces.push({ kind: k, x: fx, y }));
   return { pieces };
 }
@@ -37,40 +43,42 @@ export function makePreset(id: PresetId, team: Team, rng: Rng, king?: PieceId): 
   switch (id) {
     case 'shogi':
       return fromRows(team,
-        ['KY', 'KE', 'GI', 'KI', king ?? 'OU', 'KI', 'GI', 'KE', 'KY'],
-        ['FU', 'KA', 'FU', 'FU', 'FU', 'FU', 'FU', 'HI', 'FU']);
+        ['KY', 'KE', 'GI', 'KI', 'OU', 'KI', 'GI', 'KE', 'KY'],
+        ['FU', 'KA', 'FU', 'FU', 'FU', 'FU', 'FU', 'HI', 'FU'], king);
     case 'chessBlack':
     case 'chessWhite': {
       const c = id === 'chessBlack' ? 'B' : 'W';
       const p = (b: string) => (c + b) as PieceId;
       return fromRows(team,
-        [p('R'), p('N'), p('B'), p('Q'), king ?? p('K'), null, p('B'), p('N'), p('R')],
-        [p('P'), p('P'), p('P'), p('P'), p('P'), p('P'), p('P'), p('P'), p('P')]);
+        [p('R'), p('N'), p('B'), p('Q'), p('K'), null, p('B'), p('N'), p('R')],
+        [p('P'), p('P'), p('P'), p('P'), p('P'), p('P'), p('P'), p('P'), p('P')], king);
     }
     case 'chaturanga':
       return fromRows(team,
-        ['CR', 'CA', 'CG', 'CM', king ?? 'CK', null, 'CG', 'CA', 'CR'],
-        ['CP', 'CP', 'CP', 'CP', 'CP', 'CP', 'CP', 'CP', 'CP']);
+        ['CR', 'CA', 'CG', 'CM', 'CK', null, 'CG', 'CA', 'CR'],
+        ['CP', 'CP', 'CP', 'CP', 'CP', 'CP', 'CP', 'CP', 'CP'], king);
     case 'random': {
       const [bx, fx] = deployColumns(team);
       const cells: [number, number][] = [];
       for (let y = 0; y < BOARD_SIZE; y++) cells.push([bx, y], [fx, y]);
       rng.shuffle(cells);
-      const kingCell = cells.shift()!;
-      const pieces: Placement[] = [{ kind: king ?? rng.pick(KING_IDS), x: kingCell[0], y: kingCell[1] }];
-      const n = 8 + rng.int(MAX_NON_KING - 8 + 1);
+      // 王駒も含めて全てランダム（どの駒が王駒になるかもランダム）
+      const n = 9 + rng.int(MAX_NON_KING - 8 + 1);
+      const pieces: Placement[] = [];
       for (let i = 0; i < n; i++) pieces.push({ kind: rng.pick(PLACEABLE_IDS), x: cells[i][0], y: cells[i][1] });
+      pieces[0].king = true;
+      if (king) pieces[0].kind = king;
       return { pieces };
     }
     case 'empty':
     default:
-      return { pieces: [{ kind: king ?? 'OU', x: deployColumns(team)[0], y: 4 }] };
+      return { pieces: [{ kind: king ?? 'OU', x: deployColumns(team)[0], y: 4, king: true }] };
   }
 }
 
 /** 編成の妥当性チェック。問題があればメッセージを返す */
 export function validateSetup(team: Team, s: TeamSetup): string | null {
-  const kings = s.pieces.filter((p) => PIECES[p.kind].isKing);
+  const kings = s.pieces.filter((p) => p.king);
   if (kings.length !== 1) return '王駒はちょうど1体必要です';
   if (s.pieces.length - 1 > MAX_NON_KING) return `王駒以外は${MAX_NON_KING}体までです`;
   if (s.pieces.length - 1 < 1) return '王駒以外の駒が1体以上必要です';
@@ -82,4 +90,15 @@ export function validateSetup(team: Team, s: TeamSetup): string | null {
     seen.add(key);
   }
   return null;
+}
+
+/**
+ * 旧形式（王駒が駒の種類で決まっていた頃）の保存データを変換する。
+ * 王駒の指定が無ければ、玉将・キング・ラージャのうち最初の1体を王駒にする。
+ */
+export function migrateSetup(s: TeamSetup): TeamSetup {
+  if (s.pieces.some((p) => p.king)) return s;
+  const k = s.pieces.find((p) => NATIVE_KING_IDS.includes(p.kind));
+  if (k) k.king = true;
+  return s;
 }

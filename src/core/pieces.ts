@@ -45,7 +45,6 @@ export interface PieceDef {
   /** 成り区域の列数（敵陣側の奥から数える） */
   promoZone?: number;
 
-  isKing?: boolean;
 
   hp: number;
   /** 突進攻撃の基準攻撃力（1マス突進時のダメージ） */
@@ -83,7 +82,8 @@ const S_GOLD = { hp: 100, atk: 13, stepAtk: 13, interval: 1.0, value: 24 };
 const S_ROOK = { hp: 120, atk: 14, stepAtk: 14, interval: 1.25, value: 35 };
 const S_BISHOP = { hp: 110, atk: 14, stepAtk: 14, interval: 1.25, value: 33 };
 const S_QUEEN = { hp: 140, atk: 17, stepAtk: 17, interval: 1.3, value: 45 };
-const S_KING = { hp: 240, atk: 14, stepAtk: 14, interval: 1.0, value: 100 };
+/** 玉将・キング・ラージャ（王駒でないときの素の性能） */
+const S_KING = { hp: 100, atk: 13, stepAtk: 13, interval: 1.0, value: 26 };
 const S_DRAGON = { hp: 130, atk: 15, stepAtk: 16, interval: 1.25, value: 45 };
 const S_HORSE = { hp: 120, atk: 15, stepAtk: 16, interval: 1.25, value: 43 };
 const S_GAJA = { hp: 140, atk: 20, stepAtk: 20, interval: 1.1, value: 22 };
@@ -141,7 +141,7 @@ const list: PieceDef[] = [
   shogi('KE', '桂馬', '桂', { steps: KEIMA, slides: none, extraAttacks: none, promoteTo: ['NK'], promoZone: SHOGI_ZONE }, S_KEIMA),
   shogi('GI', '銀将', '銀', { steps: SILVER, slides: none, extraAttacks: none, promoteTo: ['NG'], promoZone: SHOGI_ZONE }, S_SILVER),
   shogi('KI', '金将', '金', { steps: GOLD, slides: none, extraAttacks: none }, S_GOLD),
-  shogi('OU', '玉将', '玉', { steps: ALL8, slides: none, extraAttacks: none, isKing: true }, S_KING),
+  shogi('OU', '玉将', '玉', { steps: ALL8, slides: none, extraAttacks: none }, S_KING),
   shogi('HI', '飛車', '飛', { steps: none, slides: ORTHO, extraAttacks: none, promoteTo: ['RY'], promoZone: SHOGI_ZONE }, S_ROOK),
   shogi('KA', '角行', '角', { steps: none, slides: DIAG, extraAttacks: none, promoteTo: ['UM'], promoZone: SHOGI_ZONE }, S_BISHOP),
   shogi('TO', 'と金', 'と', { steps: GOLD, slides: none, extraAttacks: none, promoted: true }, { ...S_PAWN, stepAtk: 11, value: 20 }),
@@ -155,26 +155,38 @@ const list: PieceDef[] = [
   ...chessPair('R', 'ルーク', '♜', { steps: none, slides: ORTHO, extraAttacks: none }, S_ROOK),
   ...chessPair('B', 'ビショップ', '♝', { steps: none, slides: DIAG, extraAttacks: none }, S_BISHOP),
   ...chessPair('Q', 'クイーン', '♛', { steps: none, slides: ALL8, extraAttacks: none }, S_QUEEN),
-  ...chessPair('K', 'キング', '♚', { steps: ALL8, slides: none, extraAttacks: none, isKing: true }, S_KING),
+  ...chessPair('K', 'キング', '♚', { steps: ALL8, slides: none, extraAttacks: none }, S_KING),
   chaturanga('CP', 'パダーティ', '兵', { steps: [F], slides: none, extraAttacks: FWD_DIAG, pawnDouble: true, promoteTo: ['CG', 'CA', 'CR', 'CM'], promoZone: CHATURANGA_ZONE }, S_PAWN),
   chaturanga('CA', 'アシュヴァ', '馬', { steps: KNIGHT, slides: none, extraAttacks: none }, S_KNIGHT),
   // ガジャ：前後左右・斜めのちょうど2マス先へ跳躍
   chaturanga('CG', 'ガジャ', '象', { steps: GAJA, slides: none, extraAttacks: none }, S_GAJA),
   chaturanga('CR', 'ラタ', '船', { steps: none, slides: ORTHO, extraAttacks: none }, S_ROOK),
   chaturanga('CM', 'マントリ', '臣', { steps: DIAG, slides: none, extraAttacks: none }, S_MANTRI),
-  chaturanga('CK', 'ラージャ', '王', { steps: ALL8, slides: none, extraAttacks: none, isKing: true }, S_KING),
+  chaturanga('CK', 'ラージャ', '王', { steps: ALL8, slides: none, extraAttacks: none }, S_KING),
 ];
 
 export const PIECES: Record<PieceId, PieceDef> = Object.fromEntries(list.map((d) => [d.id, d])) as Record<PieceId, PieceDef>;
 
-export const KING_IDS: PieceId[] = ['OU', 'BK', 'WK', 'CK'];
+/** 原作で王の役割を持つ駒（プリセットの王駒や旧保存データの移行に使う） */
+export const NATIVE_KING_IDS: PieceId[] = ['OU', 'BK', 'WK', 'CK'];
 
-/** 編成画面で配置できる王駒以外の駒 */
+// ---- 王位（王駒であること）による補正 ----
+/** 王駒になった駒の最大HPに加算される値 */
+export const ROYAL_HP_BONUS = 140;
+/** AIが敵の王駒を評価するときの価値 */
+export const ROYAL_VALUE = 100;
+
+/** 駒の最大HP（王駒なら王位補正込み） */
+export function maxHpOf(kind: PieceId, isKing: boolean): number {
+  return PIECES[kind].hp + (isKing ? ROYAL_HP_BONUS : 0);
+}
+
+/** 編成画面のパレット（どの駒も王駒に指定できる） */
 export const PALETTE_GROUPS: { label: string; ids: PieceId[] }[] = [
-  { label: '将棋', ids: ['FU', 'KY', 'KE', 'GI', 'KI', 'HI', 'KA'] },
-  { label: 'チェス（黒）', ids: ['BP', 'BN', 'BR', 'BB', 'BQ'] },
-  { label: 'チェス（白）', ids: ['WP', 'WN', 'WR', 'WB', 'WQ'] },
-  { label: 'チャトランガ', ids: ['CP', 'CA', 'CG', 'CR', 'CM'] },
+  { label: '将棋', ids: ['FU', 'KY', 'KE', 'GI', 'KI', 'HI', 'KA', 'OU'] },
+  { label: 'チェス（黒）', ids: ['BP', 'BN', 'BR', 'BB', 'BQ', 'BK'] },
+  { label: 'チェス（白）', ids: ['WP', 'WN', 'WR', 'WB', 'WQ', 'WK'] },
+  { label: 'チャトランガ', ids: ['CP', 'CA', 'CG', 'CR', 'CM', 'CK'] },
 ];
 
 export const PLACEABLE_IDS: PieceId[] = PALETTE_GROUPS.flatMap((g) => g.ids);

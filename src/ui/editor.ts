@@ -1,9 +1,10 @@
-import { deployColumns, inDeployZone } from '../core/formations';
+import { inDeployZone } from '../core/formations';
 import { MAX_NON_KING, PIECES, type PieceId } from '../core/pieces';
 import type { Placement, Team, TeamSetup } from '../core/types';
-import { CELL, PAD, cellCenter, drawBoard, drawPiece } from './draw';
+import { CELL, PAD, cellCenter, drawBoard, drawCrown, drawPiece } from './draw';
 
-export type Tool = PieceId | 'erase';
+/** パレットのツール：駒の配置／消しゴム／王冠（王駒の指定） */
+export type Tool = PieceId | 'erase' | 'crown';
 
 /** 編成画面の状態と操作 */
 export class Editor {
@@ -28,18 +29,25 @@ export class Editor {
   }
 
   nonKingCount(team: Team) {
-    return this.setups[team].pieces.filter((p) => !PIECES[p.kind].isKing).length;
+    return this.setups[team].pieces.filter((p) => !p.king).length;
   }
 
-  setKing(team: Team, kind: PieceId) {
-    const k = this.setups[team].pieces.find((p) => PIECES[p.kind].isKing);
-    if (k) k.kind = kind;
-    else this.setups[team].pieces.push({ kind, x: deployColumns(team)[0], y: 4 });
+  kingOf(team: Team): Placement | undefined {
+    return this.setups[team].pieces.find((p) => p.king);
+  }
+
+  /** チームの編成を丸ごと置き換える（プリセット適用など） */
+  replace(team: Team, setup: TeamSetup) {
+    this.setups[team] = setup;
     this.onChange();
   }
 
-  kingOf(team: Team): PieceId {
-    return this.setups[team].pieces.find((p) => PIECES[p.kind].isKing)?.kind ?? 'OU';
+  /** (x,y) の駒を王駒にする（同じチームの他の駒からは王位を外す） */
+  crown(x: number, y: number) {
+    const hit = this.pieceAt(x, y);
+    if (!hit) return;
+    for (const p of this.setups[hit.team].pieces) p.king = p === hit.p;
+    this.onChange();
   }
 
   /** クリック（ドラッグなし）でのツール適用 */
@@ -48,12 +56,15 @@ export class Editor {
     if (team === null) return;
     const hit = this.pieceAt(x, y);
     if (this.tool === 'erase') {
-      if (hit && !PIECES[hit.p.kind].isKing) this.remove(x, y);
+      this.remove(x, y);
       return;
     }
-    if (hit && PIECES[hit.p.kind].isKing) return; // 王駒は置き換えない
+    if (this.tool === 'crown') {
+      this.crown(x, y);
+      return;
+    }
     if (hit) {
-      hit.p.kind = this.tool;
+      hit.p.kind = this.tool; // 王駒の上に置いた場合は、王位を保ったまま駒の種類が変わる
     } else {
       if (this.nonKingCount(team) >= MAX_NON_KING) return;
       this.setups[team].pieces.push({ kind: this.tool, x, y });
@@ -63,7 +74,7 @@ export class Editor {
 
   remove(x: number, y: number) {
     const hit = this.pieceAt(x, y);
-    if (!hit || PIECES[hit.p.kind].isKing) return;
+    if (!hit || hit.p.king) return; // 王駒は消せない（先に王冠を別の駒へ移す）
     const arr = this.setups[hit.team].pieces;
     arr.splice(arr.indexOf(hit.p), 1);
     this.onChange();
@@ -95,12 +106,7 @@ export class Editor {
         if (this.drag?.moved && this.drag.x === p.x && this.drag.y === p.y) continue;
         const [cx, cy] = cellCenter(p.x, p.y);
         drawPiece(ctx, p.kind, team, cx, cy, 60);
-        if (PIECES[p.kind].isKing) {
-          ctx.fillStyle = '#f2d36b';
-          ctx.font = 'bold 11px system-ui, sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText('王', cx + CELL * 0.36, cy - CELL * 0.33);
-        }
+        if (p.king) drawCrown(ctx, cx - CELL * 0.33, cy - CELL * 0.36, 16);
       }
     }
     if (this.drag?.moved) {
