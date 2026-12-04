@@ -39,11 +39,11 @@ export function drawBoard(ctx: CanvasRenderingContext2D, opts: { zones?: boolean
     }
   }
 
-  // 成り区域の目印（将棋3列 / チェス1列）
+  // 成り区域の目印（全駒共通で最奥1列）
   ctx.save();
   ctx.setLineDash([4, 5]);
   ctx.lineWidth = 1.5;
-  for (const [x, col] of [[3, TEAM_COLOR[1]], [6, TEAM_COLOR[0]]] as const) {
+  for (const [x, col] of [[1, TEAM_COLOR[1]], [BOARD_SIZE - 1, TEAM_COLOR[0]]] as const) {
     ctx.strokeStyle = col;
     ctx.globalAlpha = 0.45;
     ctx.beginPath();

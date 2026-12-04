@@ -16,6 +16,8 @@ export interface UnitStats {
   originalKind: PieceId;
   damageDealt: number;
   damageTaken: number;
+  /** 前方以外（側面・後方）にいる敵から受けたダメージ */
+  flankDamageTaken: number;
   kills: number;
   actions: number;
   waits: number;

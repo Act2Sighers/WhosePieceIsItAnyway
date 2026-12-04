@@ -73,6 +73,7 @@ export function validateSetup(team: Team, s: TeamSetup): string | null {
   const kings = s.pieces.filter((p) => PIECES[p.kind].isKing);
   if (kings.length !== 1) return '王駒はちょうど1体必要です';
   if (s.pieces.length - 1 > MAX_NON_KING) return `王駒以外は${MAX_NON_KING}体までです`;
+  if (s.pieces.length - 1 < 1) return '王駒以外の駒が1体以上必要です';
   const seen = new Set<string>();
   for (const p of s.pieces) {
     if (!inDeployZone(team, p.x) || p.y < 0 || p.y >= BOARD_SIZE) return '配置区域外に駒があります';

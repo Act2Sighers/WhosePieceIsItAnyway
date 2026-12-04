@@ -3,7 +3,7 @@ import {
   type PieceId,
 } from './pieces';
 import { Rng } from './rng';
-import { defOf, inPromoZone, slideDamage, type BoardLike } from './rules';
+import { defOf, forwardSign, inPromoZone, slideDamage, type BoardLike } from './rules';
 import { chooseAction } from './ai';
 import type { Action, BattleEvent, BattleResult, Team, TeamSetup, Unit } from './types';
 
@@ -28,6 +28,12 @@ export class Battle implements BoardLike {
     for (const [team, setup] of [[0, left], [1, right]] as const) {
       for (const p of setup.pieces) this.spawn(team, p.kind, p.x, p.y);
     }
+    // 開始時点で王駒のみのチームがあれば即終局
+    for (const team of [0, 1] as const) {
+      if (!this.result && this.onlyKingLeft(team)) {
+        this.finish(team === 0 ? 1 : 0, `チェックメイト：${team === 0 ? '左' : '右'}チームが王駒のみ`);
+      }
+    }
     for (const u of this.units) {
       u.cd = this.rng.range(0, START_JITTER);
       u.cdTotal = Math.max(u.cd, 0.01);
@@ -40,7 +46,7 @@ export class Battle implements BoardLike {
       uid: this.nextUid++, team, kind, x, y,
       hp: def.hp, maxHp: def.hp, cd: 0, cdTotal: 1,
       hasMoved: false, alive: true, diedAt: null,
-      stats: { originalKind: kind, damageDealt: 0, damageTaken: 0, kills: 0, actions: 0, waits: 0, promotedAt: null },
+      stats: { originalKind: kind, damageDealt: 0, damageTaken: 0, flankDamageTaken: 0, kills: 0, actions: 0, waits: 0, promotedAt: null },
     };
     this.units.push(u);
     this.grid[y * BOARD_SIZE + x] = u;
@@ -147,6 +153,7 @@ export class Battle implements BoardLike {
     t.hp -= dmg;
     u.stats.damageDealt += dealt;
     t.stats.damageTaken += dealt;
+    if ((u.x - t.x) * forwardSign(t.team) <= 0) t.stats.flankDamageTaken += dealt;
     this.setCooldown(u, def.interval + (a.mode === 'slide' ? STIFF_PER_SQUARE * a.dist : 0));
 
     if (t.hp <= 0) {
@@ -157,7 +164,11 @@ export class Battle implements BoardLike {
       u.stats.kills++;
       this.emit({ type: 'death', uid: t.uid, by: u.uid, time: this.time });
       if (defOf(t).isKing) {
-        this.finish(u.team, `${defOf(t).name}撃破`);
+        this.finish(u.team, `チェックメイト：${defOf(t).name}撃破`);
+        return;
+      }
+      if (this.onlyKingLeft(t.team)) {
+        this.finish(u.team, `チェックメイト：${t.team === 0 ? '左' : '右'}チームが王駒のみ`);
         return;
       }
     }
@@ -175,6 +186,11 @@ export class Battle implements BoardLike {
     u.hp = Math.max(1, Math.round(nd.hp * ratio));
     u.stats.promotedAt = this.time;
     this.emit({ type: 'promote', uid: u.uid, from: def.id, to, time: this.time });
+  }
+
+  /** 王駒以外の駒が残っていないか */
+  onlyKingLeft(team: Team): boolean {
+    return !this.units.some((u) => u.alive && u.team === team && !defOf(u).isKing);
   }
 
   private finish(winner: Team | null, reason: string) {

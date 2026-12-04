@@ -89,7 +89,7 @@ const S_HORSE = { hp: 120, atk: 15, stepAtk: 16, interval: 1.25, value: 43 };
 const S_GAJA = { hp: 140, atk: 20, stepAtk: 20, interval: 1.1, value: 22 };
 const S_MANTRI = { hp: 105, atk: 15, stepAtk: 15, interval: 1.0, value: 20 };
 
-const SHOGI_ZONE = 3;
+const SHOGI_ZONE = 1;
 const CHESS_ZONE = 1;
 const CHATURANGA_ZONE = 1;
 

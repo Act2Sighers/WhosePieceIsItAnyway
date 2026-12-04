@@ -1,7 +1,7 @@
 // 全駒共通の行動AI。
 // 取りうる行動をすべて列挙し、「得られるもの − 危険」を点数化して最も高い行動を選ぶ。
-import { BOARD_SIZE, PIECES, STIFF_PER_SQUARE } from './pieces';
-import { defOf, generateActions, inBounds, inPromoZone, slideDamage, toWorld, type BoardLike } from './rules';
+import { BOARD_SIZE, PIECES, STIFF_PER_SQUARE, type PieceDef } from './pieces';
+import { defOf, forwardSign, generateActions, inBounds, inPromoZone, slideDamage, toWorld, type BoardLike } from './rules';
 import type { Rng } from './rng';
 import type { Action, Unit } from './types';
 
@@ -40,6 +40,17 @@ export const AI = {
   kingEngageAllies: 1,
   /** 戦いに出た王駒の危険評価の割り算係数 */
   kingEngageRiskDiv: 3,
+  /**
+   * 前にしか進めない駒（歩兵・香車・桂馬・ポーン・パダーティ）の調整。
+   * 成りを目指して前進する重み（1列あたり、成りで得る価値に比例して増える）
+   */
+  promoPull: 1.5,
+  /** 上記のうち、前方に戦う相手がいて攻撃も受けていない平時の倍率 */
+  promoPullCalm: 0.25,
+  /** 攻撃を受けているのに立ち止まることへの追加の危険評価（倍率） */
+  stuckUnderFire: 0.8,
+  /** 成れず、以後どこへも動けなくなるマスへ進むことのコスト */
+  deadEnd: 30,
   /** 行動選択のゆらぎ */
   noise: 1.5,
   /** この時間を過ぎると徐々に攻撃的になる */
@@ -51,12 +62,29 @@ const N = BOARD_SIZE;
 const idx = (x: number, y: number) => y * N + x;
 const cheb = (ax: number, ay: number, bx: number, by: number) => Math.max(Math.abs(ax - bx), Math.abs(ay - by));
 
+/** 倒すと終局する敵（敵チーム最後の王駒以外の駒）。chooseAction ごとに更新 */
+let decisive: Unit | null = null;
+
 /** 駒 t に dmg を与えることの価値 */
 function attackValue(dmg: number, t: Unit): number {
   const tv = PIECES[t.kind].value;
   let v = (Math.min(dmg, t.hp) / t.maxHp) * tv;
-  if (dmg >= t.hp) v += PIECES[t.kind].isKing ? AI.kingKillBonus : tv * AI.killBonus;
+  if (dmg >= t.hp) v += PIECES[t.kind].isKing || t === decisive ? AI.kingKillBonus : tv * AI.killBonus;
   return v;
+}
+
+/** 前方にしか移動できない駒か */
+export function isForwardOnly(def: PieceDef): boolean {
+  const moves = def.steps.concat(def.slides);
+  return moves.length > 0 && moves.every((v) => v[0] > 0);
+}
+
+/** (x,y) から、盤内に1つでも移動先（占有は無視）があるか */
+function hasAnyMoveFrom(def: PieceDef, team: Unit['team'], x: number, y: number): boolean {
+  return def.steps.concat(def.slides).some((v) => {
+    const [dx, dy] = toWorld(v, team);
+    return inBounds(x + dx, y + dy);
+  });
 }
 
 /**
@@ -136,7 +164,12 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
 
   const def = defOf(u);
   const isKing = !!def.isKing;
-  const selfValue = isKing ? AI.kingSelfValue : def.value;
+  const enemies = ctx.units.filter((e) => e.alive && e.team !== u.team);
+  const enemyNonKings = enemies.filter((e) => !PIECES[e.kind].isKing);
+  decisive = enemyNonKings.length === 1 ? enemyNonKings[0] : null;
+  // 自分が味方最後の王駒以外の駒なら、倒されると終局するので王駒並みに身を守る
+  const lastStanding = !isKing && !ctx.units.some((a) => a.alive && a.team === u.team && a !== u && !PIECES[a.kind].isKing);
+  const selfValue = isKing || lastStanding ? AI.kingSelfValue : def.value;
   const aggression = 1 + Math.max(0, ctx.time - AI.aggressionStart) / AI.aggressionRamp;
   // 味方がほぼいなくなった王駒は前に出て戦う
   const allies = ctx.units.filter((a) => a.alive && a.team === u.team && a !== u).length;
@@ -146,14 +179,17 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
     : AI.risk / aggression;
   const threat = threatMap(ctx, u);
 
-  const enemies = ctx.units.filter((e) => e.alive && e.team !== u.team);
   const myKing = ctx.units.find((k) => k.alive && k.team === u.team && PIECES[k.kind].isKing);
   const enemyKing = enemies.find((k) => PIECES[k.kind].isKing);
 
   // 接近の目標距離：最も近い敵（自王に迫る敵ほど近いとみなす）と敵王
+  const fwdOnly = isForwardOnly(def);
+  const fs = forwardSign(u.team);
   const nearestDist = (x: number, y: number) => {
     let d = Infinity;
     for (const e of enemies) {
+      // 前にしか進めない駒は、自分より前にいる敵だけを目標にする
+      if (fwdOnly && (e.x - x) * fs < 1) continue;
       let de = cheb(x, y, e.x, e.y);
       if (myKing && !isKing && cheb(e.x, e.y, myKing.x, myKing.y) <= 2) de -= AI.defendKing;
       if (de < d) d = de;
@@ -178,19 +214,31 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
     return c;
   };
 
+  // 成りで得られる価値（成り先が複数なら平均）
+  const promoGain = def.promoteTo
+    ? def.promoteTo.reduce((a, p) => a + PIECES[p].value, 0) / def.promoteTo.length - def.value
+    : 0;
+  // 「やることが無い（前方に敵がいない）」か「攻撃を受けているのに反撃できない」状態
+  const hereThreat = threat[idx(u.x, u.y)];
+  const helpless = fwdOnly && (!Number.isFinite(curNear) || (hereThreat > 0 && bestOpportunity(ctx, u, u.x, u.y) === 0));
+  const delta = (a: number, b: number) => (a === b ? 0 : Math.max(-AI.approachCap, Math.min(AI.approachCap, a - b)));
+
   const positional = (x: number, y: number, stiff: number) => {
     let s = 0;
     const cap = AI.approachCap;
-    s += Math.max(-cap, Math.min(cap, curNear - nearestDist(x, y))) * approachW;
+    s += delta(curNear, nearestDist(x, y)) * approachW;
     s += Math.max(-cap, Math.min(cap, curKing - kingDist(x, y))) * approachKW;
     s += bestOpportunity(ctx, u, x, y) * AI.opportunity;
     s -= dangerCost(threat[idx(x, y)] * (1 + stiff * 0.5), u, selfValue, risk);
     s -= stiff * AI.stiffCost;
     if (isKing) s += alliesAround(x, y) * AI.kingHuddle;
-    if (inPromoZone(def, u.team, x)) {
-      const gain = Math.max(...def.promoteTo!.map((p) => PIECES[p].value)) - def.value;
-      s += gain * AI.promote;
+    const promotes = inPromoZone(def, u.team, x);
+    if (promotes) s += promoGain * AI.promote;
+    if (fwdOnly && promoGain > 0) {
+      // 成りを目指して前へ
+      s += (x - u.x) * fs * AI.promoPull * (helpless ? 1 : AI.promoPullCalm) * (1 + promoGain / 20);
     }
+    if (!promotes && !hasAnyMoveFrom(def, u.team, x, y)) s -= AI.deadEnd;
     return s;
   };
 
@@ -199,7 +247,10 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
   for (const a of actions) {
     let s: number;
     if (a.kind === 'wait') {
-      s = -dangerCost(threat[idx(u.x, u.y)], u, selfValue, risk) + (isKing ? alliesAround(u.x, u.y) * AI.kingHuddle : 0);
+      const hereDanger = dangerCost(hereThreat, u, selfValue, risk);
+      s = -hereDanger + (isKing ? alliesAround(u.x, u.y) * AI.kingHuddle : 0);
+      // 前にしか進めない駒が攻撃を受けながら立ち止まるのは避ける
+      if (helpless) s -= hereDanger * AI.stuckUnderFire;
       s += bestOpportunity(ctx, u, u.x, u.y) * AI.opportunity * 0.5;
     } else if (a.kind === 'move') {
       s = positional(a.x, a.y, a.slide ? STIFF_PER_SQUARE * a.dist : 0);
