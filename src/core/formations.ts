@@ -41,10 +41,13 @@ export const PRESETS: { id: PresetId; label: string }[] = [
 
 export function makePreset(id: PresetId, team: Team, rng: Rng, king?: PieceId): TeamSetup {
   switch (id) {
+    // 将棋・チャトランガは原作どおり盤の中心に対して点対称、チェスは線対称に並べる
     case 'shogi':
       return fromRows(team,
         ['KY', 'KE', 'GI', 'KI', 'OU', 'KI', 'GI', 'KE', 'KY'],
-        ['FU', 'KA', 'FU', 'FU', 'FU', 'FU', 'FU', 'HI', 'FU'], king);
+        team === 0
+          ? ['FU', 'KA', 'FU', 'FU', 'FU', 'FU', 'FU', 'HI', 'FU']
+          : ['FU', 'HI', 'FU', 'FU', 'FU', 'FU', 'FU', 'KA', 'FU'], king);
     case 'chessBlack':
     case 'chessWhite': {
       const c = id === 'chessBlack' ? 'B' : 'W';
@@ -55,7 +58,9 @@ export function makePreset(id: PresetId, team: Team, rng: Rng, king?: PieceId): 
     }
     case 'chaturanga':
       return fromRows(team,
-        ['CR', 'CA', 'CG', 'CM', 'CK', null, 'CG', 'CA', 'CR'],
+        team === 0
+          ? ['CR', 'CA', 'CG', 'CM', 'CK', null, 'CG', 'CA', 'CR']
+          : ['CR', 'CA', 'CG', null, 'CK', 'CM', 'CG', 'CA', 'CR'],
         ['CP', 'CP', 'CP', 'CP', 'CP', 'CP', 'CP', 'CP', 'CP'], king);
     case 'random': {
       const [bx, fx] = deployColumns(team);

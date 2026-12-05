@@ -109,6 +109,8 @@ export function drawPiece(
   ctx.imageSmoothingQuality = 'high';
   ctx.translate(Math.round(cx), Math.round(cy));
   if (sp.rotate) ctx.rotate(team === 0 ? Math.PI / 2 : -Math.PI / 2);
+  // キャラクター画像は右（斜め手前）向きに描かれているので、右チームは左右反転して前方を向かせる
+  if (!sp.pixel && team === 1) ctx.scale(-1, 1);
   const x0 = -w / 2, y0 = -h / 2;
   const sil = tinted(sp, TEAM_COLOR[team]);
   const o = sp.pixel ? Math.max(1, scale) : Math.max(1.5, size * 0.025);
