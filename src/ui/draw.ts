@@ -1,6 +1,6 @@
 import { BOARD_SIZE, PIECES, type PieceId } from '../core/pieces';
 import type { Team } from '../core/types';
-import { spriteFor, tinted } from './sprites';
+import { resolveSprite, shortName, tinted } from './sprites';
 
 export const CELL = 72;
 export const PAD = 22;
@@ -79,99 +79,102 @@ export function drawBoard(ctx: CanvasRenderingContext2D, opts: { zones?: boolean
 }
 
 export interface PieceDrawOpts {
-  /** ポーンから成った駒か（(prom) 画像を使う） */
+  /** 成る前の駒の種類（unique 表示では成っても元のキャラクターで描く） */
+  original?: PieceId;
+  /** 成った駒か（ポーン・パダーティの成りは (prom) 画像を使う） */
   promoted?: boolean;
   /** シルエットに重ねる色（被弾フラッシュなど） */
   tint?: { color: string; alpha: number };
 }
 
 /**
- * 駒を1つ描く。画像素材があればそれを使い、所属チームは縁取りの色で示す。
- * 将棋駒の画像は前方（左チームは右、右チームは左）へ回転させる。
+ * 駒を1つ描く。画像の選び方は resolveSprite() を参照。所属チームは縁取りの色で示す。
+ * typical の将棋駒の画像は前方（左チームは右、右チームは左）へ回転させる。
  */
 export function drawPiece(
   ctx: CanvasRenderingContext2D, kind: PieceId, team: Team,
   cx: number, cy: number, size: number, opts: PieceDrawOpts = {},
 ) {
-  const img = spriteFor(kind, opts.promoted);
-  if (!img) {
-    drawPieceVector(ctx, kind, team, cx, cy, size);
+  const original = opts.original ?? kind;
+  const { sprite: sp, label } = resolveSprite(kind, original, opts.promoted ?? kind !== original);
+  if (!sp) {
+    drawPiecePlaceholder(ctx, kind, team, cx, cy, size);
     return;
   }
-  const raw = size / img.naturalWidth;
-  const scale = raw >= 1 ? Math.floor(raw) : raw;
-  const w = img.naturalWidth * scale, h = img.naturalHeight * scale;
+  const raw = size / Math.max(sp.w, sp.h);
+  const scale = sp.pixel && raw >= 1 ? Math.floor(raw) : raw;
+  const w = sp.w * scale, h = sp.h * scale;
   ctx.save();
-  ctx.imageSmoothingEnabled = false;
+  ctx.imageSmoothingEnabled = !sp.pixel;
+  ctx.imageSmoothingQuality = 'high';
   ctx.translate(Math.round(cx), Math.round(cy));
-  if (PIECES[kind].family === 'shogi') ctx.rotate(team === 0 ? Math.PI / 2 : -Math.PI / 2);
+  if (sp.rotate) ctx.rotate(team === 0 ? Math.PI / 2 : -Math.PI / 2);
   const x0 = -w / 2, y0 = -h / 2;
-  const sil = tinted(img, TEAM_COLOR[team]);
-  const o = Math.max(1, scale);
+  const sil = tinted(sp, TEAM_COLOR[team]);
+  const o = sp.pixel ? Math.max(1, scale) : Math.max(1.5, size * 0.025);
   for (const [dx, dy] of [[-o, 0], [o, 0], [0, -o], [0, o], [-o, -o], [o, -o], [-o, o], [o, o]]) {
     ctx.drawImage(sil, x0 + dx, y0 + dy, w, h);
   }
-  ctx.drawImage(img, x0, y0, w, h);
+  ctx.drawImage(sp.src, x0, y0, w, h);
   if (opts.tint) {
     ctx.globalAlpha *= opts.tint.alpha;
-    ctx.drawImage(tinted(img, opts.tint.color), x0, y0, w, h);
+    ctx.drawImage(tinted(sp, opts.tint.color), x0, y0, w, h);
   }
+  ctx.restore();
+  if (label) drawPromoLabel(ctx, label, cx, cy + size * 0.36, size);
+}
+
+/** unique 表示で成ったときに添える成り先の名前 */
+function drawPromoLabel(ctx: CanvasRenderingContext2D, text: string, cx: number, cy: number, size: number) {
+  ctx.save();
+  const fs = Math.max(9, Math.round(size * 0.19));
+  ctx.font = `bold ${fs}px system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const w = Math.min(size * 1.1, ctx.measureText(text).width + 8), h = fs + 4;
+  ctx.fillStyle = 'rgba(120,20,16,0.9)';
+  ctx.strokeStyle = '#ffcf6b';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(cx - w / 2, cy - h / 2, w, h, 3);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#ffe9b0';
+  ctx.fillText(text, cx, cy + 0.5, w - 4);
   ctx.restore();
 }
 
-/** 画像が無い場合の図形による描画 */
-function drawPieceVector(
+const PLACEHOLDER_FILL: Record<string, string> = {
+  shogi: '#f1d9a6', 'chess-black': '#3a3a40', 'chess-white': '#ecebe4', chaturanga: '#e3a965',
+};
+
+/** 画像がどこにも無い駒の代用：流派ごとの色の矩形＋駒名 */
+function drawPiecePlaceholder(
   ctx: CanvasRenderingContext2D, kind: PieceId, team: Team,
   cx: number, cy: number, size: number,
 ) {
   const def = PIECES[kind];
-  const fwd = team === 0 ? 1 : -1;
-  const s = size;
+  const s = size * 0.8;
+  const fill = PLACEHOLDER_FILL[def.family === 'chess' ? `chess-${def.color}` : def.family];
   ctx.save();
   ctx.translate(cx, cy);
-
-  if (def.family === 'shogi') {
-    ctx.beginPath();
-    const p: [number, number][] = [[0.47, 0], [0.18, -0.36], [-0.4, -0.4], [-0.4, 0.4], [0.18, 0.36]];
-    p.forEach(([fx, sy], i) => (i ? ctx.lineTo(fx * s * fwd, sy * s) : ctx.moveTo(fx * s * fwd, sy * s)));
-    ctx.closePath();
-    ctx.fillStyle = '#f4dcaa';
-    ctx.fill();
-    ctx.lineWidth = Math.max(2, s * 0.05);
-    ctx.strokeStyle = TEAM_COLOR[team];
-    ctx.stroke();
-    ctx.fillStyle = def.promoted ? '#c0261c' : '#1b1b1b';
-    ctx.font = `bold ${Math.round(s * 0.44)}px 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif JP', serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(def.glyph, -s * 0.03 * fwd, s * 0.02);
-  } else {
-    ctx.beginPath();
-    ctx.arc(0, 0, s * 0.4, 0, Math.PI * 2);
-    ctx.fillStyle = def.color === 'white' ? '#7d7a72' : '#efe6cf';
-    ctx.fill();
-    ctx.lineWidth = Math.max(2, s * 0.05);
-    ctx.strokeStyle = TEAM_COLOR[team];
-    ctx.stroke();
-    // 前方の目印
-    ctx.beginPath();
-    ctx.moveTo(s * 0.5 * fwd, 0);
-    ctx.lineTo(s * 0.38 * fwd, -s * 0.09);
-    ctx.lineTo(s * 0.38 * fwd, s * 0.09);
-    ctx.closePath();
-    ctx.fillStyle = TEAM_COLOR[team];
-    ctx.fill();
-
-    ctx.font = `${Math.round(s * 0.52)}px 'Segoe UI Symbol', 'DejaVu Sans', 'Noto Sans Symbols2', serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const g = def.glyph + '︎';
-    ctx.lineWidth = Math.max(1.5, s * 0.035);
-    ctx.strokeStyle = def.color === 'white' ? '#111' : '#f7f2e2';
-    ctx.strokeText(g, 0, s * 0.03);
-    ctx.fillStyle = def.color === 'white' ? '#fbfbf7' : '#141414';
-    ctx.fillText(g, 0, s * 0.03);
-  }
+  ctx.beginPath();
+  ctx.roundRect(-s / 2, -s / 2, s, s, Math.max(2, s * 0.1));
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.lineWidth = Math.max(2, size * 0.05);
+  ctx.strokeStyle = TEAM_COLOR[team];
+  ctx.stroke();
+  // 駒名（長い名前は2行に分ける）
+  const name = shortName(kind);
+  const lines = name.length > 3 ? [name.slice(0, Math.ceil(name.length / 2)), name.slice(Math.ceil(name.length / 2))] : [name];
+  const longest = Math.max(...lines.map((l) => l.length));
+  const fs = Math.max(7, Math.min(s * 0.4, (s * 0.88) / longest));
+  ctx.font = `bold ${fs}px system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = def.promoted ? '#c0261c' : def.color === 'black' ? '#f3f0e6' : '#1b1b1b';
+  lines.forEach((l, i) => ctx.fillText(l, 0, (i - (lines.length - 1) / 2) * fs * 1.1));
   ctx.restore();
 }
 

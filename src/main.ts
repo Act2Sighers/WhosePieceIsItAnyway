@@ -6,7 +6,7 @@ import type { Team, TeamSetup } from './core/types';
 import { BattleView, type LogEntry } from './ui/battleView';
 import { CANVAS_PX, CELL, PAD, drawCrown, drawPiece, hpColor, setupCanvas } from './ui/draw';
 import { Editor, drawMoveDiagram, type Tool } from './ui/editor';
-import { TITLE_URL, loadSprites } from './ui/sprites';
+import { TITLE_URL, loadSprites, pieceStyle, setPieceStyle } from './ui/sprites';
 
 await loadSprites();
 if (TITLE_URL) {
@@ -150,6 +150,13 @@ function refreshPanels() {
 // ---------------- パレット・駒情報 ----------------
 const palette = $<HTMLDivElement>('#palette');
 const toolButtons = new Map<Tool, HTMLButtonElement>();
+const paletteIcons: [CanvasRenderingContext2D, PieceId][] = [];
+function drawPaletteIcons() {
+  for (const [cx, id] of paletteIcons) {
+    cx.clearRect(0, 0, 32, 32);
+    drawPiece(cx, id, 0, 16, 16, 30);
+  }
+}
 
 function selectTool(t: Tool) {
   editor.tool = t;
@@ -165,8 +172,7 @@ for (const g of PALETTE_GROUPS) {
     const b = document.createElement('button');
     b.className = 'piece';
     const c = document.createElement('canvas');
-    const cx = setupCanvas(c, 32, 32);
-    drawPiece(cx, id, 0, 16, 16, 30);
+    paletteIcons.push([setupCanvas(c, 32, 32), id]);
     b.append(c, document.createTextNode(PIECES[id].name.replace(/^(黒|白)の/, '')));
     b.title = PIECES[id].name;
     b.addEventListener('click', () => selectTool(id));
@@ -194,6 +200,23 @@ for (const g of PALETTE_GROUPS) {
   toolButtons.set('crown', cb);
   row.append(b, cb);
   palette.append(row);
+}
+
+drawPaletteIcons();
+
+// 駒の表示スタイル（unique / typical）の切り替え
+{
+  const sel = $<HTMLSelectElement>('#piece-style');
+  sel.value = pieceStyle();
+  sel.addEventListener('change', () => {
+    setPieceStyle(sel.value === 'typical' ? 'typical' : 'unique');
+    drawPaletteIcons();
+    if (infoKind) {
+      const k = infoKind;
+      infoKind = null;
+      showInfo(k);
+    }
+  });
 }
 
 const info = $<HTMLDivElement>('#piece-info');

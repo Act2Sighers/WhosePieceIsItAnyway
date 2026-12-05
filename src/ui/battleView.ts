@@ -323,6 +323,7 @@ export class BattleView {
       // 被弾フラッシュ
       const hit = v?.hitT !== undefined && t >= v.hitT && t - v.hitT < 0.15;
       drawPiece(ctx, u.kind, u.team, cx, cy - 5, size * scale, {
+        original: u.stats.originalKind,
         promoted: u.stats.promotedAt !== null,
         tint: hit ? { color: '#ff3c28', alpha: 0.6 } : undefined,
       });

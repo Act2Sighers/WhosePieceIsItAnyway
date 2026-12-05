@@ -1,8 +1,15 @@
-// graphics/ フォルダのドット絵素材の読み込みと、色付きシルエットの生成。
+// graphics/ フォルダの画像素材の読み込みと、駒ごとに使う画像の決定。
+//
+// 駒の表示スタイルは2種類：
+//   unique  … piece(unique) のキャラクター画像（既定）
+//   typical … piece(typical) の原作準拠のドット絵
+// 画像が無いときの代用の順番は resolveSprite() を参照。
 import { PIECES, type PieceId } from '../core/pieces';
 
-/** 駒の種類 → 画像ファイル名（拡張子なし） */
-const FILES: Partial<Record<PieceId, string>> = {
+export type PieceStyle = 'unique' | 'typical';
+
+/** 駒の種類 → typical 画像のファイル名（拡張子なし） */
+const TYPICAL: Partial<Record<PieceId, string>> = {
   FU: 'shogi_Pawn', TO: 'shogi_PromotedPawn(prom)',
   KY: 'shogi_Lance', NY: 'shogi_PromotedLance(prom)',
   KE: 'shogi_Knight', NK: 'shogi_PromotedKnight(prom)',
@@ -13,58 +20,179 @@ const FILES: Partial<Record<PieceId, string>> = {
   CP: 'chaturanga_Padati', CA: 'chaturanga_Ashva', CG: 'chaturanga_Gaja',
   CR: 'chaturanga_Ratha', CM: 'chaturanga_Mantri', CK: 'chaturanga_Raja',
 };
-for (const c of ['Black', 'White']) {
+/** 駒の種類 → unique 画像（キャラクター）のファイル名 */
+const UNIQUE: Partial<Record<PieceId, string>> = {
+  FU: 'shogi_Hohei-Chan', KY: 'shogi_Kyosha-Chan', KE: 'shogi_Keima-Chan', GI: 'shogi_Ginsho-Chan',
+  KI: 'shogi_Kinsho-Chan', OU: 'shogi_Gyokusho-Chan', HI: 'shogi_Hisha-Chan', KA: 'shogi_Kakugyo-Chan',
+};
+for (const [c, chara] of [['Black', 'Chrono'], ['White', 'Syrono']]) {
   for (const [b, name] of [['P', 'Pawn'], ['N', 'Knight'], ['R', 'Rook'], ['B', 'Bishop'], ['Q', 'Queen'], ['K', 'King']]) {
-    FILES[(c[0] + b) as PieceId] = `chess_${c}${name}`;
+    TYPICAL[(c[0] + b) as PieceId] = `chess_${c}${name}`;
+    UNIQUE[(c[0] + b) as PieceId] = `chess_${chara}${name}-Chan`;
   }
 }
 
-const urls = import.meta.glob('../../graphics/*.png', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
-const byName = new Map<string, string>();
-for (const [path, url] of Object.entries(urls)) byName.set(path.replace(/^.*\//, '').replace(/\.png$/, ''), url);
+const urls = import.meta.glob('../../graphics/**/*.png', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
+/** 'typical/名前' 'unique/名前' 'gameTitle' → URL */
+const byKey = new Map<string, string>();
+for (const [path, url] of Object.entries(urls)) {
+  const m = path.match(/graphics\/(?:piece\((typical|unique)\)\/)?([^/]+)\.png$/);
+  if (m) byKey.set(m[1] ? `${m[1]}/${m[2]}` : m[2], url);
+}
 
-export const TITLE_URL = byName.get('gameTitle');
+export const TITLE_URL = byKey.get('gameTitle');
 
-const images = new Map<string, HTMLImageElement>();
-const tints = new Map<string, HTMLCanvasElement>();
+/** 描画に使う画像 */
+export interface Sprite {
+  src: HTMLImageElement | HTMLCanvasElement;
+  w: number;
+  h: number;
+  /** ドット絵（拡大時にぼかさない）か */
+  pixel: boolean;
+  /** 前方へ回転させるか（typical の将棋駒） */
+  rotate: boolean;
+}
 
-/** 全画像を読み込む（失敗した画像は従来の図形描画で代用） */
+const sprites = new Map<string, Sprite>();
+const tints = new WeakMap<Sprite, Map<string, HTMLCanvasElement>>();
+
+/** キャラクター画像は大きいので、読み込み時に表示に十分な大きさまで縮めておく */
+const UNIQUE_PX = 192;
+
+function shrink(img: HTMLImageElement, px: number): HTMLCanvasElement {
+  let src: HTMLImageElement | HTMLCanvasElement = img;
+  let w = img.naturalWidth, h = img.naturalHeight;
+  // 半分ずつ縮めると線がつぶれにくい
+  while (w / 2 >= px) {
+    const c = document.createElement('canvas');
+    c.width = Math.round(w / 2);
+    c.height = Math.round(h / 2);
+    const x = c.getContext('2d')!;
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(src, 0, 0, c.width, c.height);
+    src = c; w = c.width; h = c.height;
+  }
+  if (src instanceof HTMLCanvasElement) return src;
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  c.getContext('2d')!.drawImage(src, 0, 0);
+  return c;
+}
+
+/** 全画像を読み込む（読めなかった画像は無いものとして代用処理に回す） */
 export async function loadSprites(): Promise<void> {
-  await Promise.all([...byName.entries()].map(([name, url]) => new Promise<void>((resolve) => {
+  await Promise.all([...byKey.entries()].map(([key, url]) => new Promise<void>((resolve) => {
+    if (key === 'gameTitle') return resolve();
     const img = new Image();
-    img.onload = () => { images.set(name, img); resolve(); };
+    img.onload = () => {
+      const unique = key.startsWith('unique/');
+      const src = unique ? shrink(img, UNIQUE_PX) : img;
+      sprites.set(key, {
+        src, w: src.width, h: src.height,
+        pixel: !unique,
+        rotate: !unique && key.startsWith('typical/shogi_'),
+      });
+      resolve();
+    };
     img.onerror = () => resolve();
     img.src = url;
   })));
 }
 
+// ---------------- 表示スタイル ----------------
+const STYLE_KEY = 'wpiia.pieceStyle';
+let style: PieceStyle = (() => {
+  try { return localStorage.getItem(STYLE_KEY) === 'typical' ? 'typical' : 'unique'; } catch { return 'unique'; }
+})();
+export function pieceStyle(): PieceStyle { return style; }
+export function setPieceStyle(s: PieceStyle) {
+  style = s;
+  try { localStorage.setItem(STYLE_KEY, s); } catch { /* 保存できなくても動作には影響しない */ }
+}
+
+/** 表示用の短い駒名（「黒の」「白の」を省く） */
+export function shortName(kind: PieceId): string {
+  return PIECES[kind].name.replace(/^(黒|白)の/, '');
+}
+
+function typicalSprite(kind: PieceId): Sprite | undefined {
+  const f = TYPICAL[kind];
+  return f ? sprites.get(`typical/${f}`) : undefined;
+}
+
+const moveKey = (k: PieceId) => {
+  const d = PIECES[k];
+  const s = (v: readonly (readonly [number, number])[]) => v.map((p) => p.join(',')).sort().join(' ');
+  return `${s(d.steps)}|${s(d.slides)}|${s(d.extraAttacks)}`;
+};
+
+/** 成り先と同じ動きをする、画像付きの成っていない駒（同じ流派・同じ色を優先） */
+function sameMoveSprite(kind: PieceId): Sprite | undefined {
+  const d = PIECES[kind], key = moveKey(kind);
+  const cands = (Object.keys(PIECES) as PieceId[])
+    .filter((k) => k !== kind && !PIECES[k].promoted && moveKey(k) === key && typicalSprite(k))
+    .sort((a, b) => score(b) - score(a));
+  function score(k: PieceId) {
+    return (PIECES[k].family === d.family ? 2 : 0) + (PIECES[k].color === d.color ? 1 : 0);
+  }
+  return cands.length ? typicalSprite(cands[0]) : undefined;
+}
+
 /**
- * 駒の画像。ポーン・パダーティから成った駒は (prom) 版があればそれを使う。
+ * typical 表示の画像。
+ * ポーン・パダーティから成った駒は (prom) 版 → 無ければその駒の通常版。
+ * 成り駒の画像が無ければ、同じ動きの駒の画像で代用する（と金 → 金将 など）。
  */
-export function spriteFor(kind: PieceId, promotedFromPawn = false): HTMLImageElement | undefined {
-  const base = FILES[kind];
-  if (!base) return undefined;
-  if (promotedFromPawn && PIECES[kind].family !== 'shogi') {
-    const p = images.get(`${base}(prom)`);
+function typicalFor(kind: PieceId, promoted: boolean): Sprite | undefined {
+  const f = TYPICAL[kind];
+  if (promoted && f && PIECES[kind].family !== 'shogi') {
+    const p = sprites.get(`typical/${f}(prom)`);
     if (p) return p;
   }
-  return images.get(base);
+  return typicalSprite(kind) ?? (promoted || PIECES[kind].promoted ? sameMoveSprite(kind) : undefined);
+}
+
+export interface Resolved {
+  sprite?: Sprite;
+  /** 画像の下に添える成り先の名前（unique 表示で成ったとき） */
+  label?: string;
+}
+
+/**
+ * 駒の描画に使う画像を決める。
+ *   unique : 元の駒のキャラクター画像。成っても画像は変えず、成り先の名前を添える。
+ *            キャラクター画像が無い駒は typical で代用。
+ *   typical: 上の typicalFor() の順で探す。
+ *   どちらも無ければ sprite なし（色付きの矩形＋駒名で描く）。
+ * @param original 成る前の駒の種類（成っていなければ kind と同じ）
+ */
+export function resolveSprite(kind: PieceId, original: PieceId = kind, promoted = kind !== original): Resolved {
+  if (style === 'unique') {
+    const f = UNIQUE[original];
+    const u = f ? sprites.get(`unique/${f}`) : undefined;
+    if (u) return { sprite: u, label: kind !== original ? shortName(kind) : undefined };
+  }
+  return { sprite: typicalFor(kind, promoted) };
 }
 
 /** 画像の不透明部分を単色で塗ったシルエット（縁取り・被弾表現用） */
-export function tinted(img: HTMLImageElement, color: string): HTMLCanvasElement {
-  const key = `${img.src}|${color}`;
-  let c = tints.get(key);
+export function tinted(sp: Sprite, color: string): HTMLCanvasElement {
+  let m = tints.get(sp);
+  if (!m) tints.set(sp, (m = new Map()));
+  let c = m.get(color);
   if (!c) {
     c = document.createElement('canvas');
-    c.width = img.naturalWidth;
-    c.height = img.naturalHeight;
+    c.width = sp.w;
+    c.height = sp.h;
     const x = c.getContext('2d')!;
-    x.drawImage(img, 0, 0);
+    x.drawImage(sp.src, 0, 0);
     x.globalCompositeOperation = 'source-in';
     x.fillStyle = color;
     x.fillRect(0, 0, c.width, c.height);
-    tints.set(key, c);
+    m.set(color, c);
   }
   return c;
 }
+
+/** 対応表（調査・確認用） */
+export const SPRITE_FILES = { TYPICAL, UNIQUE };
