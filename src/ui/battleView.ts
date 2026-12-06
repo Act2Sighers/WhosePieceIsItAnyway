@@ -1,5 +1,5 @@
 import type { Battle } from '../core/battle';
-import { RICH, lastColumnProgress, promotionOf } from '../core/abilities';
+import { RICH, promotionOf, promotionProgress } from '../core/abilities';
 import { PIECES } from '../core/pieces';
 import { isCounted } from '../core/rules';
 import type { BattleEvent, Unit } from '../core/types';
@@ -102,6 +102,11 @@ export class BattleView {
           }
           this.fx.push({ kind: 'glow', x: ax, y: ay, color, t0: e.time + delay });
           this.fx.push({ kind: 'ring', x: px, y: py, color, t0: impact });
+          if (e.evaded) {
+            // 【飛行術】回避
+            this.popups.push({ x: px, y: py - 10, text: '回避', color: '#9fe3ff', t0: impact, big: true });
+            break;
+          }
           this.v(e.target).hitT = impact;
           const big = e.mode === 'slide' && e.dist >= 3;
           this.popups.push({ x: px, y: py - 10, text: String(e.dmg), color: big ? '#ffd34d' : '#fff', t0: impact, big });
@@ -165,6 +170,23 @@ export class BattleView {
           const impact = e.time + 0.08;
           this.v(e.target).hitT = impact;
           this.popups.push({ x: px, y: py - 10, text: String(e.dmg), color: '#ffb36b', t0: impact, big: true });
+          break;
+        }
+        case 'mend': {
+          // 【山越え】の回復：緑の弧を飛ばす
+          const s = this.unit(e.uid), t = this.unit(e.target);
+          const [ax, ay] = cellCenter(s.x, s.y);
+          const [px, py] = cellCenter(t.x, t.y);
+          const travel = 0.25;
+          this.fx.push({ kind: 'arc', ax, ay, tx: px, ty: py, color: '#4fd67a', t0: e.time, travel });
+          this.fx.push({ kind: 'ring', x: px, y: py, color: '#7dffa0', t0: e.time + travel });
+          this.popups.push({ x: px, y: py - 10, text: `+${e.amount}`, color: '#7dffa0', t0: e.time + travel, big: true });
+          break;
+        }
+        case 'smash': {
+          const t = this.unit(e.target);
+          const [px, py] = cellCenter(t.x, t.y);
+          this.popups.push({ x: px, y: py - 30, text: '衝撃', color: '#c9a2ff', t0: e.time + 0.1, big: true });
           break;
         }
         case 'heal': {
@@ -457,7 +479,19 @@ export class BattleView {
         ctx.fillRect(bx, by + 5, bw * Math.min(1, ready), 2);
         if (promo) {
           ctx.fillStyle = '#e8b93c';
-          ctx.fillRect(bx, by + 8, bw * lastColumnProgress(u.team, u.x), 2);
+          ctx.fillRect(bx, by + 8, bw * promotionProgress(promo, u.team, u.x, u.traveled), 2);
+        }
+        // 【衝撃術】で行動ゲージが遅くなっている
+        if (u.slowUntil !== undefined && t < u.slowUntil) {
+          ctx.save();
+          ctx.strokeStyle = '#b388ff';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([4, 4]);
+          ctx.lineDashOffset = -t * 20;
+          ctx.beginPath();
+          ctx.arc(cx, cy - 5, CELL * 0.42, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
         }
       }
       ctx.restore();

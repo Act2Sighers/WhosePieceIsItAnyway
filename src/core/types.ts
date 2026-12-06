@@ -57,6 +57,21 @@ export interface Unit {
   skin?: { image: string; label: boolean };
   /** インナー・ボムの爆発待ち：この時刻に爆発して消える */
   bombAt?: number;
+  /** これまでの合計移動距離（マス。【龍化】の条件） */
+  traveled: number;
+  /** 王位覚醒で得た性質（王位を持っている間だけ有効） */
+  royal?: {
+    /** 【海渡り】移動で味方を飛び越えられる */
+    passAllies?: boolean;
+    /** 【山越え】攻撃の代わりに味方を回復する */
+    healer?: boolean;
+    /** 【飛行術】回避の確率 */
+    evade?: number;
+    /** 【衝撃術】突進攻撃で衝撃を起こす */
+    smash?: boolean;
+  };
+  /** 【衝撃術】で行動ゲージが遅くなっている期限 */
+  slowUntil?: number;
   diedAt: number | null;
   stats: UnitStats;
 }
@@ -66,11 +81,13 @@ export type AttackMode = 'step' | 'extra' | 'slide';
 export type Action =
   | { kind: 'wait' }
   | { kind: 'move'; x: number; y: number; dist: number; slide: boolean }
-  | { kind: 'attack'; mode: AttackMode; target: Unit; endX: number; endY: number; dist: number };
+  | { kind: 'attack'; mode: AttackMode; target: Unit; endX: number; endY: number; dist: number }
+  /** 【山越え】味方の回復（移動の代わり） */
+  | { kind: 'heal'; target: Unit };
 
 export type BattleEvent =
   | { type: 'move'; uid: number; fx: number; fy: number; tx: number; ty: number; time: number; slide: boolean }
-  | { type: 'attack'; uid: number; target: number; fx: number; fy: number; ax: number; ay: number; tx: number; ty: number; dmg: number; mode: AttackMode; dist: number; time: number }
+  | { type: 'attack'; uid: number; target: number; fx: number; fy: number; ax: number; ay: number; tx: number; ty: number; dmg: number; mode: AttackMode; dist: number; time: number; evaded?: boolean }
   | { type: 'death'; uid: number; by: number; time: number }
   /** 駒種が変わった（成り・能力による変化）。name は能力名 */
   | { type: 'promote'; uid: number; from: PieceId; to: PieceId; time: number; name?: string }
@@ -85,6 +102,10 @@ export type BattleEvent =
   /** 攻撃以外によるダメージ（爆発など） */
   | { type: 'hurt'; uid: number; target: number; dmg: number; time: number }
   | { type: 'heal'; uid: number; amount: number; time: number }
+  /** 【山越え】src が target を回復した */
+  | { type: 'mend'; uid: number; target: number; amount: number; time: number }
+  /** 【衝撃術】target の行動ゲージが遅くなった */
+  | { type: 'smash'; uid: number; target: number; time: number }
   | { type: 'wait'; uid: number; time: number }
   | { type: 'end'; winner: Team | null; reason: string; time: number };
 

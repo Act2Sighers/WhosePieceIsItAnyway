@@ -47,15 +47,27 @@ export function slideDamage(def: PieceDef, dist: number): number {
   return def.atk * slideMultiplier(dist);
 }
 
+/** 王位覚醒で得た性質（王位を持っている間だけ有効） */
+export function royalTrait(u: Unit): NonNullable<Unit['royal']> {
+  return u.isKing && u.royal ? u.royal : {};
+}
+
+/** 回復の対象になる味方か */
+export function canBeHealed(u: Unit): boolean {
+  return isCounted(u) && u.hp < u.maxHp;
+}
+
 /** 盤面上で駒 u が取りうる全行動（待機を含む） */
 export function generateActions(board: BoardLike, u: Unit): Action[] {
   const def = defOf(u);
+  const { passAllies, healer } = royalTrait(u);
   const out: Action[] = [{ kind: 'wait' }];
+  /** empty / ally（味方）/ enemy（攻撃できる敵）/ block（攻撃できない敵：開拓地・爆発待ち） */
   const occupantIs = (x: number, y: number) => {
     const o = board.at(x, y);
     if (!o) return 'empty' as const;
-    if (o.team === u.team || !isTargetable(o)) return 'ally' as const; // 攻撃できない駒は味方と同じく障害物
-    return 'enemy' as const;
+    if (o.team === u.team) return 'ally' as const;
+    return isTargetable(o) ? ('enemy' as const) : ('block' as const);
   };
 
   // 1マス型（跳躍含む）
@@ -65,15 +77,18 @@ export function generateActions(board: BoardLike, u: Unit): Action[] {
     if (!inBounds(x, y)) continue;
     const occ = occupantIs(x, y);
     if (occ === 'empty') out.push({ kind: 'move', x, y, dist: 0, slide: false });
-    else if (occ === 'enemy') out.push({ kind: 'attack', mode: 'step', target: board.at(x, y)!, endX: u.x, endY: u.y, dist: 0 });
+    else if (occ === 'enemy' && !healer) out.push({ kind: 'attack', mode: 'step', target: board.at(x, y)!, endX: u.x, endY: u.y, dist: 0 });
+    else if (occ === 'ally' && healer && canBeHealed(board.at(x, y)!)) out.push({ kind: 'heal', target: board.at(x, y)! });
   }
 
   // 攻撃専用マス
-  for (const v of def.extraAttacks) {
-    const [dx, dy] = toWorld(v, u.team);
-    const x = u.x + dx, y = u.y + dy;
-    if (inBounds(x, y) && occupantIs(x, y) === 'enemy') {
-      out.push({ kind: 'attack', mode: 'extra', target: board.at(x, y)!, endX: u.x, endY: u.y, dist: 0 });
+  if (!healer) {
+    for (const v of def.extraAttacks) {
+      const [dx, dy] = toWorld(v, u.team);
+      const x = u.x + dx, y = u.y + dy;
+      if (inBounds(x, y) && occupantIs(x, y) === 'enemy') {
+        out.push({ kind: 'attack', mode: 'extra', target: board.at(x, y)!, endX: u.x, endY: u.y, dist: 0 });
+      }
     }
   }
 
@@ -86,7 +101,7 @@ export function generateActions(board: BoardLike, u: Unit): Action[] {
     }
   }
 
-  // 突進型
+  // 突進型（【海渡り】の王駒は味方を飛び越えて進める）
   for (const v of def.slides) {
     const [dx, dy] = toWorld(v, u.team);
     for (let k = 1; ; k++) {
@@ -97,11 +112,13 @@ export function generateActions(board: BoardLike, u: Unit): Action[] {
         out.push({ kind: 'move', x, y, dist: k, slide: true });
         continue;
       }
-      if (occ === 'enemy') {
-        out.push({
-          kind: 'attack', mode: 'slide', target: board.at(x, y)!,
-          endX: u.x + dx * (k - 1), endY: u.y + dy * (k - 1), dist: k - 1,
-        });
+      if (occ === 'ally' && passAllies) continue;
+      if (occ === 'enemy' && !healer) {
+        const ex = u.x + dx * (k - 1), ey = u.y + dy * (k - 1);
+        // 攻撃の終点（標的の手前）に味方がいる場合は突進できない
+        if (k === 1 || !board.at(ex, ey)) {
+          out.push({ kind: 'attack', mode: 'slide', target: board.at(x, y)!, endX: ex, endY: ey, dist: k - 1 });
+        }
       }
       break;
     }

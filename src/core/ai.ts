@@ -1,8 +1,8 @@
 // 全駒共通の行動AI。
 // 取りうる行動をすべて列挙し、「得られるもの − 危険」を点数化して最も高い行動を選ぶ。
 import { BOARD_SIZE, PIECES, ROYAL_VALUE, STIFF_PER_SQUARE, type PieceDef } from './pieces';
-import { canAct, defOf, forwardSign, generateActions, inBounds, isCounted, isTargetable, slideDamage, toWorld, type BoardLike } from './rules';
-import { lastColumn, promotionGain, promotionOf } from './abilities';
+import { canAct, canBeHealed, defOf, forwardSign, generateActions, inBounds, isCounted, isTargetable, royalTrait, slideDamage, toWorld, type BoardLike } from './rules';
+import { RICH, lastColumn, promotionGain, promotionOf } from './abilities';
 import type { Rng } from './rng';
 import type { Action, RuleSet, Unit } from './types';
 
@@ -104,6 +104,8 @@ function threatMap(ctx: AiContext, mover: Unit): Float32Array {
   };
   for (const e of ctx.units) {
     if (e.team === mover.team || !canAct(e)) continue;
+    const trait = royalTrait(e);
+    if (trait.healer) continue; // 【山越え】の王駒は攻撃してこない
     const def = defOf(e);
     // 自分より先に動く敵ほど脅威
     const w = e.cd <= myNext ? 1 : 0.5;
@@ -118,7 +120,10 @@ function threatMap(ctx: AiContext, mover: Unit): Float32Array {
         const x = e.x + dx * k, y = e.y + dy * k;
         if (!inBounds(x, y)) break;
         map[idx(x, y)] += slideDamage(def, k - 1) * w;
-        if (blocked(x, y)) break;
+        if (blocked(x, y)) {
+          if (trait.passAllies && ctx.at(x, y)!.team === e.team) continue; // 【海渡り】味方は飛び越える
+          break;
+        }
       }
     }
   }
@@ -128,7 +133,19 @@ function threatMap(ctx: AiContext, mover: Unit): Float32Array {
 /** u が (px,py) にいるとき、次の行動で得られる最大の攻撃価値 */
 function bestOpportunity(ctx: AiContext, u: Unit, px: number, py: number): number {
   const def = defOf(u);
+  const { passAllies, healer } = royalTrait(u);
   let best = 0;
+  if (healer) {
+    // 【山越え】回復できる味方の近くにいることの価値
+    for (const v of def.steps) {
+      const [dx, dy] = toWorld(v, u.team);
+      const x = px + dx, y = py + dy;
+      if (!inBounds(x, y)) continue;
+      const a = ctx.at(x, y);
+      if (a && a !== u && a.team === u.team && canBeHealed(a)) best = Math.max(best, healValue(a));
+    }
+    return best;
+  }
   const enemyAt = (x: number, y: number) => {
     const o = ctx.at(x, y);
     return o && o !== u && o.team !== u.team && isTargetable(o) ? o : null;
@@ -147,11 +164,18 @@ function bestOpportunity(ctx: AiContext, u: Unit, px: number, py: number): numbe
       if (!inBounds(x, y)) break;
       const o = ctx.at(x, y);
       if (!o || o === u) continue;
+      if (o.team === u.team && passAllies) continue;
       if (o.team !== u.team && isTargetable(o)) best = Math.max(best, attackValue(slideDamage(def, k - 1), o));
       break;
     }
   }
   return best;
+}
+
+/** 【山越え】味方 a を回復することの価値 */
+function healValue(a: Unit): number {
+  const v = a.isKing ? ROYAL_VALUE : PIECES[a.kind].value;
+  return (Math.min(RICH.traverseHeal, a.maxHp - a.hp) / a.maxHp) * v * 1.5;
 }
 
 /** 危険（被ダメージ見積もり）を価値に換算 */
@@ -229,7 +253,11 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
   const helpless = fwdOnly && (!Number.isFinite(curNear) || (hereThreat > 0 && bestOpportunity(ctx, u, u.x, u.y) === 0));
   const delta = (a: number, b: number) => (a === b ? 0 : Math.max(-AI.approachCap, Math.min(AI.approachCap, a - b)));
 
-  const positional = (x: number, y: number, stiff: number) => {
+  /** この移動・突進で成りの条件を満たすか */
+  const promotesBy = (x: number, dist: number) => promo !== null && promoGain > 0 &&
+    (promo.trigger === 'distance' ? u.traveled + dist >= RICH.dragonizeDistance : x === promoCol);
+
+  const positional = (x: number, y: number, stiff: number, dist: number) => {
     let s = 0;
     const cap = AI.approachCap;
     s += delta(curNear, nearestDist(x, y)) * approachW;
@@ -238,7 +266,7 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
     s -= dangerCost(threat[idx(x, y)] * (1 + stiff * 0.5), u, selfValue, risk);
     s -= stiff * AI.stiffCost;
     if (isKing) s += alliesAround(x, y) * AI.kingHuddle;
-    const promotes = promo !== null && promoGain > 0 && x === promoCol;
+    const promotes = promotesBy(x, dist);
     if (promotes) s += promoGain * AI.promote;
     else if (promo && promoGain < 0 && x === promoCol) s += promoGain;
     if (fwdOnly && promoGain > 0) {
@@ -260,7 +288,10 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
       if (helpless) s -= hereDanger * AI.stuckUnderFire;
       s += bestOpportunity(ctx, u, u.x, u.y) * AI.opportunity * 0.5;
     } else if (a.kind === 'move') {
-      s = positional(a.x, a.y, a.slide ? STIFF_PER_SQUARE * a.dist : 0);
+      s = positional(a.x, a.y, a.slide ? STIFF_PER_SQUARE * a.dist : 0, cheb(u.x, u.y, a.x, a.y));
+    } else if (a.kind === 'heal') {
+      s = healValue(a.target) * aggression + 1;
+      s -= dangerCost(hereThreat, u, selfValue, risk) * 0.5;
     } else {
       const dmg = a.mode === 'slide' ? slideDamage(def, a.dist) : def.stepAtk;
       const stiff = a.mode === 'slide' ? STIFF_PER_SQUARE * a.dist : 0;
@@ -269,6 +300,7 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
       s -= dangerCost(threat[idx(a.endX, a.endY)] * (1 + stiff * 0.5), u, selfValue, risk);
       s -= stiff * AI.stiffCost * 0.5;
       s += 2; // 攻撃そのものを少し好む
+      if (a.mode === 'slide' && a.dist > 0 && promotesBy(a.endX, a.dist)) s += promoGain * AI.promote;
     }
     s += ctx.rng.next() * AI.noise;
     if (s > bestScore) {

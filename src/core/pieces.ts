@@ -17,7 +17,9 @@ export type PieceId =
   // チャトランガ
   | 'CP' | 'CA' | 'CG' | 'CR' | 'CM' | 'CK'
   // リッチルールの特殊な駒（カウレヤカ・聖骸・開拓地）
-  | 'KL' | 'HR' | 'CV';
+  | 'KL' | 'HR' | 'CV'
+  // リッチルールの成り先（六方香・六方桂）
+  | 'HL' | 'HK';
 
 export type Family = 'shogi' | 'chess' | 'chaturanga';
 
@@ -99,6 +101,8 @@ const S_DRAGON = { hp: 130, atk: 15, stepAtk: 16, interval: 1.25, value: 45 };
 const S_HORSE = { hp: 120, atk: 15, stepAtk: 16, interval: 1.25, value: 43 };
 const S_GAJA = { hp: 140, atk: 20, stepAtk: 20, interval: 1.1, value: 22 };
 const S_MANTRI = { hp: 105, atk: 15, stepAtk: 15, interval: 1.0, value: 20 };
+const S_HEXA_LANCE = { hp: 100, atk: 14, stepAtk: 14, interval: 1.25, value: 38 };
+const S_HEXA_KNIGHT = { hp: 90, atk: 16, stepAtk: 16, interval: 1.1, value: 26 };
 const S_KAULEYAKA = { hp: 110, atk: 15, stepAtk: 17, interval: 1.2, value: 40 };
 /** 聖骸の HP は王位補正を足さずにこの値そのものになる */
 const S_REMAINS = { hp: 900, atk: 0, stepAtk: 0, interval: 1.0, value: 60 };
@@ -178,6 +182,10 @@ const list: PieceDef[] = [
   chaturanga('CM', 'マントリ', '臣', { steps: DIAG, slides: none, extraAttacks: none }, S_MANTRI),
   chaturanga('CK', 'ラージャ', '王', { steps: ALL8, slides: none, extraAttacks: none }, S_KING),
   // ---- リッチルールの特殊な駒 ----
+  // 六方香：前・前斜め・後斜め・後へ突進（左右には動けない）
+  shogi('HL', '六方香', '六', { steps: none, slides: [[1, 0], [1, 1], [1, -1], [-1, 1], [-1, -1], [-1, 0]], extraAttacks: none, promoted: true, special: true }, S_HEXA_LANCE),
+  // 六方桂：前後2マス＋左右1マス、または左右2マスへ跳躍
+  shogi('HK', '六方桂', '六', { steps: [[2, 1], [2, -1], [-2, 1], [-2, -1], [0, 2], [0, -2]], slides: none, extraAttacks: none, promoted: true, special: true }, S_HEXA_KNIGHT),
   // カウレヤカ：前後左右へ突進、または (2,2)(2,1)(1,2) へ跳躍。王駒のパダーティだけがなるので、王位補正込みで調整する
   chaturanga('KL', 'カウレヤカ', '犬', { steps: [...ELEPHANT, ...KNIGHT], slides: ORTHO, extraAttacks: none, special: true }, S_KAULEYAKA),
   // 聖骸：白のポーン（王駒）が倒れると置き換わる。動かず攻撃もしないが、HPが膨大

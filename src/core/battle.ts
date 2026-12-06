@@ -3,7 +3,7 @@ import {
   maxHpOf, type PieceId,
 } from './pieces';
 import { Rng } from './rng';
-import { canAct, defOf, forwardSign, isCounted, isTargetable, slideDamage, type BoardLike } from './rules';
+import { canAct, defOf, forwardSign, isCounted, isTargetable, royalTrait, slideDamage, type BoardLike } from './rules';
 import { chooseAction } from './ai';
 import {
   LONGING_POOL, RICH, awakeningOf, lastColumn, longingLook, promotionOf, type AwakeningInfo,
@@ -57,7 +57,7 @@ export class Battle implements BoardLike {
       uid: this.nextUid++, team, kind, x, y, isKing,
       hp, maxHp: hp, cd: 0, cdTotal: 1,
       hasMoved: false, alive: true, diedAt: null,
-      promoKind: kind, awakenUsed: false,
+      promoKind: kind, awakenUsed: false, traveled: 0,
       stats: { originalKind: kind, damageDealt: 0, damageTaken: 0, flankDamageTaken: 0, kills: 0, actions: 0, waits: 0, promotedAt: null },
     };
     this.units.push(u);
@@ -99,6 +99,7 @@ export class Battle implements BoardLike {
   actionRate(u: Unit): number {
     if (this.rule !== 'rich') return 1;
     let r = this.haste(u.team);
+    if (u.slowUntil !== undefined && this.time < u.slowUntil) r *= RICH.smashSlow;
     for (const h of this.units) {
       if (h.alive && h.kind === 'HR' && h.team !== u.team && cheb(h.x, h.y, u.x, u.y) <= RICH.remainsRadius) {
         r *= RICH.remainsSlow;
@@ -130,6 +131,7 @@ export class Battle implements BoardLike {
         if (!canAct(u)) continue;
         let r = haste[u.team];
         if (remains.some((h) => h.team !== u.team && cheb(h.x, h.y, u.x, u.y) <= RICH.remainsRadius)) r *= RICH.remainsSlow;
+        if (u.slowUntil !== undefined && this.time < u.slowUntil) r *= RICH.smashSlow;
         u.cd -= dt * r;
         if (u.cd <= 0) ready.push(u);
       }
@@ -163,6 +165,7 @@ export class Battle implements BoardLike {
       if (!canAct(u)) continue;
       this.execute(u, chooseAction(this, u));
     }
+    if (!this.result && this.rule === 'rich') this.checkAwakenings();
     if (!this.result && this.time >= TIME_LIMIT) {
       this.finish(null, '時間切れ');
     }
@@ -198,8 +201,19 @@ export class Battle implements BoardLike {
       return;
     }
 
+    if (a.kind === 'heal') {
+      // 【山越え】移動の代わりに味方を回復する
+      const t = a.target;
+      const amount = Math.min(RICH.traverseHeal, t.maxHp - t.hp);
+      t.hp += amount;
+      this.emit({ type: 'mend', uid: u.uid, target: t.uid, amount, time: this.time });
+      this.setCooldown(u, def.interval);
+      return;
+    }
+
     if (a.kind === 'move') {
       const fx = u.x, fy = u.y;
+      u.traveled += a.slide ? a.dist : cheb(fx, fy, a.x, a.y);
       this.moveUnit(u, a.x, a.y);
       this.emit({ type: 'move', uid: u.uid, fx, fy, tx: a.x, ty: a.y, time: this.time, slide: a.slide });
       this.setCooldown(u, def.interval + (a.slide ? STIFF_PER_SQUARE * a.dist : 0));
@@ -210,18 +224,33 @@ export class Battle implements BoardLike {
     // 攻撃
     const fx = u.x, fy = u.y;
     if (a.mode === 'slide' && a.dist > 0) {
+      u.traveled += a.dist;
       this.moveUnit(u, a.endX, a.endY);
     }
     const base = a.mode === 'slide' ? slideDamage(def, a.dist) : def.stepAtk;
     const dmg = Math.max(1, Math.round(base * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
     const t = a.target;
+    // 【飛行術】回避：ダメージを受けない代わりに行動ゲージが0に戻る
+    const evade = royalTrait(t).evade;
+    const evaded = !!evade && this.rng.next() < evade;
     this.emit({
       type: 'attack', uid: u.uid, target: t.uid, fx, fy, ax: u.x, ay: u.y, tx: t.x, ty: t.y,
-      dmg, mode: a.mode, dist: a.dist, time: this.time,
+      dmg, mode: a.mode, dist: a.dist, time: this.time, evaded,
     });
     this.setCooldown(u, def.interval + (a.mode === 'slide' ? STIFF_PER_SQUARE * a.dist : 0));
-    this.damage(u, t, dmg);
-    if (this.result) return;
+    if (evaded) {
+      t.cd = defOf(t).interval;
+      t.cdTotal = t.cd;
+    } else {
+      this.damage(u, t, dmg);
+      if (this.result) return;
+      // 【衝撃術】長い突進で敵の行動ゲージを遅くする
+      if (royalTrait(u).smash && a.mode === 'slide' && a.dist >= RICH.smashMinDist && t.alive && isTargetable(t)
+        && this.rng.next() < RICH.smashChance) {
+        t.slowUntil = this.time + RICH.smashDuration;
+        this.emit({ type: 'smash', uid: u.uid, target: t.uid, time: this.time });
+      }
+    }
     if (a.mode === 'slide' && a.dist > 0) this.tryPromote(u);
   }
 
@@ -261,8 +290,14 @@ export class Battle implements BoardLike {
   private tryPromote(u: Unit) {
     if (!u.promoKind || !u.alive || u.bombAt !== undefined) return;
     const p = promotionOf(this.rule, u.promoKind);
-    if (!p || u.x !== lastColumn(u.team)) return;
+    if (!p) return;
+    if (p.trigger === 'lastColumn' && u.x !== lastColumn(u.team)) return;
+    if (p.trigger === 'distance' && u.traveled < RICH.dragonizeDistance) return;
     switch (p.id) {
+      case 'mastery':
+      case 'dragonize':
+        this.transformBy(u, p.to![0], p.name);
+        break;
       case 'standard':
       case 'promotion': {
         const from = u.kind;
@@ -288,6 +323,15 @@ export class Battle implements BoardLike {
         break;
       }
     }
+  }
+
+  /** 成りによって決まった駒種になる */
+  private transformBy(u: Unit, to: PieceId, name: string) {
+    const from = u.kind;
+    u.promoKind = null;
+    this.changeKind(u, to);
+    u.stats.promotedAt = this.time;
+    this.emit({ type: 'promote', uid: u.uid, from, to, time: this.time, name });
   }
 
   /** 駒種を変える（HPの残り割合は引き継ぐ） */
@@ -317,11 +361,42 @@ export class Battle implements BoardLike {
     this.emit({ type: 'ability', uid: u.uid, name, royal: true, text, time: this.time });
   }
 
+  /** 条件を監視する王位覚醒（駒の数・与ダメージ） */
+  private checkAwakenings() {
+    let population = -1;
+    for (const u of this.units) {
+      if (!u.isKing || u.awakenUsed || !isCounted(u)) continue;
+      const aw = awakeningOf(this.rule, u.stats.originalKind);
+      if (!aw) continue;
+      if (aw.trigger === 'population') {
+        if (population < 0) population = this.units.filter(isCounted).length;
+        if (population > RICH.aerobaticPopulation) continue;
+        u.awakenUsed = true;
+        u.royal = { ...u.royal, evade: RICH.evadeChance };
+        this.announce(u, aw.name, `回避できるようになった（${Math.round(RICH.evadeChance * 100)}%）`);
+      } else if (aw.trigger === 'damage') {
+        if (u.stats.damageDealt < RICH.smashDamage) continue;
+        u.awakenUsed = true;
+        u.royal = { ...u.royal, smash: true };
+        this.announce(u, aw.name, '長い突進で衝撃を起こせるようになった');
+      }
+    }
+  }
+
   /** 王位を得たとき（試合開始時を含む）に発動する王位覚醒 */
   private onCrowned(u: Unit) {
     if (u.awakenUsed || !u.isKing) return;
     const aw = awakeningOf(this.rule, u.stats.originalKind);
     if (aw?.trigger !== 'royal') return;
+    if (aw.id === 'voyage' || aw.id === 'traverse') {
+      u.awakenUsed = true;
+      u.royal = { ...u.royal, ...(aw.id === 'voyage' ? { passAllies: true } : { healer: true }) };
+      this.announce(u, aw.name, aw.id === 'voyage' ? '味方を飛び越えられるようになった' : '攻撃の代わりに味方を回復するようになった');
+      // 成り条件を無視して【熟達】が発動する
+      const p = u.promoKind ? promotionOf(this.rule, u.promoKind) : null;
+      if (p?.id === 'mastery') this.transformBy(u, p.to![0], p.name);
+      return;
+    }
     if (aw.id === 'goodBoy') {
       if (u.kind === 'CV') return;
       u.awakenUsed = true;

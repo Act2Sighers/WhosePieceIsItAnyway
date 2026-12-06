@@ -3,7 +3,7 @@ import { PRESETS, makePreset, migrateSetup, validateSetup, type PresetId } from 
 import { MAX_NON_KING, NATIVE_KING_IDS, PALETTE_GROUPS, PIECES, ROYAL_HP_BONUS, slideMultiplier, type PieceId } from './core/pieces';
 import { Rng, randomSeed } from './core/rng';
 import type { RuleSet, Team, TeamSetup } from './core/types';
-import { awakeningOf, lastColumnProgress, promotionOf } from './core/abilities';
+import { awakeningOf, promotionOf, promotionProgress } from './core/abilities';
 import { BattleView, type LogEntry } from './ui/battleView';
 import { CANVAS_PX, CELL, PAD, drawCrown, drawPiece, hpColor, setupCanvas } from './ui/draw';
 import { Editor, drawMoveDiagram, type Tool } from './ui/editor';
@@ -264,7 +264,7 @@ function abilityHtml(kind: PieceId): string {
 function abilityLine(u: import('./core/types').Unit): string {
   if (!battle || battle.rule !== 'rich' || PIECES[u.kind].uncounted || u.bombAt !== undefined) return '';
   const p = u.promoKind ? promotionOf('rich', u.promoKind) : null;
-  let s = `<br>成り：${p ? `【${p.name}】${Math.round(lastColumnProgress(u.team, u.x) * 100)}%` : '使用済み／なし'}`;
+  let s = `<br>成り：${p ? `【${p.name}】${Math.round(promotionProgress(p, u.team, u.x, u.traveled) * 100)}%` : '使用済み／なし'}`;
   if (u.isKing) {
     const a = awakeningOf('rich', u.stats.originalKind);
     s += `　王位覚醒：${a ? `【${a.name}】${u.awakenUsed ? '発動済み' : '未発動'}` : 'なし'}`;
