@@ -69,6 +69,8 @@ export interface Unit {
     evade?: number;
     /** 【衝撃術】突進攻撃で衝撃を起こす */
     smash?: boolean;
+    /** 行動速度（行動ゲージが溜まる速さ）の倍率 */
+    speed?: number;
   };
   /** 【衝撃術】で行動ゲージが遅くなっている期限 */
   slowUntil?: number;

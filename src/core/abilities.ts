@@ -76,7 +76,12 @@ export const RICH = {
   /** 【衝撃術】衝撃を受けた敵の行動ゲージの速さの倍率と、その秒数 */
   smashSlow: 0.35,
   smashDuration: 3,
+  /** 王位覚醒による行動速度の上昇（中程度：【海渡り】【山越え】／大幅：【飛行術】【衝撃術】） */
+  royalSpeedMedium: 1.25,
+  royalSpeedLarge: 1.5,
 };
+
+const pct = (r: number) => `${Math.round((r - 1) * 100)}%`;
 
 /** 【憧れ】の候補（チェスの駒は黒・白をランダムに選ぶ） */
 export const LONGING_POOL = ['HI', 'KA', 'GI', 'KI', 'OU', 'N', 'R', 'B', 'Q', 'K', 'CA', 'CG', 'CR', 'CM', 'CK'] as const;
@@ -142,19 +147,19 @@ const RICH_PROMOTIONS: Partial<Record<PieceId, PromotionInfo>> = {
 const RICH_AWAKENINGS: Partial<Record<PieceId, AwakeningInfo>> = {
   KY: {
     id: 'voyage', name: '海渡り', en: 'Voyage', trigger: 'royal',
-    desc: '王駒になるとすぐ（試合開始時を含む）【熟達】が発動する。王位を持っている間、移動で味方の駒を飛び越えられる（敵は越えられず、終点に駒がいるマスへは進めない）。',
+    desc: `王駒になるとすぐ（試合開始時を含む）【熟達】が発動する。王位を持っている間、行動速度が ${pct(RICH.royalSpeedMedium)} 上がり、移動で味方の駒を飛び越えられる（敵は越えられず、終点に駒がいるマスへは進めない）。`,
   },
   KE: {
     id: 'traverse', name: '山越え', en: 'Traverse', trigger: 'royal',
-    desc: `王駒になるとすぐ（試合開始時を含む）【熟達】が発動する。王位を持っている間、攻撃の代わりに「回復」を行う：移動先に傷ついた味方がいれば、その味方のHPを ${RICH.traverseHeal} 回復する（敵は攻撃できない）。`,
+    desc: `王駒になるとすぐ（試合開始時を含む）【熟達】が発動する。王位を持っている間、行動速度が ${pct(RICH.royalSpeedMedium)} 上がり、攻撃の代わりに「回復」を行う：移動先に傷ついた味方がいれば、その味方のHPを ${RICH.traverseHeal} 回復する（敵は攻撃できない）。`,
   },
   HI: {
     id: 'aerobatic', name: '飛行術', en: 'Aerobatic', trigger: 'population',
-    desc: `盤上の駒が合計 ${RICH.aerobaticPopulation} 体以下になると発動。以後、敵から攻撃を受けたとき ${Math.round(RICH.evadeChance * 100)}% で「回避」し、ダメージを受けない（代わりに自身の行動ゲージが0に戻る）。`,
+    desc: `盤上の駒が合計 ${RICH.aerobaticPopulation} 体以下になると発動。以後、敵から攻撃を受けたとき ${Math.round(RICH.evadeChance * 100)}% で「回避」し、ダメージを受けない（代わりに自身の行動ゲージが0に戻る）。王位を持っている間、行動速度が ${pct(RICH.royalSpeedLarge)} 上がる。`,
   },
   KA: {
     id: 'smash', name: '衝撃術', en: 'Smash', trigger: 'damage',
-    desc: `自身の与えた合計ダメージが ${RICH.smashDamage} に達すると発動。以後、${RICH.smashMinDist}マス以上移動してからの突進攻撃で ${Math.round(RICH.smashChance * 100)}% の確率で「衝撃」が起き、受けた敵の行動ゲージの溜まりが ${RICH.smashDuration} 秒間 ${Math.round(RICH.smashSlow * 100)}% に遅くなる。`,
+    desc: `自身の与えた合計ダメージが ${RICH.smashDamage} に達すると発動。以後、${RICH.smashMinDist}マス以上移動してからの突進攻撃で ${Math.round(RICH.smashChance * 100)}% の確率で「衝撃」が起き、受けた敵の行動ゲージの溜まりが ${RICH.smashDuration} 秒間 ${Math.round(RICH.smashSlow * 100)}% に遅くなる。王位を持っている間、行動速度が ${pct(RICH.royalSpeedLarge)} 上がる。`,
   },
   FU: {
     id: 'awakening', name: '目覚め', en: 'Awakening', trigger: 'death',

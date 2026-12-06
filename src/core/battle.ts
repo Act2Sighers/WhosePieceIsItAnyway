@@ -100,6 +100,7 @@ export class Battle implements BoardLike {
     if (this.rule !== 'rich') return 1;
     let r = this.haste(u.team);
     if (u.slowUntil !== undefined && this.time < u.slowUntil) r *= RICH.smashSlow;
+    r *= royalTrait(u).speed ?? 1;
     for (const h of this.units) {
       if (h.alive && h.kind === 'HR' && h.team !== u.team && cheb(h.x, h.y, u.x, u.y) <= RICH.remainsRadius) {
         r *= RICH.remainsSlow;
@@ -132,6 +133,7 @@ export class Battle implements BoardLike {
         let r = haste[u.team];
         if (remains.some((h) => h.team !== u.team && cheb(h.x, h.y, u.x, u.y) <= RICH.remainsRadius)) r *= RICH.remainsSlow;
         if (u.slowUntil !== undefined && this.time < u.slowUntil) r *= RICH.smashSlow;
+        r *= royalTrait(u).speed ?? 1;
         u.cd -= dt * r;
         if (u.cd <= 0) ready.push(u);
       }
@@ -372,12 +374,12 @@ export class Battle implements BoardLike {
         if (population < 0) population = this.units.filter(isCounted).length;
         if (population > RICH.aerobaticPopulation) continue;
         u.awakenUsed = true;
-        u.royal = { ...u.royal, evade: RICH.evadeChance };
+        u.royal = { ...u.royal, evade: RICH.evadeChance, speed: RICH.royalSpeedLarge };
         this.announce(u, aw.name, `回避できるようになった（${Math.round(RICH.evadeChance * 100)}%）`);
       } else if (aw.trigger === 'damage') {
         if (u.stats.damageDealt < RICH.smashDamage) continue;
         u.awakenUsed = true;
-        u.royal = { ...u.royal, smash: true };
+        u.royal = { ...u.royal, smash: true, speed: RICH.royalSpeedLarge };
         this.announce(u, aw.name, '長い突進で衝撃を起こせるようになった');
       }
     }
@@ -390,7 +392,7 @@ export class Battle implements BoardLike {
     if (aw?.trigger !== 'royal') return;
     if (aw.id === 'voyage' || aw.id === 'traverse') {
       u.awakenUsed = true;
-      u.royal = { ...u.royal, ...(aw.id === 'voyage' ? { passAllies: true } : { healer: true }) };
+      u.royal = { ...u.royal, speed: RICH.royalSpeedMedium, ...(aw.id === 'voyage' ? { passAllies: true } : { healer: true }) };
       this.announce(u, aw.name, aw.id === 'voyage' ? '味方を飛び越えられるようになった' : '攻撃の代わりに味方を回復するようになった');
       // 成り条件を無視して【熟達】が発動する
       const p = u.promoKind ? promotionOf(this.rule, u.promoKind) : null;
