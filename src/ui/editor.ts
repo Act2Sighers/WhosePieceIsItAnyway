@@ -12,6 +12,9 @@ export class Editor {
   hover: { x: number; y: number } | null = null;
   drag: { team: Team; x: number; y: number; px: number; py: number; moved: boolean } | null = null;
 
+  /** 王冠を付けられる駒か（スタンダードルールでは原作の王だけ） */
+  canCrown: (kind: PieceId) => boolean = () => true;
+
   constructor(public setups: [TeamSetup, TeamSetup], private onChange: () => void) {}
 
   pieceAt(x: number, y: number): { team: Team; p: Placement } | null {
@@ -45,7 +48,7 @@ export class Editor {
   /** (x,y) の駒を王駒にする（同じチームの他の駒からは王位を外す） */
   crown(x: number, y: number) {
     const hit = this.pieceAt(x, y);
-    if (!hit) return;
+    if (!hit || !this.canCrown(hit.p.kind)) return;
     for (const p of this.setups[hit.team].pieces) p.king = p === hit.p;
     this.onChange();
   }

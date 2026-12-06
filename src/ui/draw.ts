@@ -83,6 +83,8 @@ export interface PieceDrawOpts {
   original?: PieceId;
   /** 成った駒か（ポーン・パダーティの成りは (prom) 画像を使う） */
   promoted?: boolean;
+  /** 能力による見た目の差し替え */
+  skin?: { image: string; label: boolean };
   /** シルエットに重ねる色（被弾フラッシュなど） */
   tint?: { color: string; alpha: number };
 }
@@ -96,7 +98,7 @@ export function drawPiece(
   cx: number, cy: number, size: number, opts: PieceDrawOpts = {},
 ) {
   const original = opts.original ?? kind;
-  const { sprite: sp, label } = resolveSprite(kind, original, opts.promoted ?? kind !== original);
+  const { sprite: sp, label } = resolveSprite(kind, original, opts.promoted ?? kind !== original, opts.skin);
   if (!sp) {
     drawPiecePlaceholder(ctx, kind, team, cx, cy, size);
     return;

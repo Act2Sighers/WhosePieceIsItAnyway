@@ -3,6 +3,7 @@
 // 駒の表示スタイルは2種類：
 //   unique  … piece(unique) のキャラクター画像（既定）
 //   typical … piece(typical) の原作準拠のドット絵
+// piece(rich rule) はリッチルールの能力で見た目が変わったときの画像（unique 表示でだけ使う）。
 // 画像が無いときの代用の順番は resolveSprite() を参照。
 import { PIECES, type PieceId } from '../core/pieces';
 
@@ -24,6 +25,8 @@ const TYPICAL: Partial<Record<PieceId, string>> = {
 const UNIQUE: Partial<Record<PieceId, string>> = {
   FU: 'shogi_Hohei-Chan', KY: 'shogi_Kyosha-Chan', KE: 'shogi_Keima-Chan', GI: 'shogi_Ginsho-Chan',
   KI: 'shogi_Kinsho-Chan', OU: 'shogi_Gyokusho-Chan', HI: 'shogi_Hisha-Chan', KA: 'shogi_Kakugyo-Chan',
+  CP: 'chaturanga_Padati-Chan', CA: 'chaturanga_Ashva-Chan', CG: 'chaturanga_Gaja-Chan',
+  CR: 'chaturanga_Ratha-Chan', CM: 'chaturanga_Mantri-Chan', CK: 'chaturanga_Raja-Chan',
 };
 for (const [c, chara] of [['Black', 'Chrono'], ['White', 'Syrono']]) {
   for (const [b, name] of [['P', 'Pawn'], ['N', 'Knight'], ['R', 'Rook'], ['B', 'Bishop'], ['Q', 'Queen'], ['K', 'King']]) {
@@ -33,11 +36,11 @@ for (const [c, chara] of [['Black', 'Chrono'], ['White', 'Syrono']]) {
 }
 
 const urls = import.meta.glob('../../graphics/**/*.png', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
-/** 'typical/名前' 'unique/名前' 'gameTitle' → URL */
+/** 'typical/名前' 'unique/名前' 'rich/名前' 'gameTitle' → URL */
 const byKey = new Map<string, string>();
 for (const [path, url] of Object.entries(urls)) {
-  const m = path.match(/graphics\/(?:piece\((typical|unique)\)\/)?([^/]+)\.png$/);
-  if (m) byKey.set(m[1] ? `${m[1]}/${m[2]}` : m[2], url);
+  const m = path.match(/graphics\/(?:piece\((typical|unique|rich rule)\)\/)?([^/]+)\.png$/);
+  if (m) byKey.set(m[1] ? `${m[1] === 'rich rule' ? 'rich' : m[1]}/${m[2]}` : m[2], url);
 }
 
 export const TITLE_URL = byKey.get('gameTitle');
@@ -85,7 +88,7 @@ export async function loadSprites(): Promise<void> {
     if (key === 'gameTitle') return resolve();
     const img = new Image();
     img.onload = () => {
-      const unique = key.startsWith('unique/');
+      const unique = !key.startsWith('typical/');
       const src = unique ? shrink(img, UNIQUE_PX) : img;
       sprites.set(key, {
         src, w: src.width, h: src.height,
@@ -166,7 +169,15 @@ export interface Resolved {
  *   どちらも無ければ sprite なし（色付きの矩形＋駒名で描く）。
  * @param original 成る前の駒の種類（成っていなければ kind と同じ）
  */
-export function resolveSprite(kind: PieceId, original: PieceId = kind, promoted = kind !== original): Resolved {
+export function resolveSprite(
+  kind: PieceId, original: PieceId = kind, promoted = kind !== original,
+  skin?: { image: string; label: boolean },
+): Resolved {
+  if (style === 'unique' && skin) {
+    // 能力で見た目が変わった駒（【憧れ】の歩兵ちゃん、聖骸、開拓地、カウレヤカ、爆発待ち）
+    const r = sprites.get(`rich/${skin.image}`);
+    if (r) return { sprite: r, label: skin.label ? shortName(kind) : undefined };
+  }
   if (style === 'unique') {
     const f = UNIQUE[original];
     const u = f ? sprites.get(`unique/${f}`) : undefined;

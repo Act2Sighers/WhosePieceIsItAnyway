@@ -1,8 +1,9 @@
 import { Battle, SIM_DT } from './core/battle';
 import { PRESETS, makePreset, migrateSetup, validateSetup, type PresetId } from './core/formations';
-import { MAX_NON_KING, PALETTE_GROUPS, PIECES, ROYAL_HP_BONUS, slideMultiplier, type PieceId } from './core/pieces';
+import { MAX_NON_KING, NATIVE_KING_IDS, PALETTE_GROUPS, PIECES, ROYAL_HP_BONUS, slideMultiplier, type PieceId } from './core/pieces';
 import { Rng, randomSeed } from './core/rng';
-import type { Team, TeamSetup } from './core/types';
+import type { RuleSet, Team, TeamSetup } from './core/types';
+import { awakeningOf, lastColumnProgress, promotionOf } from './core/abilities';
 import { BattleView, type LogEntry } from './ui/battleView';
 import { CANVAS_PX, CELL, PAD, drawCrown, drawPiece, hpColor, setupCanvas } from './ui/draw';
 import { Editor, drawMoveDiagram, type Tool } from './ui/editor';
@@ -17,6 +18,7 @@ if (TITLE_URL) {
 }
 
 const STORAGE_KEY = 'wpiia.setups.v1';
+const RULE_KEY = 'wpiia.rule';
 const $ = <T extends HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
 
 // ---------------- 状態 ----------------
@@ -29,6 +31,10 @@ let speed = 1;
 let acc = 0;
 let viewClock = 0;
 let battleSetups: [TeamSetup, TeamSetup] | null = null;
+let rule: RuleSet = (() => {
+  try { return localStorage.getItem(RULE_KEY) === 'standard' ? 'standard' : 'rich'; } catch { return 'rich'; }
+})();
+let battleRule: RuleSet = rule;
 
 function loadSetups(): [TeamSetup, TeamSetup] {
   try {
@@ -48,6 +54,7 @@ const editor = new Editor(loadSetups(), () => {
   } catch { /* 保存できない環境では無視 */ }
   refreshPanels();
 });
+editor.canCrown = (kind) => rule === 'rich' || NATIVE_KING_IDS.includes(kind);
 
 // ---------------- キャンバス ----------------
 const canvas = $<HTMLCanvasElement>('#board');
@@ -100,7 +107,10 @@ window.addEventListener('pointermove', (ev) => {
         `<b style="color:${u.team === 0 ? '#79a6f0' : '#f08181'}">${u.team === 0 ? '左' : '右'}の${d.name}</b>` +
         (u.isKing ? '<b style="color:#ffd34d">［王駒］</b>' : '') +
         (u.stats.originalKind !== u.kind ? `（元：${PIECES[u.stats.originalKind].name}）` : '') +
-        `<br>HP ${u.hp} / ${u.maxHp}　攻撃 ${d.slides.length ? d.atk : d.stepAtk}　間隔 ${d.interval}s` +
+        (u.bombAt !== undefined ? '<br>爆発待ち' : d.uncounted ? '' :
+          `<br>HP ${u.hp} / ${u.maxHp}　攻撃 ${d.slides.length ? d.atk : d.stepAtk}　間隔 ${d.interval}s` +
+          (battle.rule === 'rich' && battle.actionRate(u) !== 1 ? `（行動ゲージ ×${battle.actionRate(u).toFixed(2)}）` : '')) +
+        abilityLine(u) +
         `<br>与ダメージ ${u.stats.damageDealt}　撃破 ${u.stats.kills}`;
       tooltip.classList.remove('hidden');
       const r = canvas.getBoundingClientRect();
@@ -131,7 +141,7 @@ panels.forEach((panel, i) => {
     const id = presetSel.value as PresetId;
     // 「王駒のみ」は今の王駒の種類を保つ。他のプリセットは各流派の王が王駒になる
     const king = id === 'empty' ? editor.kingOf(team)?.kind : undefined;
-    editor.replace(team, makePreset(id, team, new Rng(randomSeed()), king));
+    editor.replace(team, makePreset(id, team, new Rng(randomSeed()), king, rule));
   });
 });
 
@@ -139,11 +149,12 @@ function refreshPanels() {
   panels.forEach((panel, i) => {
     const team = i as Team;
     const k = editor.kingOf(team);
+    const hint = rule === 'rich' ? 'パレットの「王冠」で別の駒に変更' : 'スタンダードルールでは玉将・キング・ラージャのみ';
     $<HTMLElement>('.king-info', panel).innerHTML = k
-      ? `王駒：<b>${PIECES[k.kind].name}</b>（HP ${PIECES[k.kind].hp}＋${ROYAL_HP_BONUS}）<small>パレットの「王冠」で別の駒に変更</small>`
+      ? `王駒：<b>${PIECES[k.kind].name}</b>（HP ${PIECES[k.kind].hp}＋${ROYAL_HP_BONUS}）<small>${hint}</small>`
       : '王駒：<b>未指定</b><small>パレットの「王冠」で駒を王駒に指定</small>';
     $<HTMLElement>('.count', panel).textContent = `王駒以外：${editor.nonKingCount(team)} / ${MAX_NON_KING}`;
-    $<HTMLElement>('.error', panel).textContent = validateSetup(team, editor.setups[team]) ?? '';
+    $<HTMLElement>('.error', panel).textContent = validateSetup(team, editor.setups[team], rule) ?? '';
   });
 }
 
@@ -236,9 +247,46 @@ function showInfo(kind: PieceId) {
     <tr><td>HP</td><td>${d.hp}（王駒なら ${d.hp + ROYAL_HP_BONUS}）</td></tr>
     <tr><td>攻撃力</td><td>${atk}</td></tr>
     <tr><td>行動間隔</td><td>${d.interval}秒</td></tr>
-    <tr><td>成り</td><td>${promo}</td></tr></table>
+    ${rule === 'standard' ? `<tr><td>成り</td><td>${promo}</td></tr>` : ''}</table>
+    ${rule === 'rich' ? abilityHtml(kind) : ''}
     <div class="legend">右が前方／●1マス移動 ○初回のみ<br>→突進 ×攻撃のみ</div>`;
   info.replaceChildren(c, t);
+}
+
+/** リッチルールの成り・王位覚醒の説明 */
+function abilityHtml(kind: PieceId): string {
+  const p = promotionOf('rich', kind), a = awakeningOf('rich', kind);
+  return `<div class="ability">成り：${p ? `<b>【${p.name}】</b>${p.desc}` : 'なし'}</div>` +
+    `<div class="ability"><span class="royal">王位覚醒</span>：${a ? `<b>【${a.name}】</b>${a.desc}` : 'なし（未実装）'}</div>`;
+}
+
+/** 戦闘中のツールチップに出す成り・王位覚醒の状態 */
+function abilityLine(u: import('./core/types').Unit): string {
+  if (!battle || battle.rule !== 'rich' || PIECES[u.kind].uncounted || u.bombAt !== undefined) return '';
+  const p = u.promoKind ? promotionOf('rich', u.promoKind) : null;
+  let s = `<br>成り：${p ? `【${p.name}】${Math.round(lastColumnProgress(u.team, u.x) * 100)}%` : '使用済み／なし'}`;
+  if (u.isKing) {
+    const a = awakeningOf('rich', u.stats.originalKind);
+    s += `　王位覚醒：${a ? `【${a.name}】${u.awakenUsed ? '発動済み' : '未発動'}` : 'なし'}`;
+  }
+  return s;
+}
+
+// ルールの切り替え
+{
+  const sel = $<HTMLSelectElement>('#rule');
+  sel.value = rule;
+  sel.addEventListener('change', () => {
+    rule = sel.value === 'standard' ? 'standard' : 'rich';
+    try { localStorage.setItem(RULE_KEY, rule); } catch { /* 無視 */ }
+    refreshPanels();
+    $<HTMLElement>('#start-error').textContent = '';
+    if (infoKind) {
+      const k = infoKind;
+      infoKind = null;
+      showInfo(k);
+    }
+  });
 }
 
 // ---------------- 戦闘 ----------------
@@ -258,7 +306,7 @@ function setMode(m: Mode) {
 
 function startBattle(setups: [TeamSetup, TeamSetup]) {
   battleSetups = structuredClone(setups);
-  battle = new Battle(setups[0], setups[1], randomSeed());
+  battle = new Battle(setups[0], setups[1], randomSeed(), battleRule);
   view = new BattleView(battle, addLog);
   logEl.replaceChildren();
   acc = 0;
@@ -271,13 +319,14 @@ function startBattle(setups: [TeamSetup, TeamSetup]) {
 
 $<HTMLButtonElement>('#start').addEventListener('click', () => {
   for (const t of [0, 1] as const) {
-    const err = validateSetup(t, editor.setups[t]);
+    const err = validateSetup(t, editor.setups[t], rule);
     if (err) {
       $<HTMLElement>('#start-error').textContent = `${t === 0 ? '左' : '右'}チーム：${err}`;
       return;
     }
   }
   $<HTMLElement>('#start-error').textContent = '';
+  battleRule = rule;
   startBattle(editor.setups);
 });
 $<HTMLButtonElement>('#pause').addEventListener('click', (ev) => {

@@ -1,6 +1,6 @@
 import { BOARD_SIZE, DEPLOY_COLS, MAX_NON_KING, NATIVE_KING_IDS, PLACEABLE_IDS, type PieceId } from './pieces';
 import type { Rng } from './rng';
-import type { Placement, Team, TeamSetup } from './types';
+import type { Placement, RuleSet, Team, TeamSetup } from './types';
 
 /** チームの配置可能な列（x 座標）。index 0 = 最後列、1 = 前列 */
 export function deployColumns(team: Team): number[] {
@@ -39,7 +39,11 @@ export const PRESETS: { id: PresetId; label: string }[] = [
   { id: 'empty', label: '王駒のみ' },
 ];
 
-export function makePreset(id: PresetId, team: Team, rng: Rng, king?: PieceId): TeamSetup {
+/**
+ * プリセットの編成を作る。king を指定すると王駒をその駒種にする。
+ * ランダムの王駒は、スタンダードルールでは玉将・キング・ラージャから選ぶ。
+ */
+export function makePreset(id: PresetId, team: Team, rng: Rng, king?: PieceId, rule: RuleSet = 'rich'): TeamSetup {
   switch (id) {
     // 将棋・チャトランガは原作どおり盤の中心に対して点対称、チェスは線対称に並べる
     case 'shogi':
@@ -73,6 +77,7 @@ export function makePreset(id: PresetId, team: Team, rng: Rng, king?: PieceId): 
       for (let i = 0; i < n; i++) pieces.push({ kind: rng.pick(PLACEABLE_IDS), x: cells[i][0], y: cells[i][1] });
       pieces[0].king = true;
       if (king) pieces[0].kind = king;
+      else if (rule === 'standard') pieces[0].kind = rng.pick(NATIVE_KING_IDS);
       return { pieces };
     }
     case 'empty':
@@ -82,9 +87,12 @@ export function makePreset(id: PresetId, team: Team, rng: Rng, king?: PieceId): 
 }
 
 /** 編成の妥当性チェック。問題があればメッセージを返す */
-export function validateSetup(team: Team, s: TeamSetup): string | null {
+export function validateSetup(team: Team, s: TeamSetup, rule: RuleSet = 'rich'): string | null {
   const kings = s.pieces.filter((p) => p.king);
   if (kings.length !== 1) return '王駒はちょうど1体必要です';
+  if (rule === 'standard' && !NATIVE_KING_IDS.includes(kings[0].kind)) {
+    return 'スタンダードルールでは、王駒は玉将・キング・ラージャのいずれかです';
+  }
   if (s.pieces.length - 1 > MAX_NON_KING) return `王駒以外は${MAX_NON_KING}体までです`;
   if (s.pieces.length - 1 < 1) return '王駒以外の駒が1体以上必要です';
   const seen = new Set<string>();

@@ -1,7 +1,10 @@
 import type { Battle } from '../core/battle';
+import { RICH, lastColumnProgress, promotionOf } from '../core/abilities';
 import { PIECES } from '../core/pieces';
+import { isCounted } from '../core/rules';
 import type { BattleEvent, Unit } from '../core/types';
 import { CANVAS_PX, CELL, PAD, TEAM_COLOR, TEAM_PLATE, cellCenter, drawBoard, drawCrown, drawPiece, hpColor } from './draw';
+import { shortName } from './sprites';
 
 interface Slide { fx: number; fy: number; tx: number; ty: number; t0: number; dur: number }
 interface Visual {
@@ -23,11 +26,15 @@ type Fx =
   | { kind: 'jab'; ax: number; ay: number; tx: number; ty: number; color: string; t0: number }
   /** 着弾の波紋 */
   | { kind: 'ring'; x: number; y: number; color: string; t0: number }
+  /** 爆発（中心マスから radius マスの正方形） */
+  | { kind: 'blast'; cx: number; cy: number; radius: number; t0: number }
+  /** 復活・王位継承の光の柱 */
+  | { kind: 'pillar'; x: number; y: number; color: string; t0: number }
   /** 攻撃した駒の光 */
   | { kind: 'glow'; x: number; y: number; color: string; t0: number };
 
 const FX_FADE = 0.4;
-interface Popup { x: number; y: number; text: string; color: string; t0: number; big?: boolean }
+interface Popup { x: number; y: number; text: string; color: string; t0: number; big?: boolean; small?: boolean }
 
 const DEATH_FADE = 0.7;
 const ease = (t: number) => 1 - (1 - t) * (1 - t);
@@ -111,8 +118,59 @@ export class BattleView {
           const u = this.unit(e.uid);
           this.v(e.uid).promoteT = e.time;
           const [px, py] = cellCenter(u.x, u.y);
-          this.popups.push({ x: px, y: py - 26, text: `成り：${PIECES[e.to].name}`, color: '#ff9b6b', t0: e.time + 0.15 });
-          this.onLog({ time: e.time, text: `${this.label(u, e.from)} が ${PIECES[e.to].name} に成った`, cls: u.team === 0 ? 'l' : 'r' });
+          const cls = u.team === 0 ? 'l' : 'r';
+          if (e.name) {
+            // リッチルールの成り・王位覚醒による変化
+            this.popups.push({ x: px, y: py - 26, text: `【${e.name}】${shortName(e.to)}`, color: '#ff9b6b', t0: e.time + 0.15 });
+            this.onLog({ time: e.time, text: `${this.label(u, e.from)} の【${e.name}】→ ${PIECES[e.to].name}`, cls });
+          } else {
+            this.popups.push({ x: px, y: py - 26, text: `成り：${PIECES[e.to].name}`, color: '#ff9b6b', t0: e.time + 0.15 });
+            this.onLog({ time: e.time, text: `${this.label(u, e.from)} が ${PIECES[e.to].name} に成った`, cls });
+          }
+          break;
+        }
+        case 'ability': {
+          const u = this.unit(e.uid);
+          const [px, py] = cellCenter(u.x, u.y);
+          this.popups.push({ x: px, y: py - 40, text: `王位覚醒【${e.name}】`, color: '#ffd34d', t0: e.time, big: true });
+          this.onLog({ time: e.time, text: `${this.label(u, u.stats.originalKind)} の王位覚醒【${e.name}】：${e.text}`, cls: 'royal' });
+          break;
+        }
+        case 'revive': {
+          const v = this.v(e.uid);
+          v.slide = undefined;
+          v.hitT = undefined;
+          const [px, py] = cellCenter(e.tx, e.ty);
+          this.fx.push({ kind: 'pillar', x: px, y: py, color: '#ffe9a0', t0: e.time });
+          break;
+        }
+        case 'crown': {
+          const u = this.unit(e.uid);
+          const [px, py] = cellCenter(u.x, u.y);
+          this.fx.push({ kind: 'pillar', x: px, y: py, color: '#ffd34d', t0: e.time });
+          this.popups.push({ x: px, y: py - 26, text: '王位継承', color: '#ffd34d', t0: e.time + 0.2 });
+          this.onLog({ time: e.time, text: `${this.label(u)} が王位を継いだ`, cls: 'royal' });
+          break;
+        }
+        case 'explode': {
+          const [px, py] = cellCenter(e.x, e.y);
+          this.fx.push({ kind: 'blast', cx: px, cy: py, radius: e.radius, t0: e.time });
+          this.v(e.uid).deathT = e.time;
+          this.onLog({ time: e.time, text: `${this.label(this.unit(e.uid))} が爆発した`, cls: 'royal' });
+          break;
+        }
+        case 'hurt': {
+          const t = this.unit(e.target);
+          const [px, py] = cellCenter(t.x, t.y);
+          const impact = e.time + 0.08;
+          this.v(e.target).hitT = impact;
+          this.popups.push({ x: px, y: py - 10, text: String(e.dmg), color: '#ffb36b', t0: impact, big: true });
+          break;
+        }
+        case 'heal': {
+          const u = this.unit(e.uid);
+          const [px, py] = cellCenter(u.x, u.y);
+          this.popups.push({ x: px + 14, y: py - 4, text: `+${e.amount}`, color: '#7dffa0', t0: e.time, small: true });
           break;
         }
         case 'end': {
@@ -167,6 +225,8 @@ export class BattleView {
       case 'jab': return f.t0 + 0.08 + 0.3;
       case 'ring':
       case 'glow': return f.t0 + 0.4;
+      case 'blast': return f.t0 + 0.7;
+      case 'pillar': return f.t0 + 0.8;
     }
   }
 
@@ -273,6 +333,37 @@ export class BattleView {
         }
         case 'glow':
           break;
+        case 'blast': {
+          const p = (t - f.t0) / 0.7;
+          const half = CELL * (f.radius + 0.5) * (0.4 + 0.6 * ease(Math.min(1, p * 2)));
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, 1 - p) * 0.75;
+          const g = ctx.createRadialGradient(f.cx, f.cy, 0, f.cx, f.cy, half * 1.2);
+          g.addColorStop(0, '#fff6c8');
+          g.addColorStop(0.4, '#ffb03a');
+          g.addColorStop(1, 'rgba(200,40,20,0.2)');
+          ctx.fillStyle = g;
+          ctx.fillRect(f.cx - half, f.cy - half, half * 2, half * 2);
+          ctx.globalAlpha = Math.max(0, 1 - p);
+          ctx.strokeStyle = '#ffe08a';
+          ctx.lineWidth = 3;
+          ctx.strokeRect(f.cx - half, f.cy - half, half * 2, half * 2);
+          ctx.restore();
+          break;
+        }
+        case 'pillar': {
+          const p = (t - f.t0) / 0.8;
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, 1 - p) * 0.8;
+          const w = CELL * 0.7 * (1 - p * 0.5);
+          const g = ctx.createLinearGradient(0, f.y - CELL * 1.5, 0, f.y + CELL / 2);
+          g.addColorStop(0, 'rgba(255,255,255,0)');
+          g.addColorStop(1, f.color);
+          ctx.fillStyle = g;
+          ctx.fillRect(f.x - w / 2, f.y - CELL * 1.5, w, CELL * 2);
+          ctx.restore();
+          break;
+        }
       }
     }
   }
@@ -284,6 +375,23 @@ export class BattleView {
 
     this.fx = this.fx.filter((f) => t < this.fxEnd(f));
     this.drawFx(ctx, t, 'under');
+
+    // 聖骸の範囲
+    for (const h of b.units) {
+      if (!h.alive || h.kind !== 'HR') continue;
+      const [hx, hy] = cellCenter(h.x, h.y);
+      const half = CELL * (RICH.remainsRadius + 0.5);
+      const pulse = 0.5 + 0.5 * Math.sin(t * 3);
+      ctx.save();
+      ctx.fillStyle = `rgba(255,250,220,${0.12 + 0.06 * pulse})`;
+      ctx.fillRect(hx - half, hy - half, half * 2, half * 2);
+      ctx.strokeStyle = TEAM_COLOR[h.team];
+      ctx.globalAlpha = 0.5 + 0.3 * pulse;
+      ctx.setLineDash([6, 5]);
+      ctx.lineWidth = 2;
+      ctx.strokeRect(hx - half + 1, hy - half + 1, half * 2 - 2, half * 2 - 2);
+      ctx.restore();
+    }
 
     // 生存駒を後に描いて、倒れた駒の残像が下になるようにする
     const order = [...b.units].sort((a, c) => Number(a.alive) - Number(c.alive));
@@ -322,23 +430,35 @@ export class BattleView {
       ctx.fill();
       // 被弾フラッシュ
       const hit = v?.hitT !== undefined && t >= v.hitT && t - v.hitT < 0.15;
+      // 爆発待ちは赤く点滅する
+      const bombing = u.alive && u.bombAt !== undefined;
+      const tint = hit ? { color: '#ff3c28', alpha: 0.6 }
+        : bombing ? { color: '#ff3c28', alpha: 0.25 + 0.35 * (0.5 + 0.5 * Math.sin(t * (10 + 20 * Math.max(0, 1 - (u.bombAt! - t))))) }
+        : undefined;
       drawPiece(ctx, u.kind, u.team, cx, cy - 5, size * scale, {
         original: u.stats.originalKind,
         promoted: u.stats.promotedAt !== null,
-        tint: hit ? { color: '#ff3c28', alpha: 0.6 } : undefined,
+        skin: u.skin,
+        tint,
       });
       if (u.isKing) drawCrown(ctx, cx - CELL * 0.33, cy - CELL * 0.36, 16);
 
-      if (u.alive) {
-        const bw = CELL * 0.78, bx = cx - bw / 2, by = cy + CELL / 2 - 10;
+      if (u.alive && isCounted(u)) {
+        // 成りゲージ（リッチルールで成りが残っている駒だけ）
+        const promo = b.rule === 'rich' && u.promoKind ? promotionOf(b.rule, u.promoKind) : null;
+        const bw = CELL * 0.78, bx = cx - bw / 2, by = cy + CELL / 2 - (promo ? 13 : 10);
         const r = u.hp / u.maxHp;
         ctx.fillStyle = 'rgba(0,0,0,0.55)';
-        ctx.fillRect(bx - 1, by - 1, bw + 2, 9);
+        ctx.fillRect(bx - 1, by - 1, bw + 2, promo ? 12 : 9);
         ctx.fillStyle = hpColor(r);
         ctx.fillRect(bx, by, bw * r, 4);
         const ready = 1 - Math.max(0, u.cd) / Math.max(0.01, u.cdTotal);
         ctx.fillStyle = TEAM_COLOR[u.team];
         ctx.fillRect(bx, by + 5, bw * Math.min(1, ready), 2);
+        if (promo) {
+          ctx.fillStyle = '#e8b93c';
+          ctx.fillRect(bx, by + 8, bw * lastColumnProgress(u.team, u.x), 2);
+        }
       }
       ctx.restore();
     }
@@ -352,7 +472,7 @@ export class BattleView {
       if (age < 0) continue;
       ctx.save();
       ctx.globalAlpha = Math.max(0, 1 - age / 0.9);
-      ctx.font = `bold ${p.big ? 22 : 16}px system-ui, sans-serif`;
+      ctx.font = `bold ${p.big ? 22 : p.small ? 12 : 16}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(0,0,0,0.8)';

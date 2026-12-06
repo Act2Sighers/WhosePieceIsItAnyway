@@ -1,11 +1,13 @@
 // 画面なしで大量に自動対戦させ、駒ごとの活躍度を集計する調整用スクリプト。
-//   npm run sim -- [試合数]
+//   npm run sim -- [試合数] [standard|rich]
 import { Battle } from '../src/core/battle';
 import { makePreset, type PresetId } from '../src/core/formations';
 import { PIECES, type PieceId } from '../src/core/pieces';
 import { Rng } from '../src/core/rng';
+import type { RuleSet } from '../src/core/types';
 
 const games = Number(process.argv[2] ?? 400);
+const rule: RuleSet = process.argv[3] === 'rich' ? 'rich' : 'standard';
 const rng = new Rng(12345);
 const presets: PresetId[] = ['shogi', 'chessBlack', 'chessWhite', 'chaturanga', 'random', 'random'];
 
@@ -17,7 +19,7 @@ const durations: number[] = [];
 
 for (let g = 0; g < games; g++) {
   const lp = rng.pick(presets), rp = rng.pick(presets);
-  const b = new Battle(makePreset(lp, 0, rng), makePreset(rp, 1, rng), rng.int(2 ** 31));
+  const b = new Battle(makePreset(lp, 0, rng, undefined, rule), makePreset(rp, 1, rng, undefined, rule), rng.int(2 ** 31), rule);
   b.recordEvents = false;
   b.runToEnd();
   const r = b.result!;
@@ -50,7 +52,7 @@ for (let g = 0; g < games; g++) {
 }
 
 durations.sort((a, b) => a - b);
-console.log(`試合数 ${games}  平均試合時間 ${(totalTime / games).toFixed(1)}s  中央値 ${durations[games >> 1].toFixed(1)}s  時間切れ ${timeouts}`);
+console.log(`ルール ${rule}  試合数 ${games}  平均試合時間 ${(totalTime / games).toFixed(1)}s  中央値 ${durations[games >> 1].toFixed(1)}s  時間切れ ${timeouts}`);
 console.log('\n駒                 数   生存率  寿命比  与ダメ  撃破   15s内死亡  待機率  成り率  側背被弾');
 for (const [k, a] of [...agg.entries()].sort((x, y) => x[0].localeCompare(y[0]))) {
   const pct = (v: number) => `${(v * 100).toFixed(0)}%`.padStart(6);

@@ -2,6 +2,13 @@ import type { PieceId } from './pieces';
 
 export type Team = 0 | 1; // 0 = 左, 1 = 右
 
+/**
+ * ルール。
+ *   standard … 原作準拠。成りは従来どおり、王駒は玉将・キング・ラージャに限る
+ *   rich     … どの駒でも王駒にでき、駒種ごとの「成り」と「王位覚醒」が働く
+ */
+export type RuleSet = 'standard' | 'rich';
+
 export interface Placement {
   kind: PieceId;
   x: number;
@@ -42,6 +49,14 @@ export interface Unit {
   cdTotal: number;
   hasMoved: boolean;
   alive: boolean;
+  /** 使える「成り」がどの駒種のものか（使い終えたら null） */
+  promoKind: PieceId | null;
+  /** 王位覚醒を使ったか */
+  awakenUsed: boolean;
+  /** 見た目の差し替え（piece(rich rule) の画像名）。label なら駒種名を添える */
+  skin?: { image: string; label: boolean };
+  /** インナー・ボムの爆発待ち：この時刻に爆発して消える */
+  bombAt?: number;
   diedAt: number | null;
   stats: UnitStats;
 }
@@ -57,7 +72,19 @@ export type BattleEvent =
   | { type: 'move'; uid: number; fx: number; fy: number; tx: number; ty: number; time: number; slide: boolean }
   | { type: 'attack'; uid: number; target: number; fx: number; fy: number; ax: number; ay: number; tx: number; ty: number; dmg: number; mode: AttackMode; dist: number; time: number }
   | { type: 'death'; uid: number; by: number; time: number }
-  | { type: 'promote'; uid: number; from: PieceId; to: PieceId; time: number }
+  /** 駒種が変わった（成り・能力による変化）。name は能力名 */
+  | { type: 'promote'; uid: number; from: PieceId; to: PieceId; time: number; name?: string }
+  /** 能力の発動（名前の表示用） */
+  | { type: 'ability'; uid: number; name: string; royal: boolean; text: string; time: number }
+  /** 復活（別のマスへ移る） */
+  | { type: 'revive'; uid: number; fx: number; fy: number; tx: number; ty: number; time: number }
+  /** 王位の譲渡 */
+  | { type: 'crown'; uid: number; from: number; time: number }
+  /** 爆発（半径はチェビシェフ距離） */
+  | { type: 'explode'; uid: number; x: number; y: number; radius: number; time: number }
+  /** 攻撃以外によるダメージ（爆発など） */
+  | { type: 'hurt'; uid: number; target: number; dmg: number; time: number }
+  | { type: 'heal'; uid: number; amount: number; time: number }
   | { type: 'wait'; uid: number; time: number }
   | { type: 'end'; winner: Team | null; reason: string; time: number };
 

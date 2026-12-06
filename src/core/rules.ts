@@ -22,6 +22,21 @@ export function defOf(u: Unit): PieceDef {
   return PIECES[u.kind];
 }
 
+/** 敵の攻撃・爆発の対象になるか（開拓地・爆発待ちは対象外） */
+export function isTargetable(u: Unit): boolean {
+  return u.alive && !PIECES[u.kind].untargetable && u.bombAt === undefined;
+}
+
+/** 生き残っている駒として数えるか（開拓地・爆発待ちは数えない） */
+export function isCounted(u: Unit): boolean {
+  return u.alive && !PIECES[u.kind].uncounted && u.bombAt === undefined;
+}
+
+/** 自分の番が来て行動するか（聖骸・開拓地・爆発待ちは行動しない） */
+export function canAct(u: Unit): boolean {
+  return u.alive && !PIECES[u.kind].immobile && u.bombAt === undefined;
+}
+
 /** 成り区域に入っているか */
 export function inPromoZone(def: PieceDef, team: Team, x: number): boolean {
   if (!def.promoteTo || !def.promoZone) return false;
@@ -39,7 +54,8 @@ export function generateActions(board: BoardLike, u: Unit): Action[] {
   const occupantIs = (x: number, y: number) => {
     const o = board.at(x, y);
     if (!o) return 'empty' as const;
-    return o.team === u.team ? ('ally' as const) : ('enemy' as const);
+    if (o.team === u.team || !isTargetable(o)) return 'ally' as const; // 攻撃できない駒は味方と同じく障害物
+    return 'enemy' as const;
   };
 
   // 1マス型（跳躍含む）

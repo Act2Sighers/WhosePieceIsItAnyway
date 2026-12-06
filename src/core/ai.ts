@@ -1,14 +1,16 @@
 // 全駒共通の行動AI。
 // 取りうる行動をすべて列挙し、「得られるもの − 危険」を点数化して最も高い行動を選ぶ。
 import { BOARD_SIZE, PIECES, ROYAL_VALUE, STIFF_PER_SQUARE, type PieceDef } from './pieces';
-import { defOf, forwardSign, generateActions, inBounds, inPromoZone, slideDamage, toWorld, type BoardLike } from './rules';
+import { canAct, defOf, forwardSign, generateActions, inBounds, isCounted, isTargetable, slideDamage, toWorld, type BoardLike } from './rules';
+import { lastColumn, promotionGain, promotionOf } from './abilities';
 import type { Rng } from './rng';
-import type { Action, Unit } from './types';
+import type { Action, RuleSet, Unit } from './types';
 
 export interface AiContext extends BoardLike {
   readonly units: Unit[];
   readonly time: number;
   readonly rng: Rng;
+  readonly rule: RuleSet;
 }
 
 export const AI = {
@@ -51,6 +53,8 @@ export const AI = {
   stuckUnderFire: 0.8,
   /** 成れず、以後どこへも動けなくなるマスへ進むことのコスト */
   deadEnd: 30,
+  /** 成ると負けにつながる（開拓で王駒のみになる）ときの成りの価値 */
+  badPromotion: -40,
   /** 行動選択のゆらぎ */
   noise: 1.5,
   /** この時間を過ぎると徐々に攻撃的になる */
@@ -99,7 +103,7 @@ function threatMap(ctx: AiContext, mover: Unit): Float32Array {
     return o !== null && o !== mover;
   };
   for (const e of ctx.units) {
-    if (!e.alive || e.team === mover.team) continue;
+    if (e.team === mover.team || !canAct(e)) continue;
     const def = defOf(e);
     // 自分より先に動く敵ほど脅威
     const w = e.cd <= myNext ? 1 : 0.5;
@@ -127,7 +131,7 @@ function bestOpportunity(ctx: AiContext, u: Unit, px: number, py: number): numbe
   let best = 0;
   const enemyAt = (x: number, y: number) => {
     const o = ctx.at(x, y);
-    return o && o !== u && o.team !== u.team ? o : null;
+    return o && o !== u && o.team !== u.team && isTargetable(o) ? o : null;
   };
   for (const v of def.steps.concat(def.extraAttacks)) {
     const [dx, dy] = toWorld(v, u.team);
@@ -143,7 +147,7 @@ function bestOpportunity(ctx: AiContext, u: Unit, px: number, py: number): numbe
       if (!inBounds(x, y)) break;
       const o = ctx.at(x, y);
       if (!o || o === u) continue;
-      if (o.team !== u.team) best = Math.max(best, attackValue(slideDamage(def, k - 1), o));
+      if (o.team !== u.team && isTargetable(o)) best = Math.max(best, attackValue(slideDamage(def, k - 1), o));
       break;
     }
   }
@@ -164,15 +168,16 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
 
   const def = defOf(u);
   const isKing = u.isKing;
-  const enemies = ctx.units.filter((e) => e.alive && e.team !== u.team);
-  const enemyNonKings = enemies.filter((e) => !e.isKing);
+  // 攻撃できる敵だけを相手にする（開拓地・爆発待ちは除く）
+  const enemies = ctx.units.filter((e) => e.team !== u.team && isTargetable(e));
+  const enemyNonKings = enemies.filter((e) => !e.isKing && isCounted(e));
   decisive = enemyNonKings.length === 1 ? enemyNonKings[0] : null;
   // 自分が味方最後の王駒以外の駒なら、倒されると終局するので王駒並みに身を守る
-  const lastStanding = !isKing && !ctx.units.some((a) => a.alive && a.team === u.team && a !== u && !a.isKing);
+  const lastStanding = !isKing && !ctx.units.some((a) => isCounted(a) && a.team === u.team && a !== u && !a.isKing);
   const selfValue = isKing || lastStanding ? AI.kingSelfValue : def.value;
   const aggression = 1 + Math.max(0, ctx.time - AI.aggressionStart) / AI.aggressionRamp;
   // 味方がほぼいなくなった王駒は前に出て戦う
-  const allies = ctx.units.filter((a) => a.alive && a.team === u.team && a !== u).length;
+  const allies = ctx.units.filter((a) => isCounted(a) && a.team === u.team && a !== u).length;
   const kingEngaged = isKing && (allies <= AI.kingEngageAllies || ctx.time > AI.aggressionStart);
   const risk = isKing
     ? AI.kingRisk / (kingEngaged ? AI.kingEngageRiskDiv * aggression : 1)
@@ -214,10 +219,11 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
     return c;
   };
 
-  // 成りで得られる価値（成り先が複数なら平均）
-  const promoGain = def.promoteTo
-    ? def.promoteTo.reduce((a, p) => a + PIECES[p].value, 0) / def.promoteTo.length - def.value
-    : 0;
+  // 成りで得られる価値（成り先が複数なら平均）。開拓で王駒のみになってしまう場合は避ける
+  const promo = u.promoKind ? promotionOf(ctx.rule, u.promoKind) : null;
+  let promoGain = promo ? promotionGain(ctx.rule, u.promoKind!) : 0;
+  if (promo?.id === 'cultivate' && lastStanding) promoGain = AI.badPromotion;
+  const promoCol = lastColumn(u.team);
   // 「やることが無い（前方に敵がいない）」か「攻撃を受けているのに反撃できない」状態
   const hereThreat = threat[idx(u.x, u.y)];
   const helpless = fwdOnly && (!Number.isFinite(curNear) || (hereThreat > 0 && bestOpportunity(ctx, u, u.x, u.y) === 0));
@@ -232,8 +238,9 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
     s -= dangerCost(threat[idx(x, y)] * (1 + stiff * 0.5), u, selfValue, risk);
     s -= stiff * AI.stiffCost;
     if (isKing) s += alliesAround(x, y) * AI.kingHuddle;
-    const promotes = inPromoZone(def, u.team, x);
+    const promotes = promo !== null && promoGain > 0 && x === promoCol;
     if (promotes) s += promoGain * AI.promote;
+    else if (promo && promoGain < 0 && x === promoCol) s += promoGain;
     if (fwdOnly && promoGain > 0) {
       // 成りを目指して前へ
       s += (x - u.x) * fs * AI.promoPull * (helpless ? 1 : AI.promoPullCalm) * (1 + promoGain / 20);

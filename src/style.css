@@ -123,6 +123,11 @@ button.primary:hover { background: #4b9257; }
 #log .l { color: #79a6f0; }
 #log .r { color: #f08181; }
 #log .end { font-weight: bold; color: #f2d36b; }
+#log .royal { color: #ffd34d; }
+.rule-select { color: var(--muted); font-size: 13px; display: inline-flex; gap: 6px; align-items: center; }
+#piece-info .ability { margin-top: 6px; font-size: 12px; line-height: 1.5; }
+#piece-info .ability b { color: #ffcf6b; }
+#piece-info .ability .royal { color: #ffd34d; }
 
 .tooltip {
   position: absolute;
