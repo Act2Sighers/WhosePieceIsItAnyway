@@ -31,6 +31,10 @@ export interface UnitStats {
   actions: number;
   waits: number;
   promotedAt: number | null;
+  /** 回復した量（【灯篭】【灯の導き】、自分の実り） */
+  healDone: number;
+  /** 自分が付けた装甲で防いだダメージ */
+  prevented: number;
 }
 
 export interface Unit {
@@ -68,8 +72,10 @@ export interface Unit {
   };
   /** 【献身】の契約（HPの共有） */
   bond?: Bond;
-  /** 【鏡の使命】の装甲 */
-  armor?: { count: number; until: number };
+  /** 【鏡の使命】の装甲（src は付けた駒） */
+  armor?: { count: number; until: number; src: Unit };
+  /** 能力で生み出した駒（実り・羽の民）の生みの親 */
+  summoner?: Unit;
   /** 【灯篭】攻撃の代わりに回復も選べる */
   canMend?: boolean;
   /** 実り：残りの回復回数と、次に回復する時刻 */

@@ -77,7 +77,7 @@ export class Battle implements BoardLike {
       hp, maxHp: hp, cd: 0, cdTotal: 1,
       hasMoved: false, alive: true, diedAt: null,
       promoKind: kind, awakenUsed: false, traveled: 0,
-      stats: { originalKind: kind, damageDealt: 0, damageTaken: 0, flankDamageTaken: 0, kills: 0, actions: 0, waits: 0, promotedAt: null },
+      stats: { originalKind: kind, damageDealt: 0, damageTaken: 0, flankDamageTaken: 0, kills: 0, actions: 0, waits: 0, promotedAt: null, healDone: 0, prevented: 0 },
     };
     this.units.push(u);
     this.grid[y * BOARD_SIZE + x] = u;
@@ -229,6 +229,7 @@ export class Battle implements BoardLike {
       // 【灯篭】移動・攻撃の代わりに味方を回復する
       const t = a.target;
       const amount = this.heal(t, RICH.lamplightHeal);
+      u.stats.healDone += amount;
       this.emit({ type: 'mend', uid: u.uid, target: t.uid, amount, time: this.time });
       this.setCooldown(u, def.interval);
       return;
@@ -259,8 +260,9 @@ export class Battle implements BoardLike {
     const t = a.target;
     let dmg = Math.max(1, Math.round(base * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
     // 【鏡の使命】装甲
-    const armored = this.useArmor(t);
-    if (armored) dmg = Math.max(1, dmg - RICH.armorBlock);
+    const raw = dmg;
+    dmg = this.armorCut(t, dmg);
+    const armored = dmg !== raw;
     this.emit({
       type: 'attack', uid: u.uid, target: t.uid, fx, fy, ax: u.x, ay: u.y, tx: t.x, ty: t.y,
       dmg, mode: a.mode, dist: a.dist, time: this.time, armored,
@@ -307,7 +309,7 @@ export class Battle implements BoardLike {
     const v = this.tiles[i];
     this.tiles.splice(i, 1);
     let dmg = Math.max(1, Math.round(RICH.veinDamage * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
-    if (this.useArmor(u)) dmg = Math.max(1, dmg - RICH.armorBlock);
+    dmg = this.armorCut(u, dmg);
     this.emit({ type: 'veinBurst', id: v.id, uid: v.src.uid, target: u.uid, dmg, time: this.time });
     this.damage(v.src, u, dmg);
   }
@@ -317,6 +319,7 @@ export class Battle implements BoardLike {
     if (this.rule !== 'rich' || !royalTrait(u).fruit || this.at(x, y)) return;
     const f = this.spawn(u.team, 'FR', x, y, false);
     f.fruit = { left: RICH.fruitTicks, next: this.time + RICH.fruitInterval };
+    f.summoner = u;
     f.cd = Infinity;
     this.emit({ type: 'spawn', uid: f.uid, by: u.uid, time: this.time });
   }
@@ -336,6 +339,7 @@ export class Battle implements BoardLike {
           pools.add(a.bond);
         }
         const amount = this.heal(a, RICH.fruitHeal);
+        (f.summoner ?? f).stats.healDone += amount;
         if (amount > 0) this.emit({ type: 'mend', uid: f.uid, target: a.uid, amount, time: this.time });
       }
       f.fruit.next += RICH.fruitInterval;
@@ -350,16 +354,18 @@ export class Battle implements BoardLike {
 
   // ---------------- HP ----------------
 
-  /** 【鏡の使命】装甲を1枚使う（あれば true） */
-  private useArmor(t: Unit): boolean {
+  /** 【鏡の使命】装甲があれば1枚使い、軽減後のダメージを返す */
+  private armorCut(t: Unit, dmg: number): number {
     const a = t.armor;
-    if (!a) return false;
+    if (!a) return dmg;
     if (this.time >= a.until || a.count <= 0) {
       t.armor = undefined;
-      return false;
+      return dmg;
     }
     if (--a.count <= 0) t.armor = undefined;
-    return true;
+    const cut = Math.max(1, dmg - RICH.armorBlock);
+    a.src.stats.prevented += dmg - cut;
+    return cut;
   }
 
   /** 契約している2体に共有HPを反映する */
@@ -620,7 +626,7 @@ export class Battle implements BoardLike {
         for (const a of this.units) {
           if (a.team !== u.team || !isCounted(a)) continue;
           const left = a.armor && this.time < a.armor.until ? a.armor.count : 0;
-          a.armor = { count: left + RICH.armorCount, until: this.time + RICH.armorDuration };
+          a.armor = { count: left + RICH.armorCount, until: this.time + RICH.armorDuration, src: u };
           n++;
         }
         this.announce(u, aw.name, `味方 ${n} 体に装甲を付けた`);
@@ -638,6 +644,7 @@ export class Battle implements BoardLike {
             pools.add(a.bond);
           }
           const amount = this.heal(a, (a.bond ? a.bond.maxHp : a.maxHp) * RICH.glowHeal);
+          u.stats.healDone += amount;
           if (amount > 0) this.emit({ type: 'mend', uid: u.uid, target: a.uid, amount, time: this.time });
         }
         this.announce(u, aw.name, '味方全員を回復した');
@@ -686,6 +693,7 @@ export class Battle implements BoardLike {
     for (let i = 0; i < n; i++) {
       const [x, y] = empty[i];
       const w = this.spawn(u.team, this.rng.next() < 0.5 ? 'TK' : 'TB', x, y, false);
+      w.summoner = u;
       w.cd = this.rng.range(0.4, 1) * defOf(w).interval;
       w.cdTotal = w.cd;
       this.emit({ type: 'spawn', uid: w.uid, by: u.uid, time: this.time });
@@ -701,7 +709,7 @@ export class Battle implements BoardLike {
       if (this.result) return;
       if (!isTargetable(e) || e.team === u.team) continue;
       let dmg = Math.max(1, Math.round(this.ownMaxHp(e) * RICH.lionDamage));
-      if (this.useArmor(e)) dmg = Math.max(1, dmg - RICH.armorBlock);
+      dmg = this.armorCut(e, dmg);
       this.emit({ type: 'hurt', uid: u.uid, target: e.uid, dmg, time: this.time });
       this.damage(u, e, dmg);
     }
@@ -721,7 +729,7 @@ export class Battle implements BoardLike {
       if (this.result) return;
       if (!isTargetable(e) || e.team === u.team) continue;
       let dmg = Math.max(1, Math.round(RICH.onslaughtDamage * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
-      if (this.useArmor(e)) dmg = Math.max(1, dmg - RICH.armorBlock);
+      dmg = this.armorCut(e, dmg);
       this.emit({ type: 'hurt', uid: u.uid, target: e.uid, dmg, time: this.time });
       this.damage(u, e, dmg);
     }
@@ -816,7 +824,7 @@ export class Battle implements BoardLike {
       if (this.result) return;
       if (!isTargetable(e)) continue;
       let dmg = Math.max(1, Math.round(RICH.bombDamage * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
-      if (this.useArmor(e)) dmg = Math.max(1, dmg - RICH.armorBlock);
+      dmg = this.armorCut(e, dmg);
       this.emit({ type: 'hurt', uid: b.uid, target: e.uid, dmg, time: this.time });
       this.damage(b, e, dmg);
     }
