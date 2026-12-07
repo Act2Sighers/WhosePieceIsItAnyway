@@ -61,29 +61,37 @@ export interface Unit {
   traveled: number;
   /** 王位覚醒で得た性質（王位を持っている間だけ有効） */
   royal?: {
-    /** 【海渡り】移動で味方を飛び越えられる */
+    /** 【海峡渡り】移動で味方を飛び越えられ、越えたマスに水脈を残す */
     passAllies?: boolean;
-    /** 【山越え】攻撃の代わりに味方を回復する */
-    healer?: boolean;
-    /** 【飛行術】回避の確率 */
-    evade?: number;
-    /** 【衝撃術】突進攻撃で衝撃を起こす */
-    smash?: boolean;
-    /** 行動速度（行動ゲージが溜まる速さ）の倍率 */
-    speed?: number;
+    /** 【果樹の宴】移動すると元いたマスに実りが生える */
+    fruit?: boolean;
     /** 【獅子の先制】王位を持つ駒への与ダメージ増・被ダメージ減 */
     lion?: boolean;
   };
-  /** 【衝撃術】で行動ゲージが遅くなっている期限 */
-  slowUntil?: number;
   /** 【献身】の契約（HPの共有） */
   bond?: Bond;
   /** 【鏡の使命】の装甲 */
   armor?: { count: number; until: number };
   /** 【灯篭】攻撃の代わりに回復も選べる */
   canMend?: boolean;
+  /** 実り：残りの回復回数と、次に回復する時刻 */
+  fruit?: { left: number; next: number };
   diedAt: number | null;
   stats: UnitStats;
+}
+
+/** マスに付く地形効果（駒とは別に持ち、駒と同じマスに重なれる） */
+export interface Tile {
+  id: number;
+  /** vein＝【海峡渡り】の水脈 */
+  kind: 'vein';
+  team: Team;
+  x: number;
+  y: number;
+  /** 消える時刻 */
+  until: number;
+  /** 作った駒（ダメージ・撃破の出どころ） */
+  src: Unit;
 }
 
 /** 【献身】で結ばれた2体が共有するHP */
@@ -101,12 +109,12 @@ export type Action =
   | { kind: 'wait' }
   | { kind: 'move'; x: number; y: number; dist: number; slide: boolean }
   | { kind: 'attack'; mode: AttackMode; target: Unit; endX: number; endY: number; dist: number }
-  /** 【山越え】味方の回復（移動の代わり） */
+  /** 【灯篭】味方の回復（移動・攻撃の代わり） */
   | { kind: 'heal'; target: Unit };
 
 export type BattleEvent =
   | { type: 'move'; uid: number; fx: number; fy: number; tx: number; ty: number; time: number; slide: boolean }
-  | { type: 'attack'; uid: number; target: number; fx: number; fy: number; ax: number; ay: number; tx: number; ty: number; dmg: number; mode: AttackMode; dist: number; time: number; evaded?: boolean; armored?: boolean; lion?: boolean }
+  | { type: 'attack'; uid: number; target: number; fx: number; fy: number; ax: number; ay: number; tx: number; ty: number; dmg: number; mode: AttackMode; dist: number; time: number; armored?: boolean; lion?: boolean }
   | { type: 'death'; uid: number; by: number; time: number }
   /** 駒種が変わった（成り・能力による変化）。name は能力名 */
   | { type: 'promote'; uid: number; from: PieceId; to: PieceId; time: number; name?: string }
@@ -121,14 +129,22 @@ export type BattleEvent =
   /** 攻撃以外によるダメージ（爆発など） */
   | { type: 'hurt'; uid: number; target: number; dmg: number; time: number }
   | { type: 'heal'; uid: number; amount: number; time: number }
-  /** 【山越え】src が target を回復した */
+  /** 【灯篭】【灯の導き】実り：src が target を回復した */
   | { type: 'mend'; uid: number; target: number; amount: number; time: number }
   /** 【献身】uid が target と契約した */
   | { type: 'bond'; uid: number; target: number; time: number }
   /** 【調略】uid が by の陣営に寝返った */
   | { type: 'convert'; uid: number; by: number; time: number }
-  /** 【衝撃術】target の行動ゲージが遅くなった */
-  | { type: 'smash'; uid: number; target: number; time: number }
+  /** 【海峡渡り】(x,y) に水脈ができた（id は地形効果の番号） */
+  | { type: 'vein'; id: number; x: number; y: number; team: Team; time: number }
+  /** 水脈を target が踏んだ */
+  | { type: 'veinBurst'; id: number; uid: number; target: number; dmg: number; time: number }
+  /** 駒が新しく現れた（実り・羽の民） */
+  | { type: 'spawn'; uid: number; by: number; time: number }
+  /** 実りが消えた */
+  | { type: 'expire'; uid: number; time: number }
+  /** 【鬼神の一撃】 */
+  | { type: 'onslaught'; uid: number; time: number }
   | { type: 'wait'; uid: number; time: number }
   | { type: 'end'; winner: Team | null; reason: string; time: number };
 

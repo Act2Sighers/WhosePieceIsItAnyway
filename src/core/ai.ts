@@ -4,13 +4,14 @@ import { BOARD_SIZE, PIECES, ROYAL_VALUE, STIFF_PER_SQUARE, type PieceDef } from
 import { canAct, canBeHealed, defOf, forwardSign, generateActions, inBounds, isCounted, isTargetable, royalTrait, slideDamage, toWorld, type BoardLike } from './rules';
 import { RICH, devotionTarget, lastColumn, promotionGain, promotionOf } from './abilities';
 import type { Rng } from './rng';
-import type { Action, RuleSet, Unit } from './types';
+import type { Action, RuleSet, Tile, Unit } from './types';
 
 export interface AiContext extends BoardLike {
   readonly units: Unit[];
   readonly time: number;
   readonly rng: Rng;
   readonly rule: RuleSet;
+  readonly tiles: readonly Tile[];
 }
 
 export const AI = {
@@ -122,7 +123,6 @@ function threatMap(ctx: AiContext, mover: Unit): Float32Array {
   for (const e of ctx.units) {
     if (e.team === mover.team || !canAct(e)) continue;
     const trait = royalTrait(e);
-    if (trait.healer) continue; // 【山越え】の王駒は攻撃してこない
     const def = defOf(e);
     // 自分より先に動く敵ほど脅威（【獅子の先制】の倍率も反映）
     const w = (e.cd <= myNext ? 1 : 0.5) * lionMul(e, mover);
@@ -138,7 +138,7 @@ function threatMap(ctx: AiContext, mover: Unit): Float32Array {
         if (!inBounds(x, y)) break;
         map[idx(x, y)] += slideDamage(def, k - 1) * w;
         if (blocked(x, y)) {
-          if (trait.passAllies && ctx.at(x, y)!.team === e.team) continue; // 【海渡り】味方は飛び越える
+          if (trait.passAllies && ctx.at(x, y)!.team === e.team) continue; // 【海峡渡り】味方は飛び越える
           break;
         }
       }
@@ -150,18 +150,17 @@ function threatMap(ctx: AiContext, mover: Unit): Float32Array {
 /** u が (px,py) にいるとき、次の行動で得られる最大の攻撃価値 */
 function bestOpportunity(ctx: AiContext, u: Unit, px: number, py: number): number {
   const def = defOf(u);
-  const { passAllies, healer } = royalTrait(u);
+  const { passAllies } = royalTrait(u);
   let best = 0;
-  if (healer || u.canMend) {
-    // 【山越え】【灯篭】回復できる味方の近くにいることの価値
+  if (u.canMend) {
+    // 【灯篭】回復できる味方の近くにいることの価値
     for (const v of def.steps) {
       const [dx, dy] = toWorld(v, u.team);
       const x = px + dx, y = py + dy;
       if (!inBounds(x, y)) continue;
       const a = ctx.at(x, y);
-      if (a && a !== u && a.team === u.team && canBeHealed(a)) best = Math.max(best, healValue(a, healAmount(u)));
+      if (a && a !== u && a.team === u.team && canBeHealed(a)) best = Math.max(best, healValue(a, RICH.lamplightHeal));
     }
-    if (healer) return best;
   }
   const enemyAt = (x: number, y: number) => {
     const o = ctx.at(x, y);
@@ -187,11 +186,6 @@ function bestOpportunity(ctx: AiContext, u: Unit, px: number, py: number): numbe
     }
   }
   return best;
-}
-
-/** u の1回の回復量 */
-function healAmount(u: Unit): number {
-  return royalTrait(u).healer ? RICH.traverseHeal : RICH.lamplightHeal;
 }
 
 /** 味方 a を amount 回復することの価値（契約した駒は2体分） */
@@ -280,18 +274,22 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
   // 【献身】の対象
   const devotee = promo?.trigger === 'adjacent' ? devotionTarget(ctx.rule, u, ctx.units) : null;
   /** この移動・突進で成りの条件を満たすか */
-  const promotesBy = (x: number, y: number, dist: number) => {
+  const promotesBy = (x: number, y: number) => {
     if (!promo || promoGain <= 0) return false;
     switch (promo.trigger) {
-      case 'distance': return u.traveled + dist >= RICH.dragonizeDistance;
       case 'lastColumn': return x === promoCol;
       case 'adjacent': return !!devotee && cheb(x, y, devotee.x, devotee.y) <= 1;
       default: return false;
     }
   };
 
-  const positional = (x: number, y: number, stiff: number, dist: number) => {
-    let s = 0;
+  // 敵の水脈（止まると踏む）
+  const veins = new Set<number>();
+  for (const f of ctx.tiles) if (f.kind === 'vein' && f.team !== u.team && f.until > ctx.time) veins.add(idx(f.x, f.y));
+  const veinCost = (x: number, y: number) => (veins.has(idx(x, y)) ? dangerCost(RICH.veinDamage, u, selfValue, risk) + 1 : 0);
+
+  const positional = (x: number, y: number, stiff: number) => {
+    let s = -veinCost(x, y);
     const cap = AI.approachCap;
     s += delta(curNear, nearestDist(x, y)) * approachW;
     s += Math.max(-cap, Math.min(cap, curKing - kingDist(x, y))) * approachKW;
@@ -299,7 +297,7 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
     s -= dangerCost(threat[idx(x, y)] * (1 + stiff * 0.5), u, selfValue, risk);
     s -= stiff * AI.stiffCost;
     if (isKing) s += alliesAround(x, y) * AI.kingHuddle;
-    const promotes = promotesBy(x, y, dist);
+    const promotes = promotesBy(x, y);
     if (promotes) s += promoGain * AI.promote;
     else if (devotee) s += delta(cheb(u.x, u.y, devotee.x, devotee.y), cheb(x, y, devotee.x, devotee.y)) * AI.devotionPull;
     else if (promo && promoGain < 0 && x === promoCol) s += promoGain;
@@ -322,9 +320,9 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
       if (helpless) s -= hereDanger * AI.stuckUnderFire;
       s += bestOpportunity(ctx, u, u.x, u.y) * AI.opportunity * 0.5;
     } else if (a.kind === 'move') {
-      s = positional(a.x, a.y, a.slide ? STIFF_PER_SQUARE * a.dist : 0, cheb(u.x, u.y, a.x, a.y));
+      s = positional(a.x, a.y, a.slide ? STIFF_PER_SQUARE * a.dist : 0);
     } else if (a.kind === 'heal') {
-      s = healValue(a.target, healAmount(u)) * aggression + 1;
+      s = healValue(a.target, RICH.lamplightHeal) * aggression + 1;
       s -= dangerCost(hereThreat, u, selfValue, risk) * 0.5;
     } else {
       const dmg = a.mode === 'slide' ? slideDamage(def, a.dist) : def.stepAtk;
@@ -332,9 +330,10 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
       s = attackValue(dmg, a.target, u) * aggression;
       // 攻撃後の位置の危険（倒せる相手からの脅威は差し引かない簡易評価）
       s -= dangerCost(threat[idx(a.endX, a.endY)] * (1 + stiff * 0.5), u, selfValue, risk);
+      if (a.mode === 'slide' && a.dist > 0) s -= veinCost(a.endX, a.endY);
       s -= stiff * AI.stiffCost * 0.5;
       s += 2; // 攻撃そのものを少し好む
-      if (a.mode === 'slide' && a.dist > 0 && promotesBy(a.endX, a.endY, a.dist)) s += promoGain * AI.promote;
+      if (a.mode === 'slide' && a.dist > 0 && promotesBy(a.endX, a.endY)) s += promoGain * AI.promote;
     }
     s += ctx.rng.next() * AI.noise;
     if (s > bestScore) {

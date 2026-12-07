@@ -9,7 +9,7 @@ import {
   DEATH_ABILITY_KINDS, LONGING_POOL, PAWN_CLASS, RICH, awakeningOf, devotionTarget, lastColumn, longingLook, promotionOf,
   type AwakeningInfo,
 } from './abilities';
-import type { Action, BattleEvent, BattleResult, Bond, RuleSet, Team, TeamSetup, Unit } from './types';
+import type { Action, BattleEvent, BattleResult, Bond, RuleSet, Team, TeamSetup, Tile, Unit } from './types';
 
 export const SIM_DT = 1 / 60;
 
@@ -34,6 +34,9 @@ export class Battle implements BoardLike {
   private events: BattleEvent[] = [];
   private grid: (Unit | null)[] = new Array(BOARD_SIZE * BOARD_SIZE).fill(null);
   private nextUid = 1;
+  /** マスに付く地形効果（【海峡渡り】の水脈） */
+  tiles: Tile[] = [];
+  private nextTileId = 1;
   /** 聖骸の回復の刻み（1秒ごと） */
   private healClock = 0;
   /** チームごとの被ダメージ合計（【鏡の使命】） */
@@ -123,8 +126,6 @@ export class Battle implements BoardLike {
   actionRate(u: Unit): number {
     if (this.rule !== 'rich') return 1;
     let r = this.haste(u.team);
-    if (u.slowUntil !== undefined && this.time < u.slowUntil) r *= RICH.smashSlow;
-    r *= royalTrait(u).speed ?? 1;
     for (const h of this.units) {
       if (h.alive && h.kind === 'HR' && h.team !== u.team && cheb(h.x, h.y, u.x, u.y) <= RICH.remainsRadius) {
         r *= RICH.remainsSlow;
@@ -156,11 +157,11 @@ export class Battle implements BoardLike {
         if (!canAct(u)) continue;
         let r = haste[u.team];
         if (remains.some((h) => h.team !== u.team && cheb(h.x, h.y, u.x, u.y) <= RICH.remainsRadius)) r *= RICH.remainsSlow;
-        if (u.slowUntil !== undefined && this.time < u.slowUntil) r *= RICH.smashSlow;
-        r *= royalTrait(u).speed ?? 1;
         u.cd -= dt * r;
         if (u.cd <= 0) ready.push(u);
       }
+      this.updateFruits();
+      if (this.tiles.length) this.tiles = this.tiles.filter((f) => this.time < f.until);
       // 聖骸の回復（1秒ごと）
       this.healClock += dt;
       if (this.healClock >= 1) {
@@ -233,9 +234,9 @@ export class Battle implements BoardLike {
     }
 
     if (a.kind === 'heal') {
-      // 【山越え】【灯篭】移動・攻撃の代わりに味方を回復する
+      // 【灯篭】移動・攻撃の代わりに味方を回復する
       const t = a.target;
-      const amount = this.heal(t, royalTrait(u).healer ? RICH.traverseHeal : RICH.lamplightHeal);
+      const amount = this.heal(t, RICH.lamplightHeal);
       this.emit({ type: 'mend', uid: u.uid, target: t.uid, amount, time: this.time });
       this.setCooldown(u, def.interval);
       return;
@@ -244,9 +245,13 @@ export class Battle implements BoardLike {
     if (a.kind === 'move') {
       const fx = u.x, fy = u.y;
       u.traveled += a.slide ? a.dist : cheb(fx, fy, a.x, a.y);
+      if (a.slide) this.leaveVeins(u, fx, fy, a.x, a.y, a.dist);
       this.moveUnit(u, a.x, a.y);
       this.emit({ type: 'move', uid: u.uid, fx, fy, tx: a.x, ty: a.y, time: this.time, slide: a.slide });
       this.setCooldown(u, def.interval + (a.slide ? STIFF_PER_SQUARE * a.dist : 0));
+      this.growFruit(u, fx, fy);
+      this.stepOnVein(u);
+      if (this.result) return;
       this.tryPromote(u);
       return;
     }
@@ -255,6 +260,7 @@ export class Battle implements BoardLike {
     const fx = u.x, fy = u.y;
     if (a.mode === 'slide' && a.dist > 0) {
       u.traveled += a.dist;
+      this.leaveVeins(u, fx, fy, a.endX, a.endY, a.dist);
       this.moveUnit(u, a.endX, a.endY);
     }
     const base = a.mode === 'slide' ? slideDamage(def, a.dist) : def.stepAtk;
@@ -262,31 +268,94 @@ export class Battle implements BoardLike {
     // 【獅子の先制】王位を持つ駒どうしの攻撃
     const lionMul = lionMultiplier(u, t);
     let dmg = Math.max(1, Math.round(base * lionMul * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
-    // 【飛行術】回避：ダメージを受けない代わりに行動ゲージが0に戻る
-    const evade = royalTrait(t).evade;
-    const evaded = !!evade && this.rng.next() < evade;
     // 【鏡の使命】装甲
-    const armored = !evaded && this.useArmor(t);
+    const armored = this.useArmor(t);
     if (armored) dmg = Math.max(1, dmg - RICH.armorBlock);
     this.emit({
       type: 'attack', uid: u.uid, target: t.uid, fx, fy, ax: u.x, ay: u.y, tx: t.x, ty: t.y,
-      dmg, mode: a.mode, dist: a.dist, time: this.time, evaded, armored, lion: lionMul !== 1,
+      dmg, mode: a.mode, dist: a.dist, time: this.time, armored, lion: lionMul !== 1,
     });
     this.setCooldown(u, def.interval + (a.mode === 'slide' ? STIFF_PER_SQUARE * a.dist : 0));
-    if (evaded) {
-      t.cd = defOf(t).interval;
-      t.cdTotal = t.cd;
-    } else {
-      this.damage(u, t, dmg);
+    this.damage(u, t, dmg);
+    if (this.result) return;
+    if (a.mode === 'slide' && a.dist > 0) {
+      // 突進の終点が水脈なら、攻撃の後で踏む
+      this.stepOnVein(u);
       if (this.result) return;
-      // 【衝撃術】長い突進で敵の行動ゲージを遅くする
-      if (royalTrait(u).smash && a.mode === 'slide' && a.dist >= RICH.smashMinDist && t.alive && isTargetable(t)
-        && this.rng.next() < RICH.smashChance) {
-        t.slowUntil = this.time + RICH.smashDuration;
-        this.emit({ type: 'smash', uid: u.uid, target: t.uid, time: this.time });
+      this.tryPromote(u);
+    }
+  }
+
+  // ---------------- 地形効果・実り ----------------
+
+  /** 【海峡渡り】(fx,fy) から dist マス突進したとき、飛び越えた味方のいたマスに水脈を残す */
+  private leaveVeins(u: Unit, fx: number, fy: number, tx: number, ty: number, dist: number) {
+    if (this.rule !== 'rich' || !royalTrait(u).passAllies) return;
+    const dx = Math.sign(tx - fx), dy = Math.sign(ty - fy);
+    for (let k = 1; k < dist; k++) {
+      const x = fx + dx * k, y = fy + dy * k;
+      const o = this.at(x, y);
+      if (!o || o.team !== u.team) continue;
+      const until = this.time + RICH.veinDuration;
+      const old = this.tiles.find((f) => f.kind === 'vein' && f.x === x && f.y === y && f.team === u.team);
+      if (old) {
+        old.until = until;
+        old.src = u;
+        continue;
+      }
+      const id = this.nextTileId++;
+      this.tiles.push({ id, kind: 'vein', team: u.team, x, y, until, src: u });
+      this.emit({ type: 'vein', id, x, y, team: u.team, time: this.time });
+    }
+  }
+
+  /** 敵の水脈があるマスで止まった駒がダメージを受ける */
+  private stepOnVein(u: Unit) {
+    if (!this.tiles.length || !u.alive || !isTargetable(u)) return;
+    const i = this.tiles.findIndex((f) => f.kind === 'vein' && f.team !== u.team && f.x === u.x && f.y === u.y && this.time < f.until);
+    if (i < 0) return;
+    const v = this.tiles[i];
+    this.tiles.splice(i, 1);
+    let dmg = Math.max(1, Math.round(RICH.veinDamage * lionMultiplier(v.src, u) * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
+    if (this.useArmor(u)) dmg = Math.max(1, dmg - RICH.armorBlock);
+    this.emit({ type: 'veinBurst', id: v.id, uid: v.src.uid, target: u.uid, dmg, time: this.time });
+    this.damage(v.src, u, dmg);
+  }
+
+  /** 【果樹の宴】移動した王駒の元いたマスに実りが生える */
+  private growFruit(u: Unit, x: number, y: number) {
+    if (this.rule !== 'rich' || !royalTrait(u).fruit || this.at(x, y)) return;
+    const f = this.spawn(u.team, 'FR', x, y, false);
+    f.fruit = { left: RICH.fruitTicks, next: this.time + RICH.fruitInterval };
+    f.cd = Infinity;
+    this.emit({ type: 'spawn', uid: f.uid, by: u.uid, time: this.time });
+  }
+
+  /** 実りの回復と消滅 */
+  private updateFruits() {
+    for (const f of this.units) {
+      if (!f.alive || !f.fruit || this.time < f.fruit.next) continue;
+      const pools = new Set<Bond>();
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const x = f.x + dx, y = f.y + dy;
+        if (x < 0 || y < 0 || x >= BOARD_SIZE || y >= BOARD_SIZE) continue;
+        const a = this.at(x, y);
+        if (!a || a.team !== f.team || !isCounted(a) || a.hp >= a.maxHp) continue;
+        if (a.bond) {
+          if (pools.has(a.bond)) continue;
+          pools.add(a.bond);
+        }
+        const amount = this.heal(a, RICH.fruitHeal);
+        if (amount > 0) this.emit({ type: 'mend', uid: f.uid, target: a.uid, amount, time: this.time });
+      }
+      f.fruit.next += RICH.fruitInterval;
+      if (--f.fruit.left <= 0) {
+        f.alive = false;
+        f.diedAt = this.time;
+        this.grid[f.y * BOARD_SIZE + f.x] = null;
+        this.emit({ type: 'expire', uid: f.uid, time: this.time });
       }
     }
-    if (a.mode === 'slide' && a.dist > 0) this.tryPromote(u);
   }
 
   // ---------------- HP ----------------
@@ -428,7 +497,6 @@ export class Battle implements BoardLike {
     t.team = by.team;
     t.hp = Math.max(1, Math.round(t.maxHp * RICH.headhuntHp));
     t.armor = undefined;
-    t.slowUntil = undefined;
     t.cd = defOf(t).interval;
     t.cdTotal = t.cd;
     this.emit({ type: 'ability', uid: by.uid, name: p.name, royal: false, text: `${PIECES[t.kind].name} を寝返らせた`, time: this.time });
@@ -443,7 +511,6 @@ export class Battle implements BoardLike {
     const p = promotionOf(this.rule, u.promoKind);
     if (!p) return;
     if (p.trigger === 'lastColumn' && u.x !== lastColumn(u.team)) return;
-    if (p.trigger === 'distance' && u.traveled < RICH.dragonizeDistance) return;
     if (p.trigger === 'start' || p.trigger === 'adjacent' || p.trigger === 'kills') return;
     switch (p.id) {
       case 'mastery':
@@ -546,15 +613,16 @@ export class Battle implements BoardLike {
       if (!aw) continue;
       if (aw.trigger === 'population') {
         if (population < 0) population = this.units.filter(isCounted).length;
-        if (population > RICH.aerobaticPopulation) continue;
+        if (population > RICH.wingdomPopulation) continue;
         u.awakenUsed = true;
-        u.royal = { ...u.royal, evade: RICH.evadeChance, speed: RICH.royalSpeedLarge };
-        this.announce(u, aw.name, `回避できるようになった（${Math.round(RICH.evadeChance * 100)}%）`);
-      } else if (aw.trigger === 'damage') {
-        if (u.stats.damageDealt < RICH.smashDamage) continue;
+        const n = this.summonWings(u);
+        this.announce(u, aw.name, `羽の民を ${n} 体召喚した`);
+      } else if (aw.trigger === 'lowHp') {
+        if (u.hp > u.maxHp * RICH.onslaughtHp) continue;
         u.awakenUsed = true;
-        u.royal = { ...u.royal, smash: true, speed: RICH.royalSpeedLarge };
-        this.announce(u, aw.name, '長い突進で衝撃を起こせるようになった');
+        this.announce(u, aw.name, '盤面を十字に切り裂いた');
+        this.onslaught(u);
+        if (this.result) return;
       } else if (aw.trigger === 'teamDamage') {
         if (this.teamDamage[u.team] < RICH.mirrorDamage) continue;
         u.awakenUsed = true;
@@ -598,10 +666,10 @@ export class Battle implements BoardLike {
       this.announce(u, aw.name, '王位を持つ駒との戦いに強くなった');
       return;
     }
-    if (aw.id === 'voyage' || aw.id === 'traverse') {
+    if (aw.id === 'bonVoyage' || aw.id === 'sweetsSeller') {
       u.awakenUsed = true;
-      u.royal = { ...u.royal, speed: RICH.royalSpeedMedium, ...(aw.id === 'voyage' ? { passAllies: true } : { healer: true }) };
-      this.announce(u, aw.name, aw.id === 'voyage' ? '味方を飛び越えられるようになった' : '攻撃の代わりに味方を回復するようになった');
+      u.royal = { ...u.royal, ...(aw.id === 'bonVoyage' ? { passAllies: true } : { fruit: true }) };
+      this.announce(u, aw.name, aw.id === 'bonVoyage' ? '味方を飛び越え、水脈を残せるようになった' : '通ったマスに実りが生えるようになった');
       // 成り条件を無視して【熟達】が発動する
       const p = u.promoKind ? promotionOf(this.rule, u.promoKind) : null;
       if (p?.id === 'mastery') this.transformBy(u, p.to![0], p.name);
@@ -616,6 +684,42 @@ export class Battle implements BoardLike {
       u.skin = { image: 'chaturanga_Padati-Chan_Kauleyaka', label: false };
       this.announce(u, aw.name, 'カウレヤカになった');
       this.emit({ type: 'promote', uid: u.uid, from, to: 'KL', time: this.time, name: aw.name });
+    }
+  }
+
+  /** 【羽の王国】盤上のランダムな空きマスに羽の民を召喚する。召喚した数を返す */
+  private summonWings(u: Unit): number {
+    const empty: [number, number][] = [];
+    for (let y = 0; y < BOARD_SIZE; y++) for (let x = 0; x < BOARD_SIZE; x++) if (!this.at(x, y)) empty.push([x, y]);
+    this.rng.shuffle(empty);
+    const n = Math.min(RICH.wingCount, empty.length);
+    for (let i = 0; i < n; i++) {
+      const [x, y] = empty[i];
+      const w = this.spawn(u.team, this.rng.next() < 0.5 ? 'TK' : 'TB', x, y, false);
+      w.cd = this.rng.range(0.4, 1) * defOf(w).interval;
+      w.cdTotal = w.cd;
+      this.emit({ type: 'spawn', uid: w.uid, by: u.uid, time: this.time });
+    }
+    return n;
+  }
+
+  /** 【鬼神の一撃】盤面の2本の対角線上の敵全てにダメージ */
+  private onslaught(u: Unit) {
+    this.emit({ type: 'onslaught', uid: u.uid, time: this.time });
+    const targets: Unit[] = [];
+    for (let i = 0; i < BOARD_SIZE; i++) {
+      for (const [x, y] of [[i, i], [i, BOARD_SIZE - 1 - i]]) {
+        const e = this.at(x, y);
+        if (e && e.team !== u.team && isTargetable(e) && !targets.includes(e)) targets.push(e);
+      }
+    }
+    for (const e of targets) {
+      if (this.result) return;
+      if (!isTargetable(e) || e.team === u.team) continue;
+      let dmg = Math.max(1, Math.round(RICH.onslaughtDamage * lionMultiplier(u, e) * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
+      if (this.useArmor(e)) dmg = Math.max(1, dmg - RICH.armorBlock);
+      this.emit({ type: 'hurt', uid: u.uid, target: e.uid, dmg, time: this.time });
+      this.damage(u, e, dmg);
     }
   }
 

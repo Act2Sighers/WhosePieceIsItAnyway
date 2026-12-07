@@ -60,9 +60,9 @@ export function canBeHealed(u: Unit): boolean {
 /** 盤面上で駒 u が取りうる全行動（待機を含む） */
 export function generateActions(board: BoardLike, u: Unit): Action[] {
   const def = defOf(u);
-  const { passAllies, healer } = royalTrait(u);
-  /** 味方を回復できる（【山越え】は攻撃の代わりに、【灯篭】は攻撃に加えて） */
-  const mender = healer || !!u.canMend;
+  const { passAllies } = royalTrait(u);
+  /** 【灯篭】攻撃に加えて、移動先の傷ついた味方の回復も選べる */
+  const mender = !!u.canMend;
   const out: Action[] = [{ kind: 'wait' }];
   /** empty / ally（味方）/ enemy（攻撃できる敵）/ block（攻撃できない敵：開拓地・爆発待ち） */
   const occupantIs = (x: number, y: number) => {
@@ -79,18 +79,16 @@ export function generateActions(board: BoardLike, u: Unit): Action[] {
     if (!inBounds(x, y)) continue;
     const occ = occupantIs(x, y);
     if (occ === 'empty') out.push({ kind: 'move', x, y, dist: 0, slide: false });
-    else if (occ === 'enemy' && !healer) out.push({ kind: 'attack', mode: 'step', target: board.at(x, y)!, endX: u.x, endY: u.y, dist: 0 });
+    else if (occ === 'enemy') out.push({ kind: 'attack', mode: 'step', target: board.at(x, y)!, endX: u.x, endY: u.y, dist: 0 });
     else if (occ === 'ally' && mender && canBeHealed(board.at(x, y)!)) out.push({ kind: 'heal', target: board.at(x, y)! });
   }
 
   // 攻撃専用マス
-  if (!healer) {
-    for (const v of def.extraAttacks) {
-      const [dx, dy] = toWorld(v, u.team);
-      const x = u.x + dx, y = u.y + dy;
-      if (inBounds(x, y) && occupantIs(x, y) === 'enemy') {
-        out.push({ kind: 'attack', mode: 'extra', target: board.at(x, y)!, endX: u.x, endY: u.y, dist: 0 });
-      }
+  for (const v of def.extraAttacks) {
+    const [dx, dy] = toWorld(v, u.team);
+    const x = u.x + dx, y = u.y + dy;
+    if (inBounds(x, y) && occupantIs(x, y) === 'enemy') {
+      out.push({ kind: 'attack', mode: 'extra', target: board.at(x, y)!, endX: u.x, endY: u.y, dist: 0 });
     }
   }
 
@@ -103,7 +101,7 @@ export function generateActions(board: BoardLike, u: Unit): Action[] {
     }
   }
 
-  // 突進型（【海渡り】の王駒は味方を飛び越えて進める）
+  // 突進型（【海峡渡り】の王駒は味方を飛び越えて進める）
   for (const v of def.slides) {
     const [dx, dy] = toWorld(v, u.team);
     for (let k = 1; ; k++) {
@@ -115,7 +113,7 @@ export function generateActions(board: BoardLike, u: Unit): Action[] {
         continue;
       }
       if (occ === 'ally' && passAllies) continue;
-      if (occ === 'enemy' && !healer) {
+      if (occ === 'enemy') {
         const ex = u.x + dx * (k - 1), ey = u.y + dy * (k - 1);
         // 攻撃の終点（標的の手前）に味方がいる場合は突進できない
         if (k === 1 || !board.at(ex, ey)) {

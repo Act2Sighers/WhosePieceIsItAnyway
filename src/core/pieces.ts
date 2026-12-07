@@ -18,8 +18,10 @@ export type PieceId =
   | 'CP' | 'CA' | 'CG' | 'CR' | 'CM' | 'CK'
   // リッチルールの特殊な駒（カウレヤカ・聖骸・開拓地）
   | 'KL' | 'HR' | 'CV'
-  // リッチルールの成り先（六方香・六方桂）
-  | 'HL' | 'HK';
+  // リッチルールの成り先（海霊・山霊）
+  | 'HL' | 'HK'
+  // リッチルールの王位覚醒で現れる駒（実り・鷹・燕）
+  | 'FR' | 'TK' | 'TB';
 
 export type Family = 'shogi' | 'chess' | 'chaturanga';
 
@@ -106,6 +108,8 @@ const S_HEXA_KNIGHT = { hp: 90, atk: 16, stepAtk: 16, interval: 1.1, value: 26 }
 const S_KAULEYAKA = { hp: 110, atk: 15, stepAtk: 17, interval: 1.2, value: 40 };
 /** 聖骸の HP は王位補正を足さずにこの値そのものになる */
 const S_REMAINS = { hp: 900, atk: 0, stepAtk: 0, interval: 1.0, value: 60 };
+/** 羽の民（鷹・燕）：最大HPはかなり低く、攻撃力は少し高い */
+const S_WING = { hp: 50, atk: 17, stepAtk: 17, interval: 1.2, value: 20 };
 
 const SHOGI_ZONE = 1;
 const CHESS_ZONE = 1;
@@ -182,10 +186,10 @@ const list: PieceDef[] = [
   chaturanga('CM', 'マントリ', '臣', { steps: DIAG, slides: none, extraAttacks: none }, S_MANTRI),
   chaturanga('CK', 'ラージャ', '王', { steps: ALL8, slides: none, extraAttacks: none }, S_KING),
   // ---- リッチルールの特殊な駒 ----
-  // 六方香：前・前斜め・後斜め・後へ突進（左右には動けない）
-  shogi('HL', '六方香', '六', { steps: none, slides: [[1, 0], [1, 1], [1, -1], [-1, 1], [-1, -1], [-1, 0]], extraAttacks: none, promoted: true, special: true }, S_HEXA_LANCE),
-  // 六方桂：前後2マス＋左右1マス、または左右2マスへ跳躍
-  shogi('HK', '六方桂', '六', { steps: [[2, 1], [2, -1], [-2, 1], [-2, -1], [0, 2], [0, -2]], slides: none, extraAttacks: none, promoted: true, special: true }, S_HEXA_KNIGHT),
+  // 海霊：前・前斜め・後斜め・後へ突進（左右には動けない）
+  shogi('HL', '海霊', '海', { steps: none, slides: [[1, 0], [1, 1], [1, -1], [-1, 1], [-1, -1], [-1, 0]], extraAttacks: none, promoted: true, special: true }, S_HEXA_LANCE),
+  // 山霊：前後2マス＋左右1マス、または左右2マスへ跳躍
+  shogi('HK', '山霊', '山', { steps: [[2, 1], [2, -1], [-2, 1], [-2, -1], [0, 2], [0, -2]], slides: none, extraAttacks: none, promoted: true, special: true }, S_HEXA_KNIGHT),
   // カウレヤカ：前後左右へ突進、または (2,2)(2,1)(1,2) へ跳躍。王駒のパダーティだけがなるので、王位補正込みで調整する
   chaturanga('KL', 'カウレヤカ', '犬', { steps: [...ELEPHANT, ...KNIGHT], slides: ORTHO, extraAttacks: none, special: true }, S_KAULEYAKA),
   // 聖骸：白のポーン（王駒）が倒れると置き換わる。動かず攻撃もしないが、HPが膨大
@@ -194,6 +198,12 @@ const list: PieceDef[] = [
   // 開拓地：パダーティが最奥で置き換わる。攻撃されず、駒の数にも数えない
   chaturanga('CV', '開拓地', '拓', { steps: none, slides: none, extraAttacks: none, special: true, immobile: true, untargetable: true, uncounted: true },
     { hp: 1, atk: 0, stepAtk: 0, interval: 1, value: 0 }),
+  // 実り：【果樹の宴】で王駒の桂馬が通ったマスに少しの間だけ生える。マスを占有し、周りの味方を回復する
+  shogi('FR', '実り', '実', { steps: none, slides: none, extraAttacks: none, special: true, immobile: true, untargetable: true, uncounted: true },
+    { hp: 1, atk: 0, stepAtk: 0, interval: 1, value: 0 }),
+  // 羽の民：【羽の王国】で召喚される。鷹は前後左右、燕は斜めへ突進
+  shogi('TK', '鷹', '鷹', { steps: none, slides: ORTHO, extraAttacks: none, special: true }, S_WING),
+  shogi('TB', '燕', '燕', { steps: none, slides: DIAG, extraAttacks: none, special: true }, S_WING),
 ];
 
 export const PIECES: Record<PieceId, PieceDef> = Object.fromEntries(list.map((d) => [d.id, d])) as Record<PieceId, PieceDef>;

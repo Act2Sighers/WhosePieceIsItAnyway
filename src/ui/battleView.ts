@@ -1,6 +1,6 @@
 import type { Battle } from '../core/battle';
 import { RICH, promotionOf, promotionProgress } from '../core/abilities';
-import { PIECES } from '../core/pieces';
+import { BOARD_SIZE as BOARD_N, PIECES } from '../core/pieces';
 import { isCounted } from '../core/rules';
 import type { BattleEvent, Unit } from '../core/types';
 import { CANVAS_PX, CELL, PAD, TEAM_COLOR, TEAM_PLATE, cellCenter, drawBoard, drawCrown, drawPiece, hpColor } from './draw';
@@ -31,7 +31,13 @@ type Fx =
   /** 復活・王位継承の光の柱 */
   | { kind: 'pillar'; x: number; y: number; color: string; t0: number }
   /** 攻撃した駒の光 */
-  | { kind: 'glow'; x: number; y: number; color: string; t0: number };
+  | { kind: 'glow'; x: number; y: number; color: string; t0: number }
+  /** 水脈の水柱としぶき */
+  | { kind: 'splash'; x: number; y: number; t0: number }
+  /** 【鬼神の一撃】盤面を横切る×印 */
+  | { kind: 'cross'; t0: number }
+  /** 羽の民が舞い降りる羽 */
+  | { kind: 'feathers'; x: number; y: number; t0: number; seed: number };
 
 const FX_FADE = 0.4;
 interface Popup { x: number; y: number; text: string; color: string; t0: number; big?: boolean; small?: boolean }
@@ -102,11 +108,6 @@ export class BattleView {
           }
           this.fx.push({ kind: 'glow', x: ax, y: ay, color, t0: e.time + delay });
           this.fx.push({ kind: 'ring', x: px, y: py, color, t0: impact });
-          if (e.evaded) {
-            // 【飛行術】回避
-            this.popups.push({ x: px, y: py - 10, text: '回避', color: '#9fe3ff', t0: impact, big: true });
-            break;
-          }
           this.v(e.target).hitT = impact;
           const big = e.mode === 'slide' && e.dist >= 3;
           this.popups.push({ x: px, y: py - 10, text: String(e.dmg), color: big ? '#ffd34d' : '#fff', t0: impact, big });
@@ -200,7 +201,7 @@ export class BattleView {
           break;
         }
         case 'mend': {
-          // 【山越え】の回復：緑の弧を飛ばす
+          // 【灯篭】【灯の導き】実りの回復：緑の弧を飛ばす
           const s = this.unit(e.uid), t = this.unit(e.target);
           const [ax, ay] = cellCenter(s.x, s.y);
           const [px, py] = cellCenter(t.x, t.y);
@@ -210,10 +211,39 @@ export class BattleView {
           this.popups.push({ x: px, y: py - 10, text: `+${e.amount}`, color: '#7dffa0', t0: e.time + travel, big: true });
           break;
         }
-        case 'smash': {
+        case 'vein': {
+          const [px, py] = cellCenter(e.x, e.y);
+          this.fx.push({ kind: 'ring', x: px, y: py, color: '#4fb6ff', t0: e.time + 0.1 });
+          break;
+        }
+        case 'veinBurst': {
           const t = this.unit(e.target);
           const [px, py] = cellCenter(t.x, t.y);
-          this.popups.push({ x: px, y: py - 30, text: '衝撃', color: '#c9a2ff', t0: e.time + 0.1, big: true });
+          const impact = e.time + 0.12;
+          this.fx.push({ kind: 'splash', x: px, y: py, t0: e.time });
+          this.v(e.target).hitT = impact;
+          this.popups.push({ x: px, y: py - 10, text: String(e.dmg), color: '#8fd6ff', t0: impact, big: true });
+          this.onLog({ time: e.time, text: `${this.label(t)} が水脈を踏んだ（${e.dmg}ダメージ）`, cls: t.team === 0 ? 'r' : 'l' });
+          break;
+        }
+        case 'spawn': {
+          const u = this.unit(e.uid);
+          const [px, py] = cellCenter(u.x, u.y);
+          if (u.kind === 'FR') {
+            this.fx.push({ kind: 'ring', x: px, y: py, color: '#8be06a', t0: e.time + 0.1 });
+          } else {
+            this.fx.push({ kind: 'pillar', x: px, y: py, color: '#f2f7ff', t0: e.time });
+            this.fx.push({ kind: 'feathers', x: px, y: py, t0: e.time, seed: e.uid });
+            this.popups.push({ x: px, y: py - 26, text: PIECES[u.kind].name, color: '#e8f1ff', t0: e.time + 0.2 });
+          }
+          break;
+        }
+        case 'expire': {
+          this.v(e.uid).deathT = e.time;
+          break;
+        }
+        case 'onslaught': {
+          this.fx.push({ kind: 'cross', t0: e.time });
           break;
         }
         case 'heal': {
@@ -276,6 +306,9 @@ export class BattleView {
       case 'glow': return f.t0 + 0.4;
       case 'blast': return f.t0 + 0.7;
       case 'pillar': return f.t0 + 0.8;
+      case 'splash': return f.t0 + 0.8;
+      case 'cross': return f.t0 + 1.1;
+      case 'feathers': return f.t0 + 1.2;
     }
   }
 
@@ -400,6 +433,79 @@ export class BattleView {
           ctx.restore();
           break;
         }
+        case 'splash': {
+          // 水柱と、放物線を描いて落ちるしぶき
+          const p = (t - f.t0) / 0.8;
+          ctx.save();
+          const h = CELL * 1.4 * Math.sin(Math.min(1, p * 1.6) * Math.PI);
+          const w = CELL * 0.45;
+          const g = ctx.createLinearGradient(0, f.y - h, 0, f.y + CELL * 0.3);
+          g.addColorStop(0, 'rgba(220,245,255,0.9)');
+          g.addColorStop(1, 'rgba(40,140,230,0.85)');
+          ctx.globalAlpha = Math.max(0, 1 - p);
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.ellipse(f.x, f.y + CELL * 0.25 - h / 2, w / 2, h / 2 + 4, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#bfe8ff';
+          for (let i = 0; i < 12; i++) {
+            const a = (i / 12) * Math.PI * 2;
+            const sp = CELL * (0.55 + 0.25 * ((i * 7) % 3));
+            const dx = Math.cos(a) * sp * p;
+            const dy = -Math.abs(Math.sin(a)) * sp * 1.2 * p + CELL * 1.6 * p * p;
+            ctx.beginPath();
+            ctx.arc(f.x + dx, f.y + dy, 3.5 * (1 - p) + 1, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+          break;
+        }
+        case 'cross': {
+          // 対角線を1本ずつ切り裂き、少し残ってから消える
+          const [x0, y0] = cellCenter(0, 0), [x1, y1] = cellCenter(BOARD_N - 1, BOARD_N - 1);
+          const m = CELL * 0.5;
+          const lines: [number, number, number, number][] = [[x0 - m, y0 - m, x1 + m, y1 + m], [x1 + m, y0 - m, x0 - m, y1 + m]];
+          const age = t - f.t0;
+          const alpha = age < 0.5 ? 1 : Math.max(0, 1 - (age - 0.5) / 0.6);
+          lines.forEach(([ax, ay, bx, by], i) => {
+            const q = ease(clamp01((age - i * 0.15) / 0.18));
+            if (q <= 0) return;
+            const ex = ax + (bx - ax) * q, ey = ay + (by - ay) * q;
+            stroke2('#d1202a', alpha, 26 * (1 - 0.4 * clamp01(age - 0.3)), () => { ctx.moveTo(ax, ay); ctx.lineTo(ex, ey); });
+            stroke2('#ff6a3a', alpha, 10, () => { ctx.moveTo(ax, ay); ctx.lineTo(ex, ey); });
+          });
+          if (age < 0.35) {
+            ctx.save();
+            ctx.globalAlpha = 0.25 * (1 - age / 0.35);
+            ctx.fillStyle = '#ff3020';
+            ctx.fillRect(PAD, PAD, CELL * BOARD_N, CELL * BOARD_N);
+            ctx.restore();
+          }
+          break;
+        }
+        case 'feathers': {
+          const p = (t - f.t0) / 1.2;
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, 1 - p);
+          ctx.fillStyle = '#f4f8ff';
+          ctx.strokeStyle = 'rgba(120,150,200,0.8)';
+          ctx.lineWidth = 1;
+          for (let i = 0; i < 7; i++) {
+            const r = ((f.seed * 31 + i * 17) % 100) / 100;
+            const x = f.x + (r - 0.5) * CELL * 1.2 + Math.sin(t * 5 + i) * 6;
+            const y = f.y - CELL * (1.1 - 1.3 * p) - i * 4;
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.rotate(Math.sin(t * 4 + i * 2) * 0.8);
+            ctx.beginPath();
+            ctx.ellipse(0, 0, 3, 8, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.restore();
+          }
+          ctx.restore();
+          break;
+        }
         case 'pillar': {
           const p = (t - f.t0) / 0.8;
           ctx.save();
@@ -439,6 +545,61 @@ export class BattleView {
       ctx.setLineDash([6, 5]);
       ctx.lineWidth = 2;
       ctx.strokeRect(hx - half + 1, hy - half + 1, half * 2 - 2, half * 2 - 2);
+      ctx.restore();
+    }
+
+    // 【海峡渡り】水脈
+    for (const f of b.tiles) {
+      if (f.kind !== 'vein' || t >= f.until) continue;
+      const [vx, vy] = cellCenter(f.x, f.y);
+      const left = f.until - t;
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, left / 3);
+      const r = CELL * 0.42;
+      const g = ctx.createRadialGradient(vx, vy, 2, vx, vy, r);
+      g.addColorStop(0, 'rgba(10,40,90,0.85)');
+      g.addColorStop(0.7, 'rgba(30,110,200,0.6)');
+      g.addColorStop(1, 'rgba(60,160,240,0.15)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(vx, vy, r, r * 0.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = TEAM_COLOR[f.team];
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      // 波紋
+      for (let i = 0; i < 2; i++) {
+        const q = (t * 0.6 + i * 0.5 + f.id * 0.13) % 1;
+        ctx.strokeStyle = `rgba(190,235,255,${0.6 * (1 - q)})`;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.ellipse(vx, vy, r * q, r * 0.8 * q, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      // 潜む魚の背びれ
+      const a = t * 1.8 + f.id;
+      const fx = vx + Math.cos(a) * r * 0.5, fy = vy + Math.sin(a) * r * 0.4;
+      ctx.fillStyle = 'rgba(5,20,40,0.9)';
+      ctx.beginPath();
+      ctx.moveTo(fx - 5 * Math.sin(a), fy + 5 * Math.cos(a) * 0.8);
+      ctx.lineTo(fx, fy - 7);
+      ctx.lineTo(fx + 5 * Math.sin(a), fy - 5 * Math.cos(a) * 0.8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 実りが回復する範囲（上下左右）
+    for (const f of b.units) {
+      if (!f.alive || !f.fruit) continue;
+      ctx.save();
+      ctx.fillStyle = `rgba(140,230,110,${0.1 + 0.06 * Math.sin(t * 4)})`;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const x = f.x + dx, y = f.y + dy;
+        if (x < 0 || y < 0 || x >= BOARD_N || y >= BOARD_N) continue;
+        const [qx, qy] = cellCenter(x, y);
+        ctx.fillRect(qx - CELL / 2 + 2, qy - CELL / 2 + 2, CELL - 4, CELL - 4);
+      }
       ctx.restore();
     }
 
@@ -519,18 +680,6 @@ export class BattleView {
         if (promo) {
           ctx.fillStyle = '#e8b93c';
           ctx.fillRect(bx, by + 8, bw * promotionProgress(promo, u, b.units, b.rule), 2);
-        }
-        // 【衝撃術】で行動ゲージが遅くなっている
-        if (u.slowUntil !== undefined && t < u.slowUntil) {
-          ctx.save();
-          ctx.strokeStyle = '#b388ff';
-          ctx.lineWidth = 2;
-          ctx.setLineDash([4, 4]);
-          ctx.lineDashOffset = -t * 20;
-          ctx.beginPath();
-          ctx.arc(cx, cy - 5, CELL * 0.42, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.restore();
         }
       }
       ctx.restore();

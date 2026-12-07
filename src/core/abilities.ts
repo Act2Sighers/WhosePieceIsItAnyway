@@ -14,7 +14,7 @@ export type PromotionId =
   | 'devotion' | 'lamplight' | 'headhunt';
 export type AwakeningId =
   | 'awakening' | 'innerBomb' | 'holyRemains' | 'goodBoy'
-  | 'voyage' | 'traverse' | 'aerobatic' | 'smash'
+  | 'bonVoyage' | 'sweetsSeller' | 'wingdom' | 'onslaught'
   | 'mirror' | 'glow' | 'lion';
 
 export interface PromotionInfo {
@@ -23,10 +23,10 @@ export interface PromotionInfo {
   en: string;
   desc: string;
   /**
-   * 発動条件：lastColumn＝相手陣営の最奥1列に到達／distance＝合計移動距離が閾値以上／
-   * start＝すぐに（試合開始時）／adjacent＝対象の隣に到達／kills＝撃破数が閾値以上
+   * 発動条件：lastColumn＝相手陣営の最奥1列に到達／start＝すぐに（試合開始時）／
+   * adjacent＝対象の隣に到達／kills＝撃破数が閾値以上
    */
-  trigger: 'lastColumn' | 'distance' | 'start' | 'adjacent' | 'kills';
+  trigger: 'lastColumn' | 'start' | 'adjacent' | 'kills';
   /** 成り先（決まっている場合） */
   to?: PieceId[];
 }
@@ -38,10 +38,10 @@ export interface AwakeningInfo {
   desc: string;
   /**
    * death：王駒の状態で倒れたとき／royal：王位を得たとき（試合開始時を含む）
-   * population：盤上の駒の総数が閾値以下／damage：自身の与えた合計ダメージが閾値以上
+   * population：盤上の駒の総数が閾値以下／lowHp：自身の残りHPが閾値以下
    * teamDamage：味方全体の被ダメージ合計が閾値以上／wounded：傷ついた味方の割合が閾値以上
    */
-  trigger: 'death' | 'royal' | 'population' | 'damage' | 'teamDamage' | 'wounded';
+  trigger: 'death' | 'royal' | 'population' | 'lowHp' | 'teamDamage' | 'wounded';
 }
 
 // ---------------- 数値（調整用） ----------------
@@ -66,26 +66,20 @@ export const RICH = {
   cultivateHaste: 0.08,
   /** AI：開拓地を作ることの価値 */
   cultivateValue: 18,
-  /** 【山越え】回復量 */
-  traverseHeal: 25,
-  /** 【龍化】に必要な合計移動距離（マス） */
-  dragonizeDistance: 16,
-  /** 【飛行術】盤上の駒（両陣営の合計、開拓地・爆発待ちは除く）がこの数以下で発動 */
-  aerobaticPopulation: 14,
-  /** 【飛行術】回避の確率 */
-  evadeChance: 0.2,
-  /** 【衝撃術】発動に必要な合計与ダメージ */
-  smashDamage: 80,
-  /** 【衝撃術】衝撃が起きる突進の最小移動距離 */
-  smashMinDist: 3,
-  /** 【衝撃術】衝撃の確率 */
-  smashChance: 0.5,
-  /** 【衝撃術】衝撃を受けた敵の行動ゲージの速さの倍率と、その秒数 */
-  smashSlow: 0.35,
-  smashDuration: 3,
-  /** 王位覚醒による行動速度の上昇（中程度：【海渡り】【山越え】／大幅：【飛行術】【衝撃術】） */
-  royalSpeedMedium: 1.25,
-  royalSpeedLarge: 1.5,
+  /** 【海峡渡り】水脈が残る秒数と、踏んだ敵へのダメージ */
+  veinDuration: 20,
+  veinDamage: 30,
+  /** 【果樹の宴】実りの回復の間隔（秒）・回数・1回の回復量 */
+  fruitInterval: 1.5,
+  fruitTicks: 3,
+  fruitHeal: 8,
+  /** 【羽の王国】盤上の駒（両陣営の合計、開拓地・実り・爆発待ちは除く）がこの数以下で発動 */
+  wingdomPopulation: 14,
+  /** 【羽の王国】召喚する羽の民の数 */
+  wingCount: 3,
+  /** 【鬼神の一撃】発動する残りHPの割合と、対角線上の敵へのダメージ */
+  onslaughtHp: 0.4,
+  onslaughtDamage: 70,
   /** 【献身】共有HPに上乗せする量 */
   devotionBonus: 60,
   /** AI：【献身】で契約することの価値 */
@@ -116,8 +110,6 @@ export const RICH = {
 export const PAWN_CLASS: PieceId[] = ['FU', 'BP', 'WP', 'CP'];
 /** 倒れたときに発動する能力を持つ駒種（【調略】の対象にできない） */
 export const DEATH_ABILITY_KINDS: PieceId[] = ['FU', 'BP', 'WP'];
-
-const pct = (r: number) => `${Math.round((r - 1) * 100)}%`;
 
 /** 【憧れ】の候補（チェスの駒は黒・白をランダムに選ぶ） */
 export const LONGING_POOL = ['HI', 'KA', 'GI', 'KI', 'OU', 'N', 'R', 'B', 'Q', 'K', 'CA', 'CG', 'CR', 'CM', 'CK'] as const;
@@ -160,19 +152,19 @@ const RICH_PROMOTIONS: Partial<Record<PieceId, PromotionInfo>> = {
   },
   KY: {
     id: 'mastery', name: '熟達', en: 'Mastery', trigger: 'lastColumn', to: ['HL'],
-    desc: '相手陣営の最奥1列に到達すると「六方香」になる。前・前斜め・後斜め・後へ突進する。',
+    desc: '相手陣営の最奥1列に到達すると「海霊」になる。前・前斜め・後斜め・後へ突進する。',
   },
   KE: {
     id: 'mastery', name: '熟達', en: 'Mastery', trigger: 'lastColumn', to: ['HK'],
-    desc: '相手陣営の最奥1列に到達すると「六方桂」になる。前後2マス＋左右1マス、または左右2マスへ跳躍する。',
+    desc: '相手陣営の最奥1列に到達すると「山霊」になる。前後2マス＋左右1マス、または左右2マスへ跳躍する。',
   },
   HI: {
-    id: 'dragonize', name: '龍化', en: 'Dragonize', trigger: 'distance', to: ['RY'],
-    desc: `合計移動距離が ${RICH.dragonizeDistance} マスに達すると「龍王」になる。前後左右へ突進、または斜め1マス。`,
+    id: 'dragonize', name: '龍化', en: 'Dragonize', trigger: 'lastColumn', to: ['RY'],
+    desc: '相手陣営の最奥1列に到達すると「龍王」になる。前後左右へ突進、または斜め1マス。',
   },
   KA: {
-    id: 'dragonize', name: '龍化', en: 'Dragonize', trigger: 'distance', to: ['UM'],
-    desc: `合計移動距離が ${RICH.dragonizeDistance} マスに達すると「龍馬」になる。斜めへ突進、または前後左右1マス。`,
+    id: 'dragonize', name: '龍化', en: 'Dragonize', trigger: 'lastColumn', to: ['UM'],
+    desc: '相手陣営の最奥1列に到達すると「龍馬」になる。斜めへ突進、または前後左右1マス。',
   },
   GI: {
     id: 'devotion', name: '献身', en: 'Devotion', trigger: 'adjacent',
@@ -206,20 +198,20 @@ const RICH_AWAKENINGS: Partial<Record<PieceId, AwakeningInfo>> = {
     desc: `王駒になるとすぐ（試合開始時を含む）発動。自身の攻撃は王位を持つ駒に ${RICH.lionAttack} 倍のダメージを与え、王位を持つ駒から受けるダメージは ${RICH.lionGuard} 倍になる。`,
   },
   KY: {
-    id: 'voyage', name: '海渡り', en: 'Voyage', trigger: 'royal',
-    desc: `王駒になるとすぐ（試合開始時を含む）【熟達】が発動する。王位を持っている間、行動速度が ${pct(RICH.royalSpeedMedium)} 上がり、移動で味方の駒を飛び越えられる（敵は越えられず、終点に駒がいるマスへは進めない）。`,
+    id: 'bonVoyage', name: '海峡渡り', en: 'BonVoyage', trigger: 'royal',
+    desc: `王駒になるとすぐ（試合開始時を含む）【熟達】が発動する。王位を持っている間、移動で味方の駒を飛び越えられる（敵は越えられず、終点に駒がいるマスへは進めない）。飛び越えた味方のいたマスには「水脈」が ${RICH.veinDuration} 秒残り、敵がそのマスで止まると ${RICH.veinDamage} ダメージを与えて消える。`,
   },
   KE: {
-    id: 'traverse', name: '山越え', en: 'Traverse', trigger: 'royal',
-    desc: `王駒になるとすぐ（試合開始時を含む）【熟達】が発動する。王位を持っている間、行動速度が ${pct(RICH.royalSpeedMedium)} 上がり、攻撃の代わりに「回復」を行う：移動先に傷ついた味方がいれば、その味方のHPを ${RICH.traverseHeal} 回復する（敵は攻撃できない）。`,
+    id: 'sweetsSeller', name: '果樹の宴', en: 'SweetsSeller', trigger: 'royal',
+    desc: `王駒になるとすぐ（試合開始時を含む）【熟達】が発動する。王位を持っている間、移動すると元いたマスに「実り」が生える。実りはマスを占有し、${RICH.fruitInterval} 秒ごとに ${RICH.fruitTicks} 回、上下左右の味方のHPを ${RICH.fruitHeal} 回復してから消える。`,
   },
   HI: {
-    id: 'aerobatic', name: '飛行術', en: 'Aerobatic', trigger: 'population',
-    desc: `盤上の駒が合計 ${RICH.aerobaticPopulation} 体以下になると発動。以後、敵から攻撃を受けたとき ${Math.round(RICH.evadeChance * 100)}% で「回避」し、ダメージを受けない（代わりに自身の行動ゲージが0に戻る）。王位を持っている間、行動速度が ${pct(RICH.royalSpeedLarge)} 上がる。`,
+    id: 'wingdom', name: '羽の王国', en: 'Wingdom', trigger: 'population',
+    desc: `盤上の駒が合計 ${RICH.wingdomPopulation} 体以下になると発動。盤上のランダムな空きマスに、味方として「羽の民」を ${RICH.wingCount} 体召喚する。羽の民は最大HPがかなり低いが攻撃力は少し高く、1体ごとに「鷹」（前後左右へ突進）か「燕」（斜めへ突進）のどちらかになる。`,
   },
   KA: {
-    id: 'smash', name: '衝撃術', en: 'Smash', trigger: 'damage',
-    desc: `自身の与えた合計ダメージが ${RICH.smashDamage} に達すると発動。以後、${RICH.smashMinDist}マス以上移動してからの突進攻撃で ${Math.round(RICH.smashChance * 100)}% の確率で「衝撃」が起き、受けた敵の行動ゲージの溜まりが ${RICH.smashDuration} 秒間 ${Math.round(RICH.smashSlow * 100)}% に遅くなる。王位を持っている間、行動速度が ${pct(RICH.royalSpeedLarge)} 上がる。`,
+    id: 'onslaught', name: '鬼神の一撃', en: "Ogre'sOnslaught", trigger: 'lowHp',
+    desc: `自身の残りHPが ${Math.round(RICH.onslaughtHp * 100)}% 以下になると発動。盤面の2本の対角線上（17マス）にいる敵全てに ${RICH.onslaughtDamage} ダメージを与える。`,
   },
   FU: {
     id: 'awakening', name: '目覚め', en: 'Awakening', trigger: 'death',
@@ -304,7 +296,6 @@ export function devotionTarget(rule: RuleSet, u: Unit, units: readonly Unit[]): 
 /** 成りゲージの進み具合（0〜1） */
 export function promotionProgress(info: PromotionInfo, u: Unit, units: readonly Unit[], rule: RuleSet): number {
   switch (info.trigger) {
-    case 'distance': return Math.min(1, u.traveled / RICH.dragonizeDistance);
     case 'kills': return Math.min(1, u.stats.kills / RICH.headhuntKills);
     case 'start': return 1;
     case 'adjacent': {
