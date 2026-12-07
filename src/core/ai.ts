@@ -2,7 +2,7 @@
 // 取りうる行動をすべて列挙し、「得られるもの − 危険」を点数化して最も高い行動を選ぶ。
 import { BOARD_SIZE, PIECES, ROYAL_VALUE, STIFF_PER_SQUARE, type PieceDef } from './pieces';
 import { canAct, canBeHealed, defOf, forwardSign, generateActions, inBounds, isCounted, isTargetable, royalTrait, slideDamage, toWorld, type BoardLike } from './rules';
-import { RICH, devotionTarget, lastColumn, promotionGain, promotionOf } from './abilities';
+import { RICH, devotionTarget, inPromotionZone, promotionGain, promotionOf } from './abilities';
 import type { Rng } from './rng';
 import type { Action, RuleSet, Tile, Unit } from './types';
 
@@ -256,7 +256,6 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
   const promo = u.promoKind ? promotionOf(ctx.rule, u.promoKind) : null;
   let promoGain = promo ? promotionGain(ctx.rule, u.promoKind!) : 0;
   if (promo?.id === 'cultivate' && lastStanding) promoGain = AI.badPromotion;
-  const promoCol = lastColumn(u.team);
   // 「やることが無い（前方に敵がいない）」か「攻撃を受けているのに反撃できない」状態
   const hereThreat = threat[idx(u.x, u.y)];
   const helpless = fwdOnly && (!Number.isFinite(curNear) || (hereThreat > 0 && bestOpportunity(ctx, u, u.x, u.y) === 0));
@@ -268,19 +267,15 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
   const promotesBy = (x: number, y: number) => {
     if (!promo || promoGain <= 0) return false;
     switch (promo.trigger) {
-      case 'lastColumn': return x === promoCol;
+      case 'lastColumn': return inPromotionZone(promo, u.team, x);
       case 'adjacent': return !!devotee && cheb(x, y, devotee.x, devotee.y) <= 1;
       default: return false;
     }
   };
 
-  // 敵の水脈（止まると踏む）
-  const veins = new Set<number>();
-  for (const f of ctx.tiles) if (f.kind === 'vein' && f.team !== u.team && f.until > ctx.time) veins.add(idx(f.x, f.y));
-  const veinCost = (x: number, y: number) => (veins.has(idx(x, y)) ? dangerCost(RICH.veinDamage, u, selfValue, risk) + 1 : 0);
-
+  // 水脈は「潜んでいる」ので、敵のAIには見えていない扱い（避けない）
   const positional = (x: number, y: number, stiff: number) => {
-    let s = -veinCost(x, y);
+    let s = 0;
     const cap = AI.approachCap;
     s += delta(curNear, nearestDist(x, y)) * approachW;
     s += Math.max(-cap, Math.min(cap, curKing - kingDist(x, y))) * approachKW;
@@ -291,7 +286,7 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
     const promotes = promotesBy(x, y);
     if (promotes) s += promoGain * AI.promote;
     else if (devotee) s += delta(cheb(u.x, u.y, devotee.x, devotee.y), cheb(x, y, devotee.x, devotee.y)) * AI.devotionPull;
-    else if (promo && promoGain < 0 && x === promoCol) s += promoGain;
+    else if (promo && promoGain < 0 && promo.trigger === 'lastColumn' && inPromotionZone(promo, u.team, x)) s += promoGain;
     if (fwdOnly && promoGain > 0) {
       // 成りを目指して前へ
       s += (x - u.x) * fs * AI.promoPull * (helpless ? 1 : AI.promoPullCalm) * (1 + promoGain / 20);
@@ -321,7 +316,6 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
       s = attackValue(dmg, a.target) * aggression;
       // 攻撃後の位置の危険（倒せる相手からの脅威は差し引かない簡易評価）
       s -= dangerCost(threat[idx(a.endX, a.endY)] * (1 + stiff * 0.5), u, selfValue, risk);
-      if (a.mode === 'slide' && a.dist > 0) s -= veinCost(a.endX, a.endY);
       s -= stiff * AI.stiffCost * 0.5;
       s += 2; // 攻撃そのものを少し好む
       if (a.mode === 'slide' && a.dist > 0 && promotesBy(a.endX, a.endY)) s += promoGain * AI.promote;

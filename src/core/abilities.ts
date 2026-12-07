@@ -27,6 +27,8 @@ export interface PromotionInfo {
    * adjacent＝対象の隣に到達／kills＝撃破数が閾値以上
    */
   trigger: 'lastColumn' | 'start' | 'adjacent' | 'kills';
+  /** lastColumn の範囲（最奥から何列か。省略時は1列） */
+  zone?: number;
   /** 成り先（決まっている場合） */
   to?: PieceId[];
 }
@@ -70,16 +72,16 @@ export const RICH = {
   veinDuration: 20,
   veinDamage: 30,
   /** 【果樹の宴】実りの回復の間隔（秒）・回数・1回の回復量 */
-  fruitInterval: 1.5,
+  fruitInterval: 1.2,
   fruitTicks: 3,
   fruitHeal: 8,
   /** 【羽の王国】盤上の駒（両陣営の合計、開拓地・実り・爆発待ちは除く）がこの数以下で発動 */
-  wingdomPopulation: 14,
+  wingdomPopulation: 20,
   /** 【羽の王国】召喚する羽の民の数 */
-  wingCount: 3,
+  wingCount: 4,
   /** 【鬼神の一撃】発動する残りHPの割合と、対角線上の敵へのダメージ */
-  onslaughtHp: 0.4,
-  onslaughtDamage: 70,
+  onslaughtHp: 0.5,
+  onslaughtDamage: 80,
   /** 【献身】共有HPに上乗せする量 */
   devotionBonus: 60,
   /** AI：【献身】で契約することの価値 */
@@ -91,15 +93,15 @@ export const RICH = {
   armorBlock: 8,
   armorDuration: 20,
   /** 【灯篭】回復量 */
-  lamplightHeal: 15,
+  lamplightHeal: 12,
   /** 【灯の導き】HPがこの割合以下の味方を「傷ついた」とみなす */
   glowWoundedHp: 0.6,
   /** 【灯の導き】傷ついた味方（ポーン格を除く）がこの割合以上で発動 */
   glowRatio: 0.5,
   /** 【灯の導き】回復量（最大HPに対する割合） */
-  glowHeal: 0.5,
+  glowHeal: 0.4,
   /** 【調略】に必要な撃破数と、寝返った駒のHP（最大HPに対する割合） */
-  headhuntKills: 3,
+  headhuntKills: 2,
   headhuntHp: 0.5,
   /** 【獅子の先制】全ての敵に与えるダメージ（その駒の最大HPに対する割合） */
   lionDamage: 0.1,
@@ -154,8 +156,8 @@ const RICH_PROMOTIONS: Partial<Record<PieceId, PromotionInfo>> = {
     desc: '相手陣営の最奥1列に到達すると「海霊」になる。前・前斜め・後斜め・後へ突進する。',
   },
   KE: {
-    id: 'mastery', name: '熟達', en: 'Mastery', trigger: 'lastColumn', to: ['HK'],
-    desc: '相手陣営の最奥1列に到達すると「山霊」になる。前後2マス＋左右1マス、または左右2マスへ跳躍する。',
+    id: 'mastery', name: '熟達', en: 'Mastery', trigger: 'lastColumn', zone: 2, to: ['HK'],
+    desc: '相手陣営の最奥2列に到達すると「山霊」になる（桂馬は2列ずつ進むので、前列から出た桂馬は最奥1列に届かない）。前後2マス＋左右1マス、または左右2マスへ跳躍する。',
   },
   HI: {
     id: 'dragonize', name: '龍化', en: 'Dragonize', trigger: 'lastColumn', to: ['RY'],
@@ -246,6 +248,12 @@ export function lastColumn(team: Team): number {
   return team === 0 ? BOARD_SIZE - 1 : 0;
 }
 
+/** 成りの「最奥の列に到達」を満たすか */
+export function inPromotionZone(info: PromotionInfo, team: Team, x: number): boolean {
+  const depth = team === 0 ? x : BOARD_SIZE - 1 - x;
+  return depth >= BOARD_SIZE - (info.zone ?? 1);
+}
+
 /** 「最奥1列に到達」の進み具合（自陣の最後列 0 〜 敵陣の最奥 1） */
 export function lastColumnProgress(team: Team, x: number): number {
   return team === 0 ? x / (BOARD_SIZE - 1) : (BOARD_SIZE - 1 - x) / (BOARD_SIZE - 1);
@@ -303,6 +311,9 @@ export function promotionProgress(info: PromotionInfo, u: Unit, units: readonly 
       const d = Math.max(Math.abs(t.x - u.x), Math.abs(t.y - u.y));
       return Math.max(0, Math.min(1, 1 - (d - 1) / (BOARD_SIZE - 2)));
     }
-    default: return lastColumnProgress(u.team, u.x);
+    default: {
+      const depth = u.team === 0 ? u.x : BOARD_SIZE - 1 - u.x;
+      return Math.min(1, depth / (BOARD_SIZE - (info.zone ?? 1)));
+    }
   }
 }

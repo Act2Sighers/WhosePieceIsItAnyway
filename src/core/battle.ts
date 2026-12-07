@@ -6,7 +6,7 @@ import { Rng } from './rng';
 import { canAct, defOf, forwardSign, isCounted, isTargetable, royalTrait, slideDamage, type BoardLike } from './rules';
 import { chooseAction } from './ai';
 import {
-  DEATH_ABILITY_KINDS, LONGING_POOL, PAWN_CLASS, RICH, awakeningOf, devotionTarget, lastColumn, longingLook, promotionOf,
+  DEATH_ABILITY_KINDS, LONGING_POOL, PAWN_CLASS, RICH, awakeningOf, devotionTarget, inPromotionZone, longingLook, promotionOf,
   type AwakeningInfo,
 } from './abilities';
 import type { Action, BattleEvent, BattleResult, Bond, RuleSet, Team, TeamSetup, Tile, Unit } from './types';
@@ -506,7 +506,7 @@ export class Battle implements BoardLike {
     if (!u.promoKind || !u.alive || u.bombAt !== undefined) return;
     const p = promotionOf(this.rule, u.promoKind);
     if (!p) return;
-    if (p.trigger === 'lastColumn' && u.x !== lastColumn(u.team)) return;
+    if (p.trigger === 'lastColumn' && !inPromotionZone(p, u.team, u.x)) return;
     if (p.trigger === 'start' || p.trigger === 'adjacent' || p.trigger === 'kills') return;
     switch (p.id) {
       case 'mastery':
