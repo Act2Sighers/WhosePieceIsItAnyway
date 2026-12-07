@@ -15,14 +15,6 @@ export const SIM_DT = 1 / 60;
 
 const cheb = (ax: number, ay: number, bx: number, by: number) => Math.max(Math.abs(ax - bx), Math.abs(ay - by));
 
-/** 【獅子の先制】src が t を攻撃するときのダメージ倍率 */
-export function lionMultiplier(src: Unit, t: Unit): number {
-  let m = 1;
-  if (royalTrait(src).lion && t.isKing) m *= RICH.lionAttack;
-  if (royalTrait(t).lion && src.isKing) m *= RICH.lionGuard;
-  return m;
-}
-
 export class Battle implements BoardLike {
   readonly units: Unit[] = [];
   readonly rng: Rng;
@@ -265,15 +257,13 @@ export class Battle implements BoardLike {
     }
     const base = a.mode === 'slide' ? slideDamage(def, a.dist) : def.stepAtk;
     const t = a.target;
-    // 【獅子の先制】王位を持つ駒どうしの攻撃
-    const lionMul = lionMultiplier(u, t);
-    let dmg = Math.max(1, Math.round(base * lionMul * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
+    let dmg = Math.max(1, Math.round(base * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
     // 【鏡の使命】装甲
     const armored = this.useArmor(t);
     if (armored) dmg = Math.max(1, dmg - RICH.armorBlock);
     this.emit({
       type: 'attack', uid: u.uid, target: t.uid, fx, fy, ax: u.x, ay: u.y, tx: t.x, ty: t.y,
-      dmg, mode: a.mode, dist: a.dist, time: this.time, armored, lion: lionMul !== 1,
+      dmg, mode: a.mode, dist: a.dist, time: this.time, armored,
     });
     this.setCooldown(u, def.interval + (a.mode === 'slide' ? STIFF_PER_SQUARE * a.dist : 0));
     this.damage(u, t, dmg);
@@ -316,7 +306,7 @@ export class Battle implements BoardLike {
     if (i < 0) return;
     const v = this.tiles[i];
     this.tiles.splice(i, 1);
-    let dmg = Math.max(1, Math.round(RICH.veinDamage * lionMultiplier(v.src, u) * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
+    let dmg = Math.max(1, Math.round(RICH.veinDamage * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
     if (this.useArmor(u)) dmg = Math.max(1, dmg - RICH.armorBlock);
     this.emit({ type: 'veinBurst', id: v.id, uid: v.src.uid, target: u.uid, dmg, time: this.time });
     this.damage(v.src, u, dmg);
@@ -662,8 +652,8 @@ export class Battle implements BoardLike {
     if (aw?.trigger !== 'royal') return;
     if (aw.id === 'lion') {
       u.awakenUsed = true;
-      u.royal = { ...u.royal, lion: true };
-      this.announce(u, aw.name, '王位を持つ駒との戦いに強くなった');
+      this.announce(u, aw.name, '全ての敵に先制攻撃した');
+      this.lionsLead(u);
       return;
     }
     if (aw.id === 'bonVoyage' || aw.id === 'sweetsSeller') {
@@ -703,6 +693,20 @@ export class Battle implements BoardLike {
     return n;
   }
 
+  /** 【獅子の先制】全ての敵に、それぞれの最大HPの一定割合のダメージ */
+  private lionsLead(u: Unit) {
+    this.emit({ type: 'roar', uid: u.uid, time: this.time });
+    const targets = this.units.filter((e) => e.team !== u.team && isTargetable(e));
+    for (const e of targets) {
+      if (this.result) return;
+      if (!isTargetable(e) || e.team === u.team) continue;
+      let dmg = Math.max(1, Math.round(this.ownMaxHp(e) * RICH.lionDamage));
+      if (this.useArmor(e)) dmg = Math.max(1, dmg - RICH.armorBlock);
+      this.emit({ type: 'hurt', uid: u.uid, target: e.uid, dmg, time: this.time });
+      this.damage(u, e, dmg);
+    }
+  }
+
   /** 【鬼神の一撃】盤面の2本の対角線上の敵全てにダメージ */
   private onslaught(u: Unit) {
     this.emit({ type: 'onslaught', uid: u.uid, time: this.time });
@@ -716,7 +720,7 @@ export class Battle implements BoardLike {
     for (const e of targets) {
       if (this.result) return;
       if (!isTargetable(e) || e.team === u.team) continue;
-      let dmg = Math.max(1, Math.round(RICH.onslaughtDamage * lionMultiplier(u, e) * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
+      let dmg = Math.max(1, Math.round(RICH.onslaughtDamage * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
       if (this.useArmor(e)) dmg = Math.max(1, dmg - RICH.armorBlock);
       this.emit({ type: 'hurt', uid: u.uid, target: e.uid, dmg, time: this.time });
       this.damage(u, e, dmg);

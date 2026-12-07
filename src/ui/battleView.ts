@@ -34,6 +34,8 @@ type Fx =
   | { kind: 'glow'; x: number; y: number; color: string; t0: number }
   /** 水脈の水柱としぶき */
   | { kind: 'splash'; x: number; y: number; t0: number }
+  /** 【獅子の先制】王駒から盤面全体へ広がる咆哮の波 */
+  | { kind: 'roar'; x: number; y: number; color: string; t0: number }
   /** 【鬼神の一撃】盤面を横切る×印 */
   | { kind: 'cross'; t0: number }
   /** 羽の民が舞い降りる羽 */
@@ -52,6 +54,8 @@ export class BattleView {
   private vis = new Map<number, Visual>();
   private popups: Popup[] = [];
   private fx: Fx[] = [];
+  /** 直近の【獅子の先制】（被弾の表示を波の到達に合わせる） */
+  private roar: { uid: number; time: number; x: number; y: number } | null = null;
   hoverUid: number | null = null;
 
   constructor(private battle: Battle, private onLog: (e: LogEntry) => void) {}
@@ -111,8 +115,7 @@ export class BattleView {
           this.v(e.target).hitT = impact;
           const big = e.mode === 'slide' && e.dist >= 3;
           this.popups.push({ x: px, y: py - 10, text: String(e.dmg), color: big ? '#ffd34d' : '#fff', t0: impact, big });
-          // 【獅子の先制】【鏡の使命】
-          if (e.lion) this.popups.push({ x: px, y: py - 30, text: '獅子', color: '#ffb347', t0: impact, small: true });
+          // 【鏡の使命】
           if (e.armored) this.popups.push({ x: px + 18, y: py + 4, text: '装甲', color: '#cfe8ff', t0: impact, small: true });
           break;
         }
@@ -195,7 +198,13 @@ export class BattleView {
         case 'hurt': {
           const t = this.unit(e.target);
           const [px, py] = cellCenter(t.x, t.y);
-          const impact = e.time + 0.08;
+          let impact = e.time + 0.08;
+          const r = this.roar;
+          if (r && r.uid === e.uid && r.time === e.time) {
+            // 波（0.6秒で半径 盤面×1.45 まで広がる）が届く頃に当てる
+            const q = Math.min(1, Math.hypot(px - r.x, py - r.y) / (CELL * BOARD_N * 1.45));
+            impact = e.time + 0.6 * (1 - Math.sqrt(1 - q));
+          }
           this.v(e.target).hitT = impact;
           this.popups.push({ x: px, y: py - 10, text: String(e.dmg), color: '#ffb36b', t0: impact, big: true });
           break;
@@ -240,6 +249,13 @@ export class BattleView {
         }
         case 'expire': {
           this.v(e.uid).deathT = e.time;
+          break;
+        }
+        case 'roar': {
+          const u = this.unit(e.uid);
+          const [px, py] = cellCenter(u.x, u.y);
+          this.fx.push({ kind: 'roar', x: px, y: py, color: TEAM_COLOR[u.team], t0: e.time });
+          this.roar = { uid: e.uid, time: e.time, x: px, y: py };
           break;
         }
         case 'onslaught': {
@@ -308,6 +324,7 @@ export class BattleView {
       case 'pillar': return f.t0 + 0.8;
       case 'splash': return f.t0 + 0.8;
       case 'cross': return f.t0 + 1.1;
+      case 'roar': return f.t0 + 0.9;
       case 'feathers': return f.t0 + 1.2;
     }
   }
@@ -456,6 +473,29 @@ export class BattleView {
             ctx.beginPath();
             ctx.arc(f.x + dx, f.y + dy, 3.5 * (1 - p) + 1, 0, Math.PI * 2);
             ctx.fill();
+          }
+          ctx.restore();
+          break;
+        }
+        case 'roar': {
+          // 王駒を中心に、金色の波が3重に盤面全体へ広がる
+          const age = t - f.t0;
+          const maxR = CELL * BOARD_N * 1.45;
+          ctx.save();
+          for (let i = 0; i < 3; i++) {
+            const q = clamp01((age - i * 0.1) / 0.6);
+            if (q <= 0 || q >= 1) continue;
+            ctx.globalAlpha = (1 - q) * 0.9;
+            ctx.strokeStyle = i === 0 ? '#ffd34d' : f.color;
+            ctx.lineWidth = 10 * (1 - q) + 2;
+            ctx.beginPath();
+            ctx.arc(f.x, f.y, maxR * ease(q), 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          if (age < 0.25) {
+            ctx.globalAlpha = 0.2 * (1 - age / 0.25);
+            ctx.fillStyle = '#ffd34d';
+            ctx.fillRect(PAD, PAD, CELL * BOARD_N, CELL * BOARD_N);
           }
           ctx.restore();
           break;

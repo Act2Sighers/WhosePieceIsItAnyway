@@ -101,9 +101,8 @@ export const RICH = {
   /** 【調略】に必要な撃破数と、寝返った駒のHP（最大HPに対する割合） */
   headhuntKills: 3,
   headhuntHp: 0.5,
-  /** 【獅子の先制】王位を持つ駒へのダメージ倍率／王位を持つ駒から受けるダメージ倍率 */
-  lionAttack: 1.6,
-  lionGuard: 0.7,
+  /** 【獅子の先制】全ての敵に与えるダメージ（その駒の最大HPに対する割合） */
+  lionDamage: 0.1,
 };
 
 /** ポーン格（【灯の導き】の判定から外す） */
@@ -195,7 +194,7 @@ const RICH_AWAKENINGS: Partial<Record<PieceId, AwakeningInfo>> = {
   },
   OU: {
     id: 'lion', name: '獅子の先制', en: "Lion'sLead", trigger: 'royal',
-    desc: `王駒になるとすぐ（試合開始時を含む）発動。自身の攻撃は王位を持つ駒に ${RICH.lionAttack} 倍のダメージを与え、王位を持つ駒から受けるダメージは ${RICH.lionGuard} 倍になる。`,
+    desc: `王駒になるとすぐ（試合開始時を含む）発動。全ての敵に、それぞれの最大HPの ${Math.round(RICH.lionDamage * 100)}% のダメージを与える。`,
   },
   KY: {
     id: 'bonVoyage', name: '海峡渡り', en: 'BonVoyage', trigger: 'royal',

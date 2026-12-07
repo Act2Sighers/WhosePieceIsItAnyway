@@ -74,17 +74,8 @@ let decisive: Unit | null = null;
 
 const unitValue = (t: Unit) => (t.isKing ? ROYAL_VALUE : PIECES[t.kind].value);
 
-/** 【獅子の先制】src が t を攻撃するときのダメージ倍率 */
-function lionMul(src: Unit, t: Unit): number {
-  let m = 1;
-  if (royalTrait(src).lion && t.isKing) m *= RICH.lionAttack;
-  if (royalTrait(t).lion && src.isKing) m *= RICH.lionGuard;
-  return m;
-}
-
 /** 駒 t に dmg を与えることの価値（【献身】で契約した駒は2体分） */
-function attackValue(dmg: number, t: Unit, src?: Unit): number {
-  if (src) dmg *= lionMul(src, t);
+function attackValue(dmg: number, t: Unit): number {
   const members = t.bond ? t.bond.members : [t];
   let tv = 0;
   for (const m of members) tv += unitValue(m);
@@ -124,8 +115,8 @@ function threatMap(ctx: AiContext, mover: Unit): Float32Array {
     if (e.team === mover.team || !canAct(e)) continue;
     const trait = royalTrait(e);
     const def = defOf(e);
-    // 自分より先に動く敵ほど脅威（【獅子の先制】の倍率も反映）
-    const w = (e.cd <= myNext ? 1 : 0.5) * lionMul(e, mover);
+    // 自分より先に動く敵ほど脅威
+    const w = e.cd <= myNext ? 1 : 0.5;
     for (const v of def.steps.concat(def.extraAttacks)) {
       const [dx, dy] = toWorld(v, e.team);
       const x = e.x + dx, y = e.y + dy;
@@ -171,7 +162,7 @@ function bestOpportunity(ctx: AiContext, u: Unit, px: number, py: number): numbe
     const x = px + dx, y = py + dy;
     if (!inBounds(x, y)) continue;
     const t = enemyAt(x, y);
-    if (t) best = Math.max(best, attackValue(def.stepAtk, t, u));
+    if (t) best = Math.max(best, attackValue(def.stepAtk, t));
   }
   for (const v of def.slides) {
     const [dx, dy] = toWorld(v, u.team);
@@ -181,7 +172,7 @@ function bestOpportunity(ctx: AiContext, u: Unit, px: number, py: number): numbe
       const o = ctx.at(x, y);
       if (!o || o === u) continue;
       if (o.team === u.team && passAllies) continue;
-      if (o.team !== u.team && isTargetable(o)) best = Math.max(best, attackValue(slideDamage(def, k - 1), o, u));
+      if (o.team !== u.team && isTargetable(o)) best = Math.max(best, attackValue(slideDamage(def, k - 1), o));
       break;
     }
   }
@@ -327,7 +318,7 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
     } else {
       const dmg = a.mode === 'slide' ? slideDamage(def, a.dist) : def.stepAtk;
       const stiff = a.mode === 'slide' ? STIFF_PER_SQUARE * a.dist : 0;
-      s = attackValue(dmg, a.target, u) * aggression;
+      s = attackValue(dmg, a.target) * aggression;
       // 攻撃後の位置の危険（倒せる相手からの脅威は差し引かない簡易評価）
       s -= dangerCost(threat[idx(a.endX, a.endY)] * (1 + stiff * 0.5), u, selfValue, risk);
       if (a.mode === 'slide' && a.dist > 0) s -= veinCost(a.endX, a.endY);

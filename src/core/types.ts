@@ -65,8 +65,6 @@ export interface Unit {
     passAllies?: boolean;
     /** 【果樹の宴】移動すると元いたマスに実りが生える */
     fruit?: boolean;
-    /** 【獅子の先制】王位を持つ駒への与ダメージ増・被ダメージ減 */
-    lion?: boolean;
   };
   /** 【献身】の契約（HPの共有） */
   bond?: Bond;
@@ -114,7 +112,7 @@ export type Action =
 
 export type BattleEvent =
   | { type: 'move'; uid: number; fx: number; fy: number; tx: number; ty: number; time: number; slide: boolean }
-  | { type: 'attack'; uid: number; target: number; fx: number; fy: number; ax: number; ay: number; tx: number; ty: number; dmg: number; mode: AttackMode; dist: number; time: number; armored?: boolean; lion?: boolean }
+  | { type: 'attack'; uid: number; target: number; fx: number; fy: number; ax: number; ay: number; tx: number; ty: number; dmg: number; mode: AttackMode; dist: number; time: number; armored?: boolean }
   | { type: 'death'; uid: number; by: number; time: number }
   /** 駒種が変わった（成り・能力による変化）。name は能力名 */
   | { type: 'promote'; uid: number; from: PieceId; to: PieceId; time: number; name?: string }
@@ -143,6 +141,8 @@ export type BattleEvent =
   | { type: 'spawn'; uid: number; by: number; time: number }
   /** 実りが消えた */
   | { type: 'expire'; uid: number; time: number }
+  /** 【獅子の先制】 */
+  | { type: 'roar'; uid: number; time: number }
   /** 【鬼神の一撃】 */
   | { type: 'onslaught'; uid: number; time: number }
   | { type: 'wait'; uid: number; time: number }
