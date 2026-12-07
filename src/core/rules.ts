@@ -61,6 +61,8 @@ export function canBeHealed(u: Unit): boolean {
 export function generateActions(board: BoardLike, u: Unit): Action[] {
   const def = defOf(u);
   const { passAllies, healer } = royalTrait(u);
+  /** 味方を回復できる（【山越え】は攻撃の代わりに、【灯篭】は攻撃に加えて） */
+  const mender = healer || !!u.canMend;
   const out: Action[] = [{ kind: 'wait' }];
   /** empty / ally（味方）/ enemy（攻撃できる敵）/ block（攻撃できない敵：開拓地・爆発待ち） */
   const occupantIs = (x: number, y: number) => {
@@ -78,7 +80,7 @@ export function generateActions(board: BoardLike, u: Unit): Action[] {
     const occ = occupantIs(x, y);
     if (occ === 'empty') out.push({ kind: 'move', x, y, dist: 0, slide: false });
     else if (occ === 'enemy' && !healer) out.push({ kind: 'attack', mode: 'step', target: board.at(x, y)!, endX: u.x, endY: u.y, dist: 0 });
-    else if (occ === 'ally' && healer && canBeHealed(board.at(x, y)!)) out.push({ kind: 'heal', target: board.at(x, y)! });
+    else if (occ === 'ally' && mender && canBeHealed(board.at(x, y)!)) out.push({ kind: 'heal', target: board.at(x, y)! });
   }
 
   // 攻撃専用マス

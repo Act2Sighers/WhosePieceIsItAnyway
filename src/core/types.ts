@@ -71,11 +71,28 @@ export interface Unit {
     smash?: boolean;
     /** 行動速度（行動ゲージが溜まる速さ）の倍率 */
     speed?: number;
+    /** 【獅子の先制】王位を持つ駒への与ダメージ増・被ダメージ減 */
+    lion?: boolean;
   };
   /** 【衝撃術】で行動ゲージが遅くなっている期限 */
   slowUntil?: number;
+  /** 【献身】の契約（HPの共有） */
+  bond?: Bond;
+  /** 【鏡の使命】の装甲 */
+  armor?: { count: number; until: number };
+  /** 【灯篭】攻撃の代わりに回復も選べる */
+  canMend?: boolean;
   diedAt: number | null;
   stats: UnitStats;
+}
+
+/** 【献身】で結ばれた2体が共有するHP */
+export interface Bond {
+  members: [Unit, Unit];
+  hp: number;
+  maxHp: number;
+  /** 各駒の本来の最大HP（uid → 値） */
+  own: Map<number, number>;
 }
 
 export type AttackMode = 'step' | 'extra' | 'slide';
@@ -89,7 +106,7 @@ export type Action =
 
 export type BattleEvent =
   | { type: 'move'; uid: number; fx: number; fy: number; tx: number; ty: number; time: number; slide: boolean }
-  | { type: 'attack'; uid: number; target: number; fx: number; fy: number; ax: number; ay: number; tx: number; ty: number; dmg: number; mode: AttackMode; dist: number; time: number; evaded?: boolean }
+  | { type: 'attack'; uid: number; target: number; fx: number; fy: number; ax: number; ay: number; tx: number; ty: number; dmg: number; mode: AttackMode; dist: number; time: number; evaded?: boolean; armored?: boolean; lion?: boolean }
   | { type: 'death'; uid: number; by: number; time: number }
   /** 駒種が変わった（成り・能力による変化）。name は能力名 */
   | { type: 'promote'; uid: number; from: PieceId; to: PieceId; time: number; name?: string }
@@ -106,6 +123,10 @@ export type BattleEvent =
   | { type: 'heal'; uid: number; amount: number; time: number }
   /** 【山越え】src が target を回復した */
   | { type: 'mend'; uid: number; target: number; amount: number; time: number }
+  /** 【献身】uid が target と契約した */
+  | { type: 'bond'; uid: number; target: number; time: number }
+  /** 【調略】uid が by の陣営に寝返った */
+  | { type: 'convert'; uid: number; by: number; time: number }
   /** 【衝撃術】target の行動ゲージが遅くなった */
   | { type: 'smash'; uid: number; target: number; time: number }
   | { type: 'wait'; uid: number; time: number }

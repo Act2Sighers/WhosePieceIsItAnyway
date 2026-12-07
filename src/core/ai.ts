@@ -2,7 +2,7 @@
 // 取りうる行動をすべて列挙し、「得られるもの − 危険」を点数化して最も高い行動を選ぶ。
 import { BOARD_SIZE, PIECES, ROYAL_VALUE, STIFF_PER_SQUARE, type PieceDef } from './pieces';
 import { canAct, canBeHealed, defOf, forwardSign, generateActions, inBounds, isCounted, isTargetable, royalTrait, slideDamage, toWorld, type BoardLike } from './rules';
-import { RICH, lastColumn, promotionGain, promotionOf } from './abilities';
+import { RICH, devotionTarget, lastColumn, promotionGain, promotionOf } from './abilities';
 import type { Rng } from './rng';
 import type { Action, RuleSet, Unit } from './types';
 
@@ -55,6 +55,8 @@ export const AI = {
   deadEnd: 30,
   /** 成ると負けにつながる（開拓で王駒のみになる）ときの成りの価値 */
   badPromotion: -40,
+  /** 【献身】の対象へ近づく重み（1マスあたり） */
+  devotionPull: 1.2,
   /** 行動選択のゆらぎ */
   noise: 1.5,
   /** この時間を過ぎると徐々に攻撃的になる */
@@ -69,11 +71,26 @@ const cheb = (ax: number, ay: number, bx: number, by: number) => Math.max(Math.a
 /** 倒すと終局する敵（敵チーム最後の王駒以外の駒）。chooseAction ごとに更新 */
 let decisive: Unit | null = null;
 
-/** 駒 t に dmg を与えることの価値 */
-function attackValue(dmg: number, t: Unit): number {
-  const tv = t.isKing ? ROYAL_VALUE : PIECES[t.kind].value;
+const unitValue = (t: Unit) => (t.isKing ? ROYAL_VALUE : PIECES[t.kind].value);
+
+/** 【獅子の先制】src が t を攻撃するときのダメージ倍率 */
+function lionMul(src: Unit, t: Unit): number {
+  let m = 1;
+  if (royalTrait(src).lion && t.isKing) m *= RICH.lionAttack;
+  if (royalTrait(t).lion && src.isKing) m *= RICH.lionGuard;
+  return m;
+}
+
+/** 駒 t に dmg を与えることの価値（【献身】で契約した駒は2体分） */
+function attackValue(dmg: number, t: Unit, src?: Unit): number {
+  if (src) dmg *= lionMul(src, t);
+  const members = t.bond ? t.bond.members : [t];
+  let tv = 0;
+  for (const m of members) tv += unitValue(m);
   let v = (Math.min(dmg, t.hp) / t.maxHp) * tv;
-  if (dmg >= t.hp) v += t.isKing || t === decisive ? AI.kingKillBonus : tv * AI.killBonus;
+  if (dmg >= t.hp) {
+    for (const m of members) v += m.isKing || m === decisive ? AI.kingKillBonus : unitValue(m) * AI.killBonus;
+  }
   return v;
 }
 
@@ -107,8 +124,8 @@ function threatMap(ctx: AiContext, mover: Unit): Float32Array {
     const trait = royalTrait(e);
     if (trait.healer) continue; // 【山越え】の王駒は攻撃してこない
     const def = defOf(e);
-    // 自分より先に動く敵ほど脅威
-    const w = e.cd <= myNext ? 1 : 0.5;
+    // 自分より先に動く敵ほど脅威（【獅子の先制】の倍率も反映）
+    const w = (e.cd <= myNext ? 1 : 0.5) * lionMul(e, mover);
     for (const v of def.steps.concat(def.extraAttacks)) {
       const [dx, dy] = toWorld(v, e.team);
       const x = e.x + dx, y = e.y + dy;
@@ -135,16 +152,16 @@ function bestOpportunity(ctx: AiContext, u: Unit, px: number, py: number): numbe
   const def = defOf(u);
   const { passAllies, healer } = royalTrait(u);
   let best = 0;
-  if (healer) {
-    // 【山越え】回復できる味方の近くにいることの価値
+  if (healer || u.canMend) {
+    // 【山越え】【灯篭】回復できる味方の近くにいることの価値
     for (const v of def.steps) {
       const [dx, dy] = toWorld(v, u.team);
       const x = px + dx, y = py + dy;
       if (!inBounds(x, y)) continue;
       const a = ctx.at(x, y);
-      if (a && a !== u && a.team === u.team && canBeHealed(a)) best = Math.max(best, healValue(a));
+      if (a && a !== u && a.team === u.team && canBeHealed(a)) best = Math.max(best, healValue(a, healAmount(u)));
     }
-    return best;
+    if (healer) return best;
   }
   const enemyAt = (x: number, y: number) => {
     const o = ctx.at(x, y);
@@ -155,7 +172,7 @@ function bestOpportunity(ctx: AiContext, u: Unit, px: number, py: number): numbe
     const x = px + dx, y = py + dy;
     if (!inBounds(x, y)) continue;
     const t = enemyAt(x, y);
-    if (t) best = Math.max(best, attackValue(def.stepAtk, t));
+    if (t) best = Math.max(best, attackValue(def.stepAtk, t, u));
   }
   for (const v of def.slides) {
     const [dx, dy] = toWorld(v, u.team);
@@ -165,17 +182,24 @@ function bestOpportunity(ctx: AiContext, u: Unit, px: number, py: number): numbe
       const o = ctx.at(x, y);
       if (!o || o === u) continue;
       if (o.team === u.team && passAllies) continue;
-      if (o.team !== u.team && isTargetable(o)) best = Math.max(best, attackValue(slideDamage(def, k - 1), o));
+      if (o.team !== u.team && isTargetable(o)) best = Math.max(best, attackValue(slideDamage(def, k - 1), o, u));
       break;
     }
   }
   return best;
 }
 
-/** 【山越え】味方 a を回復することの価値 */
-function healValue(a: Unit): number {
-  const v = a.isKing ? ROYAL_VALUE : PIECES[a.kind].value;
-  return (Math.min(RICH.traverseHeal, a.maxHp - a.hp) / a.maxHp) * v * 1.5;
+/** u の1回の回復量 */
+function healAmount(u: Unit): number {
+  return royalTrait(u).healer ? RICH.traverseHeal : RICH.lamplightHeal;
+}
+
+/** 味方 a を amount 回復することの価値（契約した駒は2体分） */
+function healValue(a: Unit, amount: number): number {
+  const members = a.bond ? a.bond.members : [a];
+  let v = 0;
+  for (const m of members) v += unitValue(m);
+  return (Math.min(amount, a.maxHp - a.hp) / a.maxHp) * v * 1.5;
 }
 
 /** 危険（被ダメージ見積もり）を価値に換算 */
@@ -253,9 +277,18 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
   const helpless = fwdOnly && (!Number.isFinite(curNear) || (hereThreat > 0 && bestOpportunity(ctx, u, u.x, u.y) === 0));
   const delta = (a: number, b: number) => (a === b ? 0 : Math.max(-AI.approachCap, Math.min(AI.approachCap, a - b)));
 
+  // 【献身】の対象
+  const devotee = promo?.trigger === 'adjacent' ? devotionTarget(ctx.rule, u, ctx.units) : null;
   /** この移動・突進で成りの条件を満たすか */
-  const promotesBy = (x: number, dist: number) => promo !== null && promoGain > 0 &&
-    (promo.trigger === 'distance' ? u.traveled + dist >= RICH.dragonizeDistance : x === promoCol);
+  const promotesBy = (x: number, y: number, dist: number) => {
+    if (!promo || promoGain <= 0) return false;
+    switch (promo.trigger) {
+      case 'distance': return u.traveled + dist >= RICH.dragonizeDistance;
+      case 'lastColumn': return x === promoCol;
+      case 'adjacent': return !!devotee && cheb(x, y, devotee.x, devotee.y) <= 1;
+      default: return false;
+    }
+  };
 
   const positional = (x: number, y: number, stiff: number, dist: number) => {
     let s = 0;
@@ -266,8 +299,9 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
     s -= dangerCost(threat[idx(x, y)] * (1 + stiff * 0.5), u, selfValue, risk);
     s -= stiff * AI.stiffCost;
     if (isKing) s += alliesAround(x, y) * AI.kingHuddle;
-    const promotes = promotesBy(x, dist);
+    const promotes = promotesBy(x, y, dist);
     if (promotes) s += promoGain * AI.promote;
+    else if (devotee) s += delta(cheb(u.x, u.y, devotee.x, devotee.y), cheb(x, y, devotee.x, devotee.y)) * AI.devotionPull;
     else if (promo && promoGain < 0 && x === promoCol) s += promoGain;
     if (fwdOnly && promoGain > 0) {
       // 成りを目指して前へ
@@ -290,17 +324,17 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
     } else if (a.kind === 'move') {
       s = positional(a.x, a.y, a.slide ? STIFF_PER_SQUARE * a.dist : 0, cheb(u.x, u.y, a.x, a.y));
     } else if (a.kind === 'heal') {
-      s = healValue(a.target) * aggression + 1;
+      s = healValue(a.target, healAmount(u)) * aggression + 1;
       s -= dangerCost(hereThreat, u, selfValue, risk) * 0.5;
     } else {
       const dmg = a.mode === 'slide' ? slideDamage(def, a.dist) : def.stepAtk;
       const stiff = a.mode === 'slide' ? STIFF_PER_SQUARE * a.dist : 0;
-      s = attackValue(dmg, a.target) * aggression;
+      s = attackValue(dmg, a.target, u) * aggression;
       // 攻撃後の位置の危険（倒せる相手からの脅威は差し引かない簡易評価）
       s -= dangerCost(threat[idx(a.endX, a.endY)] * (1 + stiff * 0.5), u, selfValue, risk);
       s -= stiff * AI.stiffCost * 0.5;
       s += 2; // 攻撃そのものを少し好む
-      if (a.mode === 'slide' && a.dist > 0 && promotesBy(a.endX, a.dist)) s += promoGain * AI.promote;
+      if (a.mode === 'slide' && a.dist > 0 && promotesBy(a.endX, a.endY, a.dist)) s += promoGain * AI.promote;
     }
     s += ctx.rng.next() * AI.noise;
     if (s > bestScore) {

@@ -264,10 +264,17 @@ function abilityHtml(kind: PieceId): string {
 function abilityLine(u: import('./core/types').Unit): string {
   if (!battle || battle.rule !== 'rich' || PIECES[u.kind].uncounted || u.bombAt !== undefined) return '';
   const p = u.promoKind ? promotionOf('rich', u.promoKind) : null;
-  let s = `<br>成り：${p ? `【${p.name}】${Math.round(promotionProgress(p, u.team, u.x, u.traveled) * 100)}%` : '使用済み／なし'}`;
+  let s = `<br>成り：${p ? `【${p.name}】${Math.round(promotionProgress(p, u, battle.units, battle.rule) * 100)}%` : '使用済み／なし'}`;
   if (u.isKing) {
     const a = awakeningOf('rich', u.stats.originalKind);
     s += `　王位覚醒：${a ? `【${a.name}】${u.awakenUsed ? '発動済み' : '未発動'}` : 'なし'}`;
+  }
+  if (u.bond) {
+    const o = u.bond.members[0] === u ? u.bond.members[1] : u.bond.members[0];
+    s += `<br>【献身】${PIECES[o.kind].name} とHPを共有中`;
+  }
+  if (u.armor && u.armor.count > 0 && battle.time < u.armor.until) {
+    s += `<br>装甲：${u.armor.count} 枚（残り ${Math.ceil(u.armor.until - battle.time)} 秒）`;
   }
   return s;
 }

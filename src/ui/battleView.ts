@@ -110,6 +110,27 @@ export class BattleView {
           this.v(e.target).hitT = impact;
           const big = e.mode === 'slide' && e.dist >= 3;
           this.popups.push({ x: px, y: py - 10, text: String(e.dmg), color: big ? '#ffd34d' : '#fff', t0: impact, big });
+          // 【獅子の先制】【鏡の使命】
+          if (e.lion) this.popups.push({ x: px, y: py - 30, text: '獅子', color: '#ffb347', t0: impact, small: true });
+          if (e.armored) this.popups.push({ x: px + 18, y: py + 4, text: '装甲', color: '#cfe8ff', t0: impact, small: true });
+          break;
+        }
+        case 'bond': {
+          const u = this.unit(e.uid), k = this.unit(e.target);
+          const [px, py] = cellCenter(u.x, u.y);
+          this.fx.push({ kind: 'ring', x: px, y: py, color: '#e6e9f0', t0: e.time });
+          const [kx, ky] = cellCenter(k.x, k.y);
+          this.fx.push({ kind: 'ring', x: kx, y: ky, color: '#e6e9f0', t0: e.time });
+          break;
+        }
+        case 'convert': {
+          const u = this.unit(e.uid), k = this.unit(e.by);
+          const v = this.v(e.uid);
+          v.hitT = undefined;
+          const [px, py] = cellCenter(u.x, u.y);
+          this.fx.push({ kind: 'pillar', x: px, y: py, color: TEAM_COLOR[u.team], t0: e.time + 0.1 });
+          this.popups.push({ x: px, y: py - 26, text: '寝返り', color: '#ffb347', t0: e.time + 0.2 });
+          this.onLog({ time: e.time, text: `${this.label(k)} が ${u.team === 0 ? '右' : '左'}の${PIECES[u.kind].name} を寝返らせた`, cls: k.team === 0 ? 'l' : 'r' });
           break;
         }
         case 'death': {
@@ -137,8 +158,14 @@ export class BattleView {
         case 'ability': {
           const u = this.unit(e.uid);
           const [px, py] = cellCenter(u.x, u.y);
-          this.popups.push({ x: px, y: py - 40, text: `王位覚醒【${e.name}】`, color: '#ffd34d', t0: e.time, big: true });
-          this.onLog({ time: e.time, text: `${this.label(u, u.stats.originalKind)} の王位覚醒【${e.name}】：${e.text}`, cls: 'royal' });
+          if (e.royal) {
+            this.popups.push({ x: px, y: py - 40, text: `王位覚醒【${e.name}】`, color: '#ffd34d', t0: e.time, big: true });
+            this.onLog({ time: e.time, text: `${this.label(u, u.stats.originalKind)} の王位覚醒【${e.name}】：${e.text}`, cls: 'royal' });
+          } else {
+            this.v(e.uid).promoteT = e.time;
+            this.popups.push({ x: px, y: py - 26, text: `【${e.name}】`, color: '#ff9b6b', t0: e.time + 0.15 });
+            this.onLog({ time: e.time, text: `${this.label(u)} の【${e.name}】：${e.text}`, cls: u.team === 0 ? 'l' : 'r' });
+          }
           break;
         }
         case 'revive': {
@@ -464,6 +491,18 @@ export class BattleView {
         tint,
       });
       if (u.isKing) drawCrown(ctx, cx - CELL * 0.33, cy - CELL * 0.36, 16);
+      // 【鏡の使命】装甲
+      if (u.alive && u.armor && t < u.armor.until && u.armor.count > 0) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(207,232,255,0.9)';
+        ctx.shadowColor = '#8fc8ff';
+        ctx.shadowBlur = 8;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.roundRect(cx - CELL / 2 + 5, cy - CELL / 2 + 5, CELL - 10, CELL - 10, 7);
+        ctx.stroke();
+        ctx.restore();
+      }
 
       if (u.alive && isCounted(u)) {
         // 成りゲージ（リッチルールで成りが残っている駒だけ）
@@ -479,7 +518,7 @@ export class BattleView {
         ctx.fillRect(bx, by + 5, bw * Math.min(1, ready), 2);
         if (promo) {
           ctx.fillStyle = '#e8b93c';
-          ctx.fillRect(bx, by + 8, bw * promotionProgress(promo, u.team, u.x, u.traveled), 2);
+          ctx.fillRect(bx, by + 8, bw * promotionProgress(promo, u, b.units, b.rule), 2);
         }
         // 【衝撃術】で行動ゲージが遅くなっている
         if (u.slowUntil !== undefined && t < u.slowUntil) {
@@ -493,6 +532,37 @@ export class BattleView {
           ctx.stroke();
           ctx.restore();
         }
+      }
+      ctx.restore();
+    }
+
+    // 【献身】で契約した2体を結ぶ線
+    const linked = new Set<Unit['bond']>();
+    for (const u of b.units) {
+      const bond = u.bond;
+      if (!u.alive || !bond || linked.has(bond)) continue;
+      linked.add(bond);
+      const [m0, m1] = bond.members;
+      const [ax, ay] = cellCenter(...this.position(m0, t));
+      const [bx2, by2] = cellCenter(...this.position(m1, t));
+      ctx.save();
+      ctx.strokeStyle = 'rgba(230,233,240,0.8)';
+      ctx.shadowColor = '#ffffff';
+      ctx.shadowBlur = 6;
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([6, 4]);
+      ctx.lineDashOffset = -t * 15;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx2, by2);
+      ctx.stroke();
+      // 両端の結び目
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(240,242,248,0.95)';
+      for (const [px, py] of [[ax, ay], [bx2, by2]]) {
+        ctx.beginPath();
+        ctx.arc(px, py, 4, 0, Math.PI * 2);
+        ctx.fill();
       }
       ctx.restore();
     }

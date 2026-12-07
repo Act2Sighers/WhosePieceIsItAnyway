@@ -7,20 +7,26 @@
 // スタンダードルールでは従来の成り（最奥1列で promoteTo へ）だけが働き、王位覚醒は無い。
 // リッチルールで内容が決まっていない駒種は、従来の成りを「通常の成り」として使う。
 import { BOARD_SIZE, PIECES, type PieceId } from './pieces';
-import type { RuleSet, Team } from './types';
+import type { RuleSet, Team, Unit } from './types';
 
-export type PromotionId = 'standard' | 'longing' | 'promotion' | 'cultivate' | 'mastery' | 'dragonize';
+export type PromotionId =
+  | 'standard' | 'longing' | 'promotion' | 'cultivate' | 'mastery' | 'dragonize'
+  | 'devotion' | 'lamplight' | 'headhunt';
 export type AwakeningId =
   | 'awakening' | 'innerBomb' | 'holyRemains' | 'goodBoy'
-  | 'voyage' | 'traverse' | 'aerobatic' | 'smash';
+  | 'voyage' | 'traverse' | 'aerobatic' | 'smash'
+  | 'mirror' | 'glow' | 'lion';
 
 export interface PromotionInfo {
   id: PromotionId;
   name: string;
   en: string;
   desc: string;
-  /** 発動条件：lastColumn＝相手陣営の最奥1列に到達／distance＝合計移動距離が閾値以上 */
-  trigger: 'lastColumn' | 'distance';
+  /**
+   * 発動条件：lastColumn＝相手陣営の最奥1列に到達／distance＝合計移動距離が閾値以上／
+   * start＝すぐに（試合開始時）／adjacent＝対象の隣に到達／kills＝撃破数が閾値以上
+   */
+  trigger: 'lastColumn' | 'distance' | 'start' | 'adjacent' | 'kills';
   /** 成り先（決まっている場合） */
   to?: PieceId[];
 }
@@ -33,8 +39,9 @@ export interface AwakeningInfo {
   /**
    * death：王駒の状態で倒れたとき／royal：王位を得たとき（試合開始時を含む）
    * population：盤上の駒の総数が閾値以下／damage：自身の与えた合計ダメージが閾値以上
+   * teamDamage：味方全体の被ダメージ合計が閾値以上／wounded：傷ついた味方の割合が閾値以上
    */
-  trigger: 'death' | 'royal' | 'population' | 'damage';
+  trigger: 'death' | 'royal' | 'population' | 'damage' | 'teamDamage' | 'wounded';
 }
 
 // ---------------- 数値（調整用） ----------------
@@ -79,7 +86,36 @@ export const RICH = {
   /** 王位覚醒による行動速度の上昇（中程度：【海渡り】【山越え】／大幅：【飛行術】【衝撃術】） */
   royalSpeedMedium: 1.25,
   royalSpeedLarge: 1.5,
+  /** 【献身】共有HPに上乗せする量 */
+  devotionBonus: 60,
+  /** AI：【献身】で契約することの価値 */
+  devotionValue: 15,
+  /** 【鏡の使命】発動に必要な味方全体の被ダメージ合計 */
+  mirrorDamage: 350,
+  /** 【鏡の使命】装甲の枚数・1枚あたりの軽減量・持続秒数 */
+  armorCount: 3,
+  armorBlock: 8,
+  armorDuration: 20,
+  /** 【灯篭】回復量 */
+  lamplightHeal: 15,
+  /** 【灯の導き】HPがこの割合以下の味方を「傷ついた」とみなす */
+  glowWoundedHp: 0.6,
+  /** 【灯の導き】傷ついた味方（ポーン格を除く）がこの割合以上で発動 */
+  glowRatio: 0.5,
+  /** 【灯の導き】回復量（最大HPに対する割合） */
+  glowHeal: 0.5,
+  /** 【調略】に必要な撃破数と、寝返った駒のHP（最大HPに対する割合） */
+  headhuntKills: 3,
+  headhuntHp: 0.5,
+  /** 【獅子の先制】王位を持つ駒へのダメージ倍率／王位を持つ駒から受けるダメージ倍率 */
+  lionAttack: 1.6,
+  lionGuard: 0.7,
 };
+
+/** ポーン格（【灯の導き】の判定から外す） */
+export const PAWN_CLASS: PieceId[] = ['FU', 'BP', 'WP', 'CP'];
+/** 倒れたときに発動する能力を持つ駒種（【調略】の対象にできない） */
+export const DEATH_ABILITY_KINDS: PieceId[] = ['FU', 'BP', 'WP'];
 
 const pct = (r: number) => `${Math.round((r - 1) * 100)}%`;
 
@@ -138,6 +174,18 @@ const RICH_PROMOTIONS: Partial<Record<PieceId, PromotionInfo>> = {
     id: 'dragonize', name: '龍化', en: 'Dragonize', trigger: 'distance', to: ['UM'],
     desc: `合計移動距離が ${RICH.dragonizeDistance} マスに達すると「龍馬」になる。斜めへ突進、または前後左右1マス。`,
   },
+  GI: {
+    id: 'devotion', name: '献身', en: 'Devotion', trigger: 'adjacent',
+    desc: `味方の王駒（自身が王駒なら、自身以外で最も価値の高い味方）の隣に着くと、その駒と契約する。互いの残りHPを合わせて ${RICH.devotionBonus} 増やし、以後そのHPを共有する（倒れるときは同時）。他の銀将や契約済みの駒とは契約できない。`,
+  },
+  KI: {
+    id: 'lamplight', name: '灯篭', en: 'Lamplight', trigger: 'start',
+    desc: `試合開始時に発動。以後、攻撃の代わりに「回復」も選べる：移動先に傷ついた味方がいれば、そのHPを ${RICH.lamplightHeal} 回復する。`,
+  },
+  OU: {
+    id: 'headhunt', name: '調略', en: 'Headhunt', trigger: 'kills',
+    desc: `敵を合計 ${RICH.headhuntKills} 体倒すと発動。そのとき倒した敵を、自陣営の駒としてHP ${Math.round(RICH.headhuntHp * 100)}% でその場に復活させる（成りの使用状況は引き継ぐ）。王駒と、倒れたときに発動する能力を持つ駒（歩兵・黒のポーン・白のポーン）は対象外で、その場合は次に倒した対象にできる駒で発動する。`,
+  },
   CP: {
     id: 'cultivate', name: '開拓', en: 'Cultivate', trigger: 'lastColumn',
     desc: `相手陣営の最奥1列に到達すると「開拓地」になる。開拓地は攻撃されず、駒の数にも数えない。開拓地1つにつき味方全員の行動ゲージが ${Math.round(RICH.cultivateHaste * 100)}% 速く溜まる（重なる）。`,
@@ -145,6 +193,18 @@ const RICH_PROMOTIONS: Partial<Record<PieceId, PromotionInfo>> = {
 };
 
 const RICH_AWAKENINGS: Partial<Record<PieceId, AwakeningInfo>> = {
+  GI: {
+    id: 'mirror', name: '鏡の使命', en: "Mirror'sMission", trigger: 'teamDamage',
+    desc: `味方全体の被ダメージ合計が ${RICH.mirrorDamage} に達すると発動。味方全員に「装甲」を ${RICH.armorCount} 枚付ける。攻撃を受けると装甲を1枚使い、ダメージを最大 ${RICH.armorBlock} 軽減する。装甲は ${RICH.armorDuration} 秒で消える。`,
+  },
+  KI: {
+    id: 'glow', name: '灯の導き', en: "Glow'sGuidance", trigger: 'wounded',
+    desc: `ポーン格を除く味方（自身を含む）の ${Math.round(RICH.glowRatio * 100)}% 以上がHP ${Math.round(RICH.glowWoundedHp * 100)}% 以下になると発動。味方全員のHPを最大HPの ${Math.round(RICH.glowHeal * 100)}% 回復する。`,
+  },
+  OU: {
+    id: 'lion', name: '獅子の先制', en: "Lion'sLead", trigger: 'royal',
+    desc: `王駒になるとすぐ（試合開始時を含む）発動。自身の攻撃は王位を持つ駒に ${RICH.lionAttack} 倍のダメージを与え、王位を持つ駒から受けるダメージは ${RICH.lionGuard} 倍になる。`,
+  },
   KY: {
     id: 'voyage', name: '海渡り', en: 'Voyage', trigger: 'royal',
     desc: `王駒になるとすぐ（試合開始時を含む）【熟達】が発動する。王位を持っている間、行動速度が ${pct(RICH.royalSpeedMedium)} 上がり、移動で味方の駒を飛び越えられる（敵は越えられず、終点に駒がいるマスへは進めない）。`,
@@ -212,14 +272,47 @@ export function promotionGain(rule: RuleSet, kind: PieceId): number {
     }
     case 'cultivate':
       return RICH.cultivateValue;
+    case 'devotion':
+      return RICH.devotionValue;
+    case 'lamplight':
+    case 'headhunt':
+      return 0;
     default:
       return avg(p.to ?? PIECES[kind].promoteTo!) - PIECES[kind].value;
   }
 }
 
+/** 【献身】を持つ（持っていた）駒か。他の【献身】持ちとは契約できない */
+export function isDevotee(rule: RuleSet, u: Unit): boolean {
+  return promotionOf(rule, u.stats.originalKind)?.id === 'devotion'
+    || (u.promoKind !== null && promotionOf(rule, u.promoKind)?.id === 'devotion');
+}
+
+/** 【献身】の対象（いなければ null） */
+export function devotionTarget(rule: RuleSet, u: Unit, units: readonly Unit[]): Unit | null {
+  const ok = (a: Unit) => a !== u && a.team === u.team && a.alive && a.bombAt === undefined && !a.bond
+    && !PIECES[a.kind].immobile && !isDevotee(rule, a);
+  if (!u.isKing) {
+    const k = units.find((a) => a.team === u.team && a.isKing && a.alive);
+    return k && ok(k) ? k : null;
+  }
+  let best: Unit | null = null;
+  for (const a of units) if (ok(a) && (!best || PIECES[a.kind].value > PIECES[best.kind].value)) best = a;
+  return best;
+}
+
 /** 成りゲージの進み具合（0〜1） */
-export function promotionProgress(info: PromotionInfo, team: Team, x: number, traveled: number): number {
-  return info.trigger === 'distance'
-    ? Math.min(1, traveled / RICH.dragonizeDistance)
-    : lastColumnProgress(team, x);
+export function promotionProgress(info: PromotionInfo, u: Unit, units: readonly Unit[], rule: RuleSet): number {
+  switch (info.trigger) {
+    case 'distance': return Math.min(1, u.traveled / RICH.dragonizeDistance);
+    case 'kills': return Math.min(1, u.stats.kills / RICH.headhuntKills);
+    case 'start': return 1;
+    case 'adjacent': {
+      const t = devotionTarget(rule, u, units);
+      if (!t) return 0;
+      const d = Math.max(Math.abs(t.x - u.x), Math.abs(t.y - u.y));
+      return Math.max(0, Math.min(1, 1 - (d - 1) / (BOARD_SIZE - 2)));
+    }
+    default: return lastColumnProgress(u.team, u.x);
+  }
 }
