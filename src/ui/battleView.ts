@@ -66,6 +66,23 @@ export class BattleView {
     return v;
   }
 
+  /** ダメージを表示する。【献身】で肩代わりされたら、白い弧で銀将に飛ばしてから表示する */
+  private hit(target: number, guard: number | undefined, px: number, py: number, impact: number, text: string, color: string, big: boolean) {
+    if (guard === undefined) {
+      this.v(target).hitT = impact;
+      this.popups.push({ x: px, y: py - 10, text, color, t0: impact, big });
+      return;
+    }
+    const g = this.unit(guard);
+    const [gx, gy] = cellCenter(g.x, g.y);
+    const travel = 0.2;
+    this.popups.push({ x: px + 16, y: py + 4, text: '献身', color: '#e6e9f0', t0: impact, small: true });
+    this.fx.push({ kind: 'arc', ax: px, ay: py, tx: gx, ty: gy, color: '#e6e9f0', t0: impact, travel });
+    this.fx.push({ kind: 'ring', x: gx, y: gy, color: '#e6e9f0', t0: impact + travel });
+    this.v(guard).hitT = impact + travel;
+    this.popups.push({ x: gx, y: gy - 10, text, color, t0: impact + travel, big });
+  }
+
   private unit(uid: number): Unit {
     return this.battle.units.find((u) => u.uid === uid)!;
   }
@@ -112,9 +129,8 @@ export class BattleView {
           }
           this.fx.push({ kind: 'glow', x: ax, y: ay, color, t0: e.time + delay });
           this.fx.push({ kind: 'ring', x: px, y: py, color, t0: impact });
-          this.v(e.target).hitT = impact;
           const big = e.mode === 'slide' && e.dist >= 3;
-          this.popups.push({ x: px, y: py - 10, text: String(e.dmg), color: big ? '#ffd34d' : '#fff', t0: impact, big });
+          this.hit(e.target, e.guard, px, py, impact, String(e.dmg), big ? '#ffd34d' : '#fff', big);
           // 【鏡の使命】
           if (e.armored) this.popups.push({ x: px + 18, y: py + 4, text: '装甲', color: '#cfe8ff', t0: impact, small: true });
           break;
@@ -205,8 +221,7 @@ export class BattleView {
             const q = Math.min(1, Math.hypot(px - r.x, py - r.y) / (CELL * BOARD_N * 1.45));
             impact = e.time + 0.6 * (1 - Math.sqrt(1 - q));
           }
-          this.v(e.target).hitT = impact;
-          this.popups.push({ x: px, y: py - 10, text: String(e.dmg), color: '#ffb36b', t0: impact, big: true });
+          this.hit(e.target, e.guard, px, py, impact, String(e.dmg), '#ffb36b', true);
           break;
         }
         case 'mend': {
@@ -230,8 +245,7 @@ export class BattleView {
           const [px, py] = cellCenter(t.x, t.y);
           const impact = e.time + 0.12;
           this.fx.push({ kind: 'splash', x: px, y: py, t0: e.time });
-          this.v(e.target).hitT = impact;
-          this.popups.push({ x: px, y: py - 10, text: String(e.dmg), color: '#8fd6ff', t0: impact, big: true });
+          this.hit(e.target, e.guard, px, py, impact, String(e.dmg), '#8fd6ff', true);
           this.onLog({ time: e.time, text: `${this.label(t)} が水脈を踏んだ（${e.dmg}ダメージ）`, cls: t.team === 0 ? 'r' : 'l' });
           break;
         }
@@ -725,13 +739,10 @@ export class BattleView {
       ctx.restore();
     }
 
-    // 【献身】で契約した2体を結ぶ線
-    const linked = new Set<Unit['bond']>();
-    for (const u of b.units) {
-      const bond = u.bond;
-      if (!u.alive || !bond || linked.has(bond)) continue;
-      linked.add(bond);
-      const [m0, m1] = bond.members;
+    // 【献身】銀将と守っている駒を結ぶ線
+    for (const m0 of b.units) {
+      const m1 = m0.guarding;
+      if (!m0.alive || !m1 || !m1.alive) continue;
       const [ax, ay] = cellCenter(...this.position(m0, t));
       const [bx2, by2] = cellCenter(...this.position(m1, t));
       ctx.save();

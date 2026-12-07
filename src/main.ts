@@ -269,10 +269,8 @@ function abilityLine(u: import('./core/types').Unit): string {
     const a = awakeningOf('rich', u.stats.originalKind);
     s += `　王位覚醒：${a ? `【${a.name}】${u.awakenUsed ? '発動済み' : '未発動'}` : 'なし'}`;
   }
-  if (u.bond) {
-    const o = u.bond.members[0] === u ? u.bond.members[1] : u.bond.members[0];
-    s += `<br>【献身】${PIECES[o.kind].name} とHPを共有中`;
-  }
+  if (u.guarding?.alive) s += `<br>【献身】${PIECES[u.guarding.kind].name} の受けるダメージを肩代わり中`;
+  if (u.guardedBy?.alive) s += `<br>【献身】${PIECES[u.guardedBy.kind].name} に守られている`;
   if (u.armor && u.armor.count > 0 && battle.time < u.armor.until) {
     s += `<br>装甲：${u.armor.count} 枚（残り ${Math.ceil(u.armor.until - battle.time)} 秒）`;
   }

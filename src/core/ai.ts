@@ -56,6 +56,7 @@ export const AI = {
   deadEnd: 30,
   /** 成ると負けにつながる（開拓で王駒のみになる）ときの成りの価値 */
   badPromotion: -40,
+  /** 【献身】で王駒と契約した駒が相方のそばにいる重み（1マスあたり） */
   /** 【献身】の対象へ近づく重み（1マスあたり） */
   devotionPull: 1.2,
   /** 行動選択のゆらぎ */
@@ -74,15 +75,17 @@ let decisive: Unit | null = null;
 
 const unitValue = (t: Unit) => (t.isKing ? ROYAL_VALUE : PIECES[t.kind].value);
 
-/** 駒 t に dmg を与えることの価値（【献身】で契約した駒は2体分） */
+/** 【献身】t の代わりにダメージを受ける銀将（いなければ null） */
+function guardOf(t: Unit): Unit | null {
+  const g = t.guardedBy;
+  return g && g.alive && g.team === t.team && isTargetable(g) ? g : null;
+}
+
+/** 駒 t に dmg を与えることの価値（【献身】で守られていれば、代わりに受ける銀将への価値） */
 function attackValue(dmg: number, t: Unit): number {
-  const members = t.bond ? t.bond.members : [t];
-  let tv = 0;
-  for (const m of members) tv += unitValue(m);
-  let v = (Math.min(dmg, t.hp) / t.maxHp) * tv;
-  if (dmg >= t.hp) {
-    for (const m of members) v += m.isKing || m === decisive ? AI.kingKillBonus : unitValue(m) * AI.killBonus;
-  }
+  t = guardOf(t) ?? t;
+  let v = (Math.min(dmg, t.hp) / t.maxHp) * unitValue(t);
+  if (dmg >= t.hp) v += t.isKing || t === decisive ? AI.kingKillBonus : unitValue(t) * AI.killBonus;
   return v;
 }
 
@@ -179,12 +182,9 @@ function bestOpportunity(ctx: AiContext, u: Unit, px: number, py: number): numbe
   return best;
 }
 
-/** 味方 a を amount 回復することの価値（契約した駒は2体分） */
+/** 味方 a を amount 回復することの価値 */
 function healValue(a: Unit, amount: number): number {
-  const members = a.bond ? a.bond.members : [a];
-  let v = 0;
-  for (const m of members) v += unitValue(m);
-  return (Math.min(amount, a.maxHp - a.hp) / a.maxHp) * v * 1.5;
+  return (Math.min(amount, a.maxHp - a.hp) / a.maxHp) * unitValue(a) * 1.5;
 }
 
 /** 危険（被ダメージ見積もり）を価値に換算 */
@@ -201,18 +201,22 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
 
   const def = defOf(u);
   const isKing = u.isKing;
+  // 【献身】で守られている駒が受けるダメージは銀将に入る。王駒に守られている駒は王駒と同じように身を守る
+  const guard = guardOf(u);
+  const body = guard ?? u;
+  const royalMind = isKing || !!guard?.isKing;
   // 攻撃できる敵だけを相手にする（開拓地・爆発待ちは除く）
   const enemies = ctx.units.filter((e) => e.team !== u.team && isTargetable(e));
   const enemyNonKings = enemies.filter((e) => !e.isKing && isCounted(e));
   decisive = enemyNonKings.length === 1 ? enemyNonKings[0] : null;
   // 自分が味方最後の王駒以外の駒なら、倒されると終局するので王駒並みに身を守る
   const lastStanding = !isKing && !ctx.units.some((a) => isCounted(a) && a.team === u.team && a !== u && !a.isKing);
-  const selfValue = isKing || lastStanding ? AI.kingSelfValue : def.value;
+  const selfValue = royalMind || lastStanding ? AI.kingSelfValue : def.value;
   const aggression = 1 + Math.max(0, ctx.time - AI.aggressionStart) / AI.aggressionRamp;
   // 味方がほぼいなくなった王駒は前に出て戦う
   const allies = ctx.units.filter((a) => isCounted(a) && a.team === u.team && a !== u).length;
-  const kingEngaged = isKing && (allies <= AI.kingEngageAllies || ctx.time > AI.aggressionStart);
-  const risk = isKing
+  const kingEngaged = royalMind && (allies <= AI.kingEngageAllies || ctx.time > AI.aggressionStart);
+  const risk = royalMind
     ? AI.kingRisk / (kingEngaged ? AI.kingEngageRiskDiv * aggression : 1)
     : AI.risk / aggression;
   const threat = threatMap(ctx, u);
@@ -235,8 +239,8 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
     return d;
   };
   const kingDist = (x: number, y: number) => (enemyKing ? cheb(x, y, enemyKing.x, enemyKing.y) : 0);
-  const approachW = (isKing && !kingEngaged ? 0.15 : AI.approachNearest) * aggression;
-  const approachKW = (isKing && !kingEngaged ? 0 : AI.approachKing) * aggression;
+  const approachW = (royalMind && !kingEngaged ? 0.15 : AI.approachNearest) * aggression;
+  const approachKW = (royalMind && !kingEngaged ? 0 : AI.approachKing) * aggression;
   const curNear = nearestDist(u.x, u.y);
   const curKing = kingDist(u.x, u.y);
 
@@ -280,7 +284,7 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
     s += delta(curNear, nearestDist(x, y)) * approachW;
     s += Math.max(-cap, Math.min(cap, curKing - kingDist(x, y))) * approachKW;
     s += bestOpportunity(ctx, u, x, y) * AI.opportunity;
-    s -= dangerCost(threat[idx(x, y)] * (1 + stiff * 0.5), u, selfValue, risk);
+    s -= dangerCost(threat[idx(x, y)] * (1 + stiff * 0.5), body, selfValue, risk);
     s -= stiff * AI.stiffCost;
     if (isKing) s += alliesAround(x, y) * AI.kingHuddle;
     const promotes = promotesBy(x, y);
@@ -300,7 +304,7 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
   for (const a of actions) {
     let s: number;
     if (a.kind === 'wait') {
-      const hereDanger = dangerCost(hereThreat, u, selfValue, risk);
+      const hereDanger = dangerCost(hereThreat, body, selfValue, risk);
       s = -hereDanger + (isKing ? alliesAround(u.x, u.y) * AI.kingHuddle : 0);
       // 前にしか進めない駒が攻撃を受けながら立ち止まるのは避ける
       if (helpless) s -= hereDanger * AI.stuckUnderFire;
@@ -309,13 +313,13 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
       s = positional(a.x, a.y, a.slide ? STIFF_PER_SQUARE * a.dist : 0);
     } else if (a.kind === 'heal') {
       s = healValue(a.target, RICH.lamplightHeal) * aggression + 1;
-      s -= dangerCost(hereThreat, u, selfValue, risk) * 0.5;
+      s -= dangerCost(hereThreat, body, selfValue, risk) * 0.5;
     } else {
       const dmg = a.mode === 'slide' ? slideDamage(def, a.dist) : def.stepAtk;
       const stiff = a.mode === 'slide' ? STIFF_PER_SQUARE * a.dist : 0;
       s = attackValue(dmg, a.target) * aggression;
       // 攻撃後の位置の危険（倒せる相手からの脅威は差し引かない簡易評価）
-      s -= dangerCost(threat[idx(a.endX, a.endY)] * (1 + stiff * 0.5), u, selfValue, risk);
+      s -= dangerCost(threat[idx(a.endX, a.endY)] * (1 + stiff * 0.5), body, selfValue, risk);
       s -= stiff * AI.stiffCost * 0.5;
       s += 2; // 攻撃そのものを少し好む
       if (a.mode === 'slide' && a.dist > 0 && promotesBy(a.endX, a.endY)) s += promoGain * AI.promote;

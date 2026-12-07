@@ -23,10 +23,10 @@ export interface PromotionInfo {
   en: string;
   desc: string;
   /**
-   * 発動条件：lastColumn＝相手陣営の最奥1列に到達／start＝すぐに（試合開始時）／
+   * 発動条件：lastColumn＝相手陣営の最奥1列に到達／ready＝使えるようになったらすぐ（試合開始時、またはその駒種になったとき）／
    * adjacent＝対象の隣に到達／kills＝撃破数が閾値以上
    */
-  trigger: 'lastColumn' | 'start' | 'adjacent' | 'kills';
+  trigger: 'lastColumn' | 'ready' | 'adjacent' | 'kills';
   /** lastColumn の範囲（最奥から何列か。省略時は1列） */
   zone?: number;
   /** 成り先（決まっている場合） */
@@ -141,7 +141,7 @@ function standardPromotion(kind: PieceId): PromotionInfo | null {
 const RICH_PROMOTIONS: Partial<Record<PieceId, PromotionInfo>> = {
   FU: {
     id: 'longing', name: '憧れ', en: 'Longing', trigger: 'lastColumn',
-    desc: '相手陣営の最奥1列に到達すると、飛車・角行・銀将・金将・玉将・ナイト・ルーク・ビショップ・クイーン・キング・アシュヴァ・ガジャ・ラタ・マントリ・ラージャのいずれか（ランダム）になり、HPをそれなりに回復する。なった先の駒の成りは使えない。',
+    desc: '相手陣営の最奥1列に到達すると、飛車・角行・銀将・金将・玉将・ナイト・ルーク・ビショップ・クイーン・キング・アシュヴァ・ガジャ・ラタ・マントリ・ラージャのいずれか（ランダム）になり、HPをそれなりに回復する。なった先の駒の成りは使えない（王位を持っている歩兵なら使える）。',
   },
   BP: {
     id: 'promotion', name: '昇格', en: 'Promotion', trigger: 'lastColumn',
@@ -169,11 +169,11 @@ const RICH_PROMOTIONS: Partial<Record<PieceId, PromotionInfo>> = {
   },
   GI: {
     id: 'devotion', name: '献身', en: 'Devotion', trigger: 'adjacent',
-    desc: `味方の王駒（自身が王駒なら、自身以外で最も価値の高い味方）の隣に着くと、その駒と契約する。互いの残りHPを合わせて ${RICH.devotionBonus} 増やし、以後そのHPを共有する（倒れるときは同時）。他の銀将や契約済みの駒とは契約できない。`,
+    desc: `味方の王駒（自身が王駒なら、自身以外で最も価値の高い味方）の隣に着くと、その駒と契約する。自身の最大HPとHPが ${RICH.devotionBonus} 増え、以後その駒が受けるダメージはすべて自身が代わりに受ける（自身のHPを超えた分は消える）。どちらかが倒れる・寝返るなどすると契約は切れ、別の銀将が改めて契約できる。他の銀将や契約済みの駒とは契約できない。`,
   },
   KI: {
-    id: 'lamplight', name: '灯篭', en: 'Lamplight', trigger: 'start',
-    desc: `試合開始時に発動。以後、攻撃の代わりに「回復」も選べる：移動先に傷ついた味方がいれば、そのHPを ${RICH.lamplightHeal} 回復する。`,
+    id: 'lamplight', name: '灯篭', en: 'Lamplight', trigger: 'ready',
+    desc: `すぐに発動（試合開始時、または【憧れ】などで金将になったとき）。以後、攻撃の代わりに「回復」も選べる：移動先に傷ついた味方がいれば、そのHPを ${RICH.lamplightHeal} 回復する。`,
   },
   OU: {
     id: 'headhunt', name: '調略', en: 'Headhunt', trigger: 'kills',
@@ -216,7 +216,7 @@ const RICH_AWAKENINGS: Partial<Record<PieceId, AwakeningInfo>> = {
   },
   FU: {
     id: 'awakening', name: '目覚め', en: 'Awakening', trigger: 'death',
-    desc: '倒れると、HPが大きく回復した状態で自陣の最手前中央（埋まっていれば手前2列のなるべく手前）に復活する。【憧れ】が未発動ならすぐに発動し、以後は【憧れ】でなった先の駒の成りも使える。',
+    desc: '倒れると、HPが大きく回復した状態で自陣の最手前中央（埋まっていれば手前2列のなるべく手前）に復活する。【憧れ】が未発動ならすぐに発動する。',
   },
   BP: {
     id: 'innerBomb', name: 'インナー・ボム', en: 'InnerBomb', trigger: 'death',
@@ -289,7 +289,7 @@ export function isDevotee(rule: RuleSet, u: Unit): boolean {
 
 /** 【献身】の対象（いなければ null） */
 export function devotionTarget(rule: RuleSet, u: Unit, units: readonly Unit[]): Unit | null {
-  const ok = (a: Unit) => a !== u && a.team === u.team && a.alive && a.bombAt === undefined && !a.bond
+  const ok = (a: Unit) => a !== u && a.team === u.team && a.alive && a.bombAt === undefined && !a.guardedBy
     && !PIECES[a.kind].immobile && !isDevotee(rule, a);
   if (!u.isKing) {
     const k = units.find((a) => a.team === u.team && a.isKing && a.alive);
@@ -304,7 +304,7 @@ export function devotionTarget(rule: RuleSet, u: Unit, units: readonly Unit[]): 
 export function promotionProgress(info: PromotionInfo, u: Unit, units: readonly Unit[], rule: RuleSet): number {
   switch (info.trigger) {
     case 'kills': return Math.min(1, u.stats.kills / RICH.headhuntKills);
-    case 'start': return 1;
+    case 'ready': return 1;
     case 'adjacent': {
       const t = devotionTarget(rule, u, units);
       if (!t) return 0;

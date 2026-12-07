@@ -70,8 +70,10 @@ export interface Unit {
     /** 【果樹の宴】移動すると元いたマスに実りが生える */
     fruit?: boolean;
   };
-  /** 【献身】の契約（HPの共有） */
-  bond?: Bond;
+  /** 【献身】守っている駒（この駒が受けるダメージを代わりに受ける） */
+  guarding?: Unit;
+  /** 【献身】守ってくれている銀将 */
+  guardedBy?: Unit;
   /** 【鏡の使命】の装甲（src は付けた駒） */
   armor?: { count: number; until: number; src: Unit };
   /** 能力で生み出した駒（実り・羽の民）の生みの親 */
@@ -98,15 +100,6 @@ export interface Tile {
   src: Unit;
 }
 
-/** 【献身】で結ばれた2体が共有するHP */
-export interface Bond {
-  members: [Unit, Unit];
-  hp: number;
-  maxHp: number;
-  /** 各駒の本来の最大HP（uid → 値） */
-  own: Map<number, number>;
-}
-
 export type AttackMode = 'step' | 'extra' | 'slide';
 
 export type Action =
@@ -118,7 +111,7 @@ export type Action =
 
 export type BattleEvent =
   | { type: 'move'; uid: number; fx: number; fy: number; tx: number; ty: number; time: number; slide: boolean }
-  | { type: 'attack'; uid: number; target: number; fx: number; fy: number; ax: number; ay: number; tx: number; ty: number; dmg: number; mode: AttackMode; dist: number; time: number; armored?: boolean }
+  | { type: 'attack'; uid: number; target: number; fx: number; fy: number; ax: number; ay: number; tx: number; ty: number; dmg: number; mode: AttackMode; dist: number; time: number; armored?: boolean; guard?: number }
   | { type: 'death'; uid: number; by: number; time: number }
   /** 駒種が変わった（成り・能力による変化）。name は能力名 */
   | { type: 'promote'; uid: number; from: PieceId; to: PieceId; time: number; name?: string }
@@ -131,7 +124,7 @@ export type BattleEvent =
   /** 爆発（半径はチェビシェフ距離） */
   | { type: 'explode'; uid: number; x: number; y: number; radius: number; time: number }
   /** 攻撃以外によるダメージ（爆発など） */
-  | { type: 'hurt'; uid: number; target: number; dmg: number; time: number }
+  | { type: 'hurt'; uid: number; target: number; dmg: number; time: number; guard?: number }
   | { type: 'heal'; uid: number; amount: number; time: number }
   /** 【灯篭】【灯の導き】実り：src が target を回復した */
   | { type: 'mend'; uid: number; target: number; amount: number; time: number }
@@ -142,7 +135,7 @@ export type BattleEvent =
   /** 【海峡渡り】(x,y) に水脈ができた（id は地形効果の番号） */
   | { type: 'vein'; id: number; x: number; y: number; team: Team; time: number }
   /** 水脈を target が踏んだ */
-  | { type: 'veinBurst'; id: number; uid: number; target: number; dmg: number; time: number }
+  | { type: 'veinBurst'; id: number; uid: number; target: number; dmg: number; time: number; guard?: number }
   /** 駒が新しく現れた（実り・羽の民） */
   | { type: 'spawn'; uid: number; by: number; time: number }
   /** 実りが消えた */

@@ -9,7 +9,7 @@ import {
   DEATH_ABILITY_KINDS, LONGING_POOL, PAWN_CLASS, RICH, awakeningOf, devotionTarget, inPromotionZone, longingLook, promotionOf,
   type AwakeningInfo,
 } from './abilities';
-import type { Action, BattleEvent, BattleResult, Bond, RuleSet, Team, TeamSetup, Tile, Unit } from './types';
+import type { Action, BattleEvent, BattleResult, RuleSet, Team, TeamSetup, Tile, Unit } from './types';
 
 export const SIM_DT = 1 / 60;
 
@@ -55,16 +55,9 @@ export class Battle implements BoardLike {
     }
     // 王位を得たときに発動する王位覚醒（試合開始時）
     for (const u of [...this.units]) if (u.isKing) this.onCrowned(u);
-    // 試合開始時に発動する成り（【灯篭】）
+    // 使えるようになったらすぐ発動する成り（【灯篭】）
     if (rule === 'rich') {
-      for (const u of this.units) {
-        const p = u.promoKind ? promotionOf(rule, u.promoKind) : null;
-        if (p?.trigger !== 'start') continue;
-        u.promoKind = null;
-        u.canMend = true;
-        u.stats.promotedAt = 0;
-        this.emit({ type: 'ability', uid: u.uid, name: p.name, royal: false, text: '回復できるようになった', time: 0 });
-      }
+      for (const u of this.units) this.activateReady(u);
       // 最初から対象の隣にいる銀将
       this.checkDevotion();
     }
@@ -159,14 +152,9 @@ export class Battle implements BoardLike {
       if (this.healClock >= 1) {
         this.healClock -= 1;
         for (const h of remains) {
-          const pools = new Set<Bond>();
           for (const a of this.units) {
             if (a === h || a.team !== h.team || !isCounted(a) || a.hp >= a.maxHp) continue;
             if (cheb(h.x, h.y, a.x, a.y) > RICH.remainsRadius) continue;
-            if (a.bond) {
-              if (pools.has(a.bond)) continue;
-              pools.add(a.bond);
-            }
             const amount = this.heal(a, RICH.remainsHeal);
             if (amount > 0) this.emit({ type: 'heal', uid: a.uid, amount, time: this.time });
           }
@@ -265,7 +253,7 @@ export class Battle implements BoardLike {
     const armored = dmg !== raw;
     this.emit({
       type: 'attack', uid: u.uid, target: t.uid, fx, fy, ax: u.x, ay: u.y, tx: t.x, ty: t.y,
-      dmg, mode: a.mode, dist: a.dist, time: this.time, armored,
+      dmg, mode: a.mode, dist: a.dist, time: this.time, armored, guard: this.guardOf(t)?.uid,
     });
     this.setCooldown(u, def.interval + (a.mode === 'slide' ? STIFF_PER_SQUARE * a.dist : 0));
     this.damage(u, t, dmg);
@@ -310,7 +298,7 @@ export class Battle implements BoardLike {
     this.tiles.splice(i, 1);
     let dmg = Math.max(1, Math.round(RICH.veinDamage * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
     dmg = this.armorCut(u, dmg);
-    this.emit({ type: 'veinBurst', id: v.id, uid: v.src.uid, target: u.uid, dmg, time: this.time });
+    this.emit({ type: 'veinBurst', id: v.id, uid: v.src.uid, target: u.uid, dmg, time: this.time, guard: this.guardOf(u)?.uid });
     this.damage(v.src, u, dmg);
   }
 
@@ -328,16 +316,11 @@ export class Battle implements BoardLike {
   private updateFruits() {
     for (const f of this.units) {
       if (!f.alive || !f.fruit || this.time < f.fruit.next) continue;
-      const pools = new Set<Bond>();
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const x = f.x + dx, y = f.y + dy;
         if (x < 0 || y < 0 || x >= BOARD_SIZE || y >= BOARD_SIZE) continue;
         const a = this.at(x, y);
         if (!a || a.team !== f.team || !isCounted(a) || a.hp >= a.maxHp) continue;
-        if (a.bond) {
-          if (pools.has(a.bond)) continue;
-          pools.add(a.bond);
-        }
         const amount = this.heal(a, RICH.fruitHeal);
         (f.summoner ?? f).stats.healDone += amount;
         if (amount > 0) this.emit({ type: 'mend', uid: f.uid, target: a.uid, amount, time: this.time });
@@ -368,93 +351,59 @@ export class Battle implements BoardLike {
     return cut;
   }
 
-  /** 契約している2体に共有HPを反映する */
-  private syncBond(b: Bond) {
-    for (const m of b.members) {
-      m.hp = b.hp;
-      m.maxHp = b.maxHp;
-    }
-  }
-
-  /** 駒の本来の最大HP（契約中でも共有前の値） */
-  private ownMaxHp(u: Unit): number {
-    return u.bond ? u.bond.own.get(u.uid)! : u.maxHp;
-  }
-
   /** 最大HPを変える。ratio＝残り割合を保つ／add＝増えた分だけHPも増やす */
-  private setOwnMaxHp(u: Unit, max: number, mode: 'ratio' | 'add') {
-    const b = u.bond;
-    const old = this.ownMaxHp(u);
-    if (!b) {
-      if (mode === 'ratio') u.hp = Math.max(1, Math.round(max * (u.hp / u.maxHp)));
-      else u.hp = Math.max(1, u.hp + max - old);
-      u.maxHp = max;
-      return;
-    }
-    b.own.set(u.uid, max);
-    const ratio = b.hp / b.maxHp;
-    b.maxHp += max - old;
-    b.hp = mode === 'ratio' ? Math.max(1, Math.round(b.maxHp * ratio)) : Math.max(1, b.hp + max - old);
-    this.syncBond(b);
+  private setMaxHp(u: Unit, max: number, mode: 'ratio' | 'add') {
+    if (mode === 'ratio') u.hp = Math.max(1, Math.round(max * (u.hp / u.maxHp)));
+    else u.hp = Math.max(1, u.hp + max - u.maxHp);
+    u.maxHp = max;
   }
 
-  /** HPを回復する（契約中は共有HPを1回だけ）。実際の回復量を返す */
+  /** HPを回復する。実際の回復量を返す */
   private heal(u: Unit, amount: number): number {
-    const b = u.bond;
-    const cur = b ?? u;
-    const a = Math.max(0, Math.min(Math.round(amount), cur.maxHp - cur.hp));
-    cur.hp += a;
-    if (b) this.syncBond(b);
+    const a = Math.max(0, Math.min(Math.round(amount), u.maxHp - u.hp));
+    u.hp += a;
     return a;
   }
 
-  /** 契約を解き、それぞれ本来の最大HPに戻す（HPは共有HPの割合で分ける） */
-  private dissolve(b: Bond) {
-    const ratio = Math.max(0, b.hp) / b.maxHp;
-    for (const m of b.members) {
-      m.bond = undefined;
-      m.maxHp = b.own.get(m.uid)!;
-      m.hp = Math.min(m.maxHp, Math.round(m.maxHp * ratio));
+  /** 【献身】t の代わりにダメージを受ける銀将（いなければ null） */
+  guardOf(t: Unit): Unit | null {
+    const g = t.guardedBy;
+    return g && g.alive && g.team === t.team && isTargetable(g) ? g : null;
+  }
+
+  /** 【献身】の契約を解く（どちらかが倒れた・寝返った・爆発待ちや聖骸になった） */
+  private unlink(u: Unit) {
+    if (u.guarding) {
+      u.guarding.guardedBy = undefined;
+      u.guarding = undefined;
+    }
+    if (u.guardedBy) {
+      u.guardedBy.guarding = undefined;
+      u.guardedBy = undefined;
     }
   }
 
-  /** src が t に dmg を与える（撃破・王位覚醒・終局の判定まで） */
+  /**
+   * src が t に dmg を与える（撃破・王位覚醒・終局の判定まで）。
+   * t が【献身】で守られていれば、代わりに銀将が受ける（銀将のHPを超えた分は消える）。
+   */
   private damage(src: Unit, t: Unit, dmg: number) {
-    const b = t.bond;
-    const dealt = Math.min(dmg, Math.max(0, t.hp));
-    if (b) {
-      b.hp -= dmg;
-      this.syncBond(b);
-    } else {
-      t.hp -= dmg;
+    const g = this.guardOf(t);
+    if (g) {
+      g.stats.prevented += Math.min(dmg, Math.max(0, g.hp));
+      t = g;
     }
+    const dealt = Math.min(dmg, Math.max(0, t.hp));
+    t.hp -= dmg;
     src.stats.damageDealt += dealt;
     t.stats.damageTaken += dealt;
     this.teamDamage[t.team] += dealt;
     if ((src.x - t.x) * forwardSign(t.team) <= 0) t.stats.flankDamageTaken += dealt;
-    if (t.hp > 0) return;
-    if (!b) {
-      this.kill(t, src);
-      return;
-    }
-    // 【献身】契約した2体は同時に倒れる。王駒が残るなら王駒を後に処理する（王位覚醒のため）
-    const other = b.members[0] === t ? b.members[1] : b.members[0];
-    const team = t.team;
-    this.dissolve(b);
-    const [first, second] = t.isKing ? [other, t] : [t, other];
-    this.kill(first, src, { check: false, convert: first === t });
-    if (this.result) return;
-    this.kill(second, src, { check: false, convert: second === t });
-    if (this.result) return;
-    if (this.onlyKingLeft(team)) this.finish(src.team, `チェックメイト：${team === 0 ? '左' : '右'}チームが王駒のみ`);
+    if (t.hp <= 0) this.kill(t, src);
   }
 
-  /**
-   * t が倒れる。王位覚醒で倒れなかったり【調略】で寝返ったりすることもある。
-   * check：王駒のみになったかを調べる／convert：【調略】の対象にしてよい
-   */
-  private kill(t: Unit, by: Unit, opt: { check?: boolean; convert?: boolean } = {}) {
-    const check = opt.check ?? true;
+  /** t が倒れる。王位覚醒で倒れなかったり【調略】で寝返ったりすることもある */
+  private kill(t: Unit, by: Unit) {
     t.hp = 0;
     // 王駒が倒れたときに発動する王位覚醒
     if (t.isKing && !t.awakenUsed) {
@@ -463,9 +412,10 @@ export class Battle implements BoardLike {
     }
     by.stats.kills++;
     const team = t.team;
+    this.unlink(t);
     // 【調略】倒した敵を寝返らせる
-    if ((opt.convert ?? true) && this.headhunt(by, t)) {
-      if (check && this.onlyKingLeft(team)) this.finish(by.team, `チェックメイト：${team === 0 ? '左' : '右'}チームが王駒のみ`);
+    if (this.headhunt(by, t)) {
+      if (this.onlyKingLeft(team)) this.finish(by.team, `チェックメイト：${team === 0 ? '左' : '右'}チームが王駒のみ`);
       return;
     }
     t.alive = false;
@@ -476,7 +426,7 @@ export class Battle implements BoardLike {
       this.finish(by.team, `チェックメイト：王駒（${defOf(t).name}）撃破`);
       return;
     }
-    if (check && this.onlyKingLeft(team)) {
+    if (this.onlyKingLeft(team)) {
       this.finish(by.team, `チェックメイト：${team === 0 ? '左' : '右'}チームが王駒のみ`);
     }
   }
@@ -489,7 +439,6 @@ export class Battle implements BoardLike {
     if (t.isKing || DEATH_ABILITY_KINDS.includes(t.stats.originalKind)) return false;
     by.promoKind = null;
     by.stats.promotedAt = this.time;
-    if (t.bond) this.dissolve(t.bond);
     t.team = by.team;
     t.hp = Math.max(1, Math.round(t.maxHp * RICH.headhuntHp));
     t.armor = undefined;
@@ -507,7 +456,7 @@ export class Battle implements BoardLike {
     const p = promotionOf(this.rule, u.promoKind);
     if (!p) return;
     if (p.trigger === 'lastColumn' && !inPromotionZone(p, u.team, u.x)) return;
-    if (p.trigger === 'start' || p.trigger === 'adjacent' || p.trigger === 'kills') return;
+    if (p.trigger === 'ready' || p.trigger === 'adjacent' || p.trigger === 'kills') return;
     switch (p.id) {
       case 'mastery':
       case 'dragonize':
@@ -529,8 +478,6 @@ export class Battle implements BoardLike {
       case 'cultivate': {
         // 自身と王駒しか残っていないときに開拓すると王駒のみになるので、発動しない
         if (!this.units.some((a) => a !== u && a.team === u.team && isCounted(a) && !a.isKing)) return;
-        // 【献身】で契約中は開拓しない
-        if (u.bond) return;
         const from = u.kind;
         u.promoKind = null;
         u.kind = 'CV';
@@ -554,26 +501,20 @@ export class Battle implements BoardLike {
   /** 駒種を変える（HPの残り割合は引き継ぐ） */
   private changeKind(u: Unit, to: PieceId) {
     u.kind = to;
-    this.setOwnMaxHp(u, maxHpOf(to, u.isKing), 'ratio');
+    this.setMaxHp(u, maxHpOf(to, u.isKing), 'ratio');
   }
 
   /** 【献身】対象の隣に着いた銀将が契約する */
   private checkDevotion() {
     for (const u of this.units) {
-      if (!u.promoKind || !isCounted(u) || u.bond) continue;
+      if (!u.promoKind || !isCounted(u) || u.guarding) continue;
       const p = promotionOf(this.rule, u.promoKind);
       if (p?.trigger !== 'adjacent') continue;
       const t = devotionTarget(this.rule, u, this.units);
       if (!t || cheb(u.x, u.y, t.x, t.y) > 1) continue;
-      const b: Bond = {
-        members: [u, t],
-        hp: u.hp + t.hp + RICH.devotionBonus,
-        maxHp: u.maxHp + t.maxHp + RICH.devotionBonus,
-        own: new Map([[u.uid, u.maxHp], [t.uid, t.maxHp]]),
-      };
-      u.bond = b;
-      t.bond = b;
-      this.syncBond(b);
+      u.guarding = t;
+      t.guardedBy = u;
+      this.setMaxHp(u, u.maxHp + RICH.devotionBonus, 'add');
       u.promoKind = null;
       u.stats.promotedAt = this.time;
       this.emit({ type: 'ability', uid: u.uid, name: p.name, royal: false, text: `${PIECES[t.kind].name} と契約した`, time: this.time });
@@ -586,12 +527,25 @@ export class Battle implements BoardLike {
     const from = u.kind;
     const pick = this.rng.pick(LONGING_POOL);
     const to = (pick.length === 1 ? (this.rng.next() < 0.5 ? 'B' : 'W') + pick : pick) as PieceId;
-    u.promoKind = null;
     this.changeKind(u, to);
-    this.heal(u, this.ownMaxHp(u) * RICH.longingHeal);
+    // 王位を持っている歩兵は、なった先の駒の成りも使える
+    u.promoKind = u.isKing && promotionOf(this.rule, to) ? to : null;
+    this.heal(u, u.maxHp * RICH.longingHeal);
     u.skin = { image: `shogi_Hohei-Chan_Longing(${longingLook(to)})`, label: true };
     u.stats.promotedAt = this.time;
     this.emit({ type: 'promote', uid: u.uid, from, to, time: this.time, name: '憧れ' });
+    this.activateReady(u);
+  }
+
+  /** 使えるようになったらすぐ発動する成り（【灯篭】） */
+  private activateReady(u: Unit) {
+    if (this.rule !== 'rich' || !u.promoKind) return;
+    const p = promotionOf(this.rule, u.promoKind);
+    if (p?.trigger !== 'ready') return;
+    u.promoKind = null;
+    u.canMend = true;
+    u.stats.promotedAt ??= this.time;
+    this.emit({ type: 'ability', uid: u.uid, name: p.name, royal: false, text: '回復できるようになった', time: this.time });
   }
 
   // ---------------- 王位覚醒 ----------------
@@ -637,13 +591,8 @@ export class Battle implements BoardLike {
         const wounded = judged.filter((a) => a.hp <= a.maxHp * RICH.glowWoundedHp).length;
         if (wounded < judged.length * RICH.glowRatio) continue;
         u.awakenUsed = true;
-        const pools = new Set<Bond>();
         for (const a of team) {
-          if (a.bond) {
-            if (pools.has(a.bond)) continue;
-            pools.add(a.bond);
-          }
-          const amount = this.heal(a, (a.bond ? a.bond.maxHp : a.maxHp) * RICH.glowHeal);
+          const amount = this.heal(a, a.maxHp * RICH.glowHeal);
           u.stats.healDone += amount;
           if (amount > 0) this.emit({ type: 'mend', uid: u.uid, target: a.uid, amount, time: this.time });
         }
@@ -708,9 +657,9 @@ export class Battle implements BoardLike {
     for (const e of targets) {
       if (this.result) return;
       if (!isTargetable(e) || e.team === u.team) continue;
-      let dmg = Math.max(1, Math.round(this.ownMaxHp(e) * RICH.lionDamage));
+      let dmg = Math.max(1, Math.round(e.maxHp * RICH.lionDamage));
       dmg = this.armorCut(e, dmg);
-      this.emit({ type: 'hurt', uid: u.uid, target: e.uid, dmg, time: this.time });
+      this.emit({ type: 'hurt', uid: u.uid, target: e.uid, dmg, time: this.time, guard: this.guardOf(e)?.uid });
       this.damage(u, e, dmg);
     }
   }
@@ -730,7 +679,7 @@ export class Battle implements BoardLike {
       if (!isTargetable(e) || e.team === u.team) continue;
       let dmg = Math.max(1, Math.round(RICH.onslaughtDamage * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
       dmg = this.armorCut(e, dmg);
-      this.emit({ type: 'hurt', uid: u.uid, target: e.uid, dmg, time: this.time });
+      this.emit({ type: 'hurt', uid: u.uid, target: e.uid, dmg, time: this.time, guard: this.guardOf(e)?.uid });
       this.damage(u, e, dmg);
     }
   }
@@ -749,8 +698,6 @@ export class Battle implements BoardLike {
         this.emit({ type: 'revive', uid: t.uid, fx, fy, tx: t.x, ty: t.y, time: this.time });
         // 【憧れ】が未発動なら、すぐに発動する
         if (t.promoKind && promotionOf(this.rule, t.promoKind)?.id === 'longing') this.longing(t);
-        // 以後は【憧れ】でなった先の駒の成りも使える（王位を持っている間）
-        if (t.isKing && t.kind !== t.stats.originalKind) t.promoKind = t.kind;
         t.cd = Math.max(t.cd, 0.3);
         return true;
       }
@@ -759,12 +706,13 @@ export class Battle implements BoardLike {
         if (!heir) return false;
         t.awakenUsed = true;
         t.isKing = false;
+        this.unlink(t);
         t.bombAt = this.time + RICH.bombDelay;
         t.promoKind = null;
         t.skin = { image: 'chess_ChronoPawn-Chan_InnerBomb', label: false };
         by.stats.kills++;
         heir.isKing = true;
-        this.setOwnMaxHp(heir, this.ownMaxHp(heir) + ROYAL_HP_BONUS, 'add');
+        this.setMaxHp(heir, heir.maxHp + ROYAL_HP_BONUS, 'add');
         this.announce(t, aw.name, `王位を ${PIECES[heir.kind].name} に譲った`);
         this.emit({ type: 'crown', uid: heir.uid, from: t.uid, time: this.time });
         this.onCrowned(heir);
@@ -775,6 +723,7 @@ export class Battle implements BoardLike {
         const from = t.kind;
         t.kind = 'HR';
         t.promoKind = null;
+        this.unlink(t);
         t.maxHp = PIECES.HR.hp;
         t.hp = t.maxHp;
         t.skin = { image: 'chess_SyronoPawn-Chan_HolyRemains', label: false };
@@ -825,7 +774,7 @@ export class Battle implements BoardLike {
       if (!isTargetable(e)) continue;
       let dmg = Math.max(1, Math.round(RICH.bombDamage * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
       dmg = this.armorCut(e, dmg);
-      this.emit({ type: 'hurt', uid: b.uid, target: e.uid, dmg, time: this.time });
+      this.emit({ type: 'hurt', uid: b.uid, target: e.uid, dmg, time: this.time, guard: this.guardOf(e)?.uid });
       this.damage(b, e, dmg);
     }
   }
