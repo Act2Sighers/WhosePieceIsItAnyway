@@ -4,6 +4,7 @@ import { MAX_NON_KING, NATIVE_KING_IDS, PALETTE_GROUPS, PIECES, ROYAL_HP_BONUS, 
 import { Rng, randomSeed } from './core/rng';
 import type { RuleSet, Team, TeamSetup } from './core/types';
 import { awakeningOf, promotionOf, promotionProgress } from './core/abilities';
+import { alliesAdjacent, attackMultiplier, chattyFactor, liveCogs } from './core/rules';
 import { BattleView, type LogEntry } from './ui/battleView';
 import { CANVAS_PX, CELL, PAD, drawCrown, drawPiece, hpColor, setupCanvas } from './ui/draw';
 import { Editor, drawMoveDiagram, type Tool } from './ui/editor';
@@ -272,6 +273,10 @@ function abilityLine(u: import('./core/types').Unit): string {
     s += `　王位覚醒：${a ? `【${a.name}】${u.awakenUsed ? '発動済み' : '未発動'}` : 'なし'}`;
   }
   if (u.technique) s += `<br>技：${TECHNIQUE_NAME[u.technique]}`;
+  if (u.cogs) s += `<br>【手管】主人：歯車 ${liveCogs(u)} 体（攻撃力 ×${attackMultiplier(battle, u).toFixed(2)}）${u.dolled ? '・回復中' : ''}`;
+  if (u.master?.alive && u.master.team === u.team) s += `<br>【手管】${PIECES[u.master.kind].name} の歯車${u.master.dolled ? '・回復中' : ''}`;
+  if (u.chatty) s += `<br>【お喋り】隣の味方 ${alliesAdjacent(battle, u, u.x, u.y)} 体：攻撃力・行動ゲージ ×${chattyFactor(battle, u).toFixed(2)}`;
+  if (u.channel) s += `<br>【無縫の稲妻】放つまで ${Math.max(0, u.channel.fireAt - battle.time).toFixed(1)} 秒`;
   if (u.guarding?.alive) s += `<br>【献身】${PIECES[u.guarding.kind].name} の受けるダメージを肩代わり中`;
   if (u.guardedBy?.alive) s += `<br>【献身】${PIECES[u.guardedBy.kind].name} に守られている`;
   if (u.armor && u.armor.count > 0 && battle.time < u.armor.until) {

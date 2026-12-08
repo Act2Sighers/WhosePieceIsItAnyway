@@ -2,7 +2,7 @@
 // 取りうる行動をすべて列挙し、「得られるもの − 危険」を点数化して最も高い行動を選ぶ。
 import { BOARD_SIZE, PIECES, ROYAL_VALUE, STIFF_PER_SQUARE, type PieceDef } from './pieces';
 import {
-  KNIGHT_JUMPS, ORTHO4, canAct, canBeHealed, cannonTargets, defOf, forwardSign, galeCells, galeDamage, generateActions, hailCells, inBounds,
+  KNIGHT_JUMPS, ORTHO4, attackMultiplier, canAct, canBeHealed, cannonTargets, chattyFactor, defOf, lightningCells, forwardSign, galeCells, galeDamage, generateActions, hailCells, inBounds,
   isCounted, isTargetable, royalTrait, slideDamage, slideLine, toWorld, type BoardLike,
 } from './rules';
 import { RICH, devotionTarget, inPromotionZone, promotionGain, promotionOf } from './abilities';
@@ -62,6 +62,8 @@ export const AI = {
   /** 【献身】で王駒と契約した駒が相方のそばにいる重み（1マスあたり） */
   /** 【献身】の対象へ近づく重み（1マスあたり） */
   devotionPull: 1.2,
+  /** 【お喋り】倍率が 1.0 上がることの価値 */
+  chattyValue: 25,
   /** 行動選択のゆらぎ */
   noise: 1.5,
   /** この時間を過ぎると徐々に攻撃的になる */
@@ -115,10 +117,11 @@ function slideHit(u: Unit, i: number, bounced: boolean): number {
 }
 
 /** 行動 a の攻撃で与えるダメージの見積もり */
-function attackDamage(u: Unit, a: Extract<Action, { kind: 'attack' }>): number {
-  if (a.mode === 'cannon') return RICH.cannonDamage;
-  if (a.mode === 'slide') return slideHit(u, a.dist, !!a.via);
-  return defOf(u).stepAtk;
+function attackDamage(ctx: AiContext, u: Unit, a: Extract<Action, { kind: 'attack' }>): number {
+  const mul = attackMultiplier(ctx, u);
+  if (a.mode === 'cannon') return RICH.cannonDamage * mul;
+  if (a.mode === 'slide') return slideHit(u, a.dist, !!a.via) * mul;
+  return defOf(u).stepAtk * mul;
 }
 
 /** 敵 e の脅威の重み（mover より先に動く敵ほど脅威） */
@@ -128,6 +131,8 @@ const threatWeight = (e: Unit, mover: Unit) => (e.cd <= defOf(mover).interval ? 
 function addThreat(ctx: AiContext, map: Float32Array, e: Unit, ex: number, ey: number, mover: Unit, w: number) {
   const trait = royalTrait(e);
   const def = defOf(e);
+  // 【手管】【お喋り】の攻撃力の倍率
+  w *= attackMultiplier(ctx, e, ex, ey);
   const blocked = (x: number, y: number) => {
     const o = ctx.at(x, y);
     return o !== null && o !== mover && o !== e;
@@ -170,6 +175,11 @@ function threatMap(ctx: AiContext, mover: Unit): Float32Array {
     if (e.team === mover.team || !canAct(e)) continue;
     addThreat(ctx, map, e, e.x, e.y, mover, threatWeight(e, mover));
   }
+  // 【無縫の稲妻】溜め中の稲妻の範囲（敵味方を問わない）
+  for (const q of ctx.units) {
+    if (!q.channel || !q.alive || q === mover) continue;
+    for (const [x, y] of lightningCells(q.x, q.y, q.channel.dir, RICH.unleashWidth)) map[idx(x, y)] += RICH.unleashDamage;
+  }
   return map;
 }
 
@@ -198,6 +208,7 @@ function bestOpportunity(ctx: AiContext, u: Unit, px: number, py: number): numbe
       if (a && a !== u && a.team === u.team && canBeHealed(a)) best = Math.max(best, healValue(a, RICH.lamplightHeal));
     }
   }
+  const mul = attackMultiplier(ctx, u, px, py);
   const enemyAt = (x: number, y: number) => {
     const o = ctx.at(x, y);
     return o && o !== u && o.team !== u.team && isTargetable(o) ? o : null;
@@ -207,7 +218,7 @@ function bestOpportunity(ctx: AiContext, u: Unit, px: number, py: number): numbe
     const x = px + dx, y = py + dy;
     if (!inBounds(x, y)) continue;
     const t = enemyAt(x, y);
-    if (t) best = Math.max(best, attackValue(def.stepAtk, t));
+    if (t) best = Math.max(best, attackValue(def.stepAtk * mul, t));
   }
   for (const v of def.slides) {
     const [dx, dy] = toWorld(v, u.team);
@@ -216,13 +227,13 @@ function bestOpportunity(ctx: AiContext, u: Unit, px: number, py: number): numbe
       const o = ctx.at(cells[i][0], cells[i][1]);
       if (!o || o === u) continue;
       if (o.team === u.team && passAllies) continue;
-      if (o.team !== u.team && isTargetable(o)) best = Math.max(best, attackValue(slideHit(u, i, bounce >= 0 && i >= bounce), o));
+      if (o.team !== u.team && isTargetable(o)) best = Math.max(best, attackValue(slideHit(u, i, bounce >= 0 && i >= bounce) * mul, o));
       break;
     }
   }
   // 【砲撃】
   if (u.technique === 'cannon') {
-    for (const t of cannonTargets(ctx, u, px, py)) best = Math.max(best, attackValue(RICH.cannonDamage, t));
+    for (const t of cannonTargets(ctx, u, px, py)) best = Math.max(best, attackValue(RICH.cannonDamage * mul, t));
   }
   return best;
 }
@@ -309,6 +320,7 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
   const hereThreat = threat[idx(u.x, u.y)];
   const helpless = fwdOnly && (!Number.isFinite(curNear) || (hereThreat > 0 && bestOpportunity(ctx, u, u.x, u.y) === 0));
   const delta = (a: number, b: number) => (a === b ? 0 : Math.max(-AI.approachCap, Math.min(AI.approachCap, a - b)));
+  const chattyNow = u.chatty ? chattyFactor(ctx, u) : 1;
 
   // 【献身】の対象
   const devotee = promo?.trigger === 'adjacent' ? devotionTarget(ctx.rule, u, ctx.units) : null;
@@ -332,6 +344,8 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
     s -= dangerCost(threat[idx(x, y)] * (1 + stiff * 0.5), body, selfValue, risk);
     s -= stiff * AI.stiffCost;
     if (isKing) s += alliesAround(x, y) * AI.kingHuddle;
+    // 【お喋り】味方に囲まれたマスに居座る
+    if (u.chatty) s += (chattyFactor(ctx, u, x, y) - chattyNow) * AI.chattyValue;
     const promotes = promotesBy(x, y);
     if (promotes) s += promoGain * AI.promote;
     else if (devotee) s += delta(cheb(u.x, u.y, devotee.x, devotee.y), cheb(x, y, devotee.x, devotee.y)) * AI.devotionPull;
@@ -367,7 +381,7 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
       s = healValue(a.target, RICH.lamplightHeal) * aggression + 1;
       s -= dangerCost(hereThreat, body, selfValue, risk) * 0.5;
     } else {
-      const dmg = attackDamage(u, a);
+      const dmg = attackDamage(ctx, u, a);
       const stiff = a.mode === 'slide' ? STIFF_PER_SQUARE * a.dist : 0;
       const t = a.target;
       s = attackValue(dmg, t) * aggression;

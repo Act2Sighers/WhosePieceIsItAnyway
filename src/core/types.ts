@@ -80,6 +80,18 @@ export interface Unit {
   summoner?: Unit;
   /** 【開発】【発見】で得た技（跳弾・圧倒・壁蹴り・氷雨・砲撃・鎌鼬） */
   technique?: Technique;
+  /** 【手管】この駒を歯車にしている主人（黒のクイーン） */
+  master?: Unit;
+  /** 【手管】この駒の歯車（主人のみ。倒れた歯車も残る） */
+  cogs?: Unit[];
+  /** 【人形教典】主人と歯車が回復し続ける（主人のみ） */
+  dolled?: boolean;
+  /** 【人形教典】成り条件を無視して成りが発動した（【調略】は次に倒した敵で発動する） */
+  promoForced?: boolean;
+  /** 【お喋り】隣の味方の数で攻撃力と行動ゲージの速さが変わる */
+  chatty?: boolean;
+  /** 【無縫の稲妻】溜め中：dir の向きに fireAt で放つ */
+  channel?: { dir: [number, number]; fireAt: number };
   /** 【灯篭】攻撃の代わりに回復も選べる */
   canMend?: boolean;
   /** 実り：残りの回復回数と、次に回復する時刻 */
@@ -168,6 +180,14 @@ export type BattleEvent =
   | { type: 'roar'; uid: number; time: number }
   /** 【鬼神の一撃】 */
   | { type: 'onslaught'; uid: number; time: number }
+  /** 【手管】uid（主人）が cogs を歯車にした */
+  | { type: 'cogs'; uid: number; cogs: number[]; time: number }
+  /** 【手管】歯車 uid を失った（主人 master がダメージを受ける） */
+  | { type: 'cogLost'; uid: number; master: number; time: number }
+  /** 【無縫の稲妻】溜め始め */
+  | { type: 'charge'; uid: number; dir: [number, number]; fireAt: number; time: number }
+  /** 【無縫の稲妻】放った（cells は稲妻の範囲） */
+  | { type: 'lightning'; uid: number; dir: [number, number]; cells: [number, number][]; time: number }
   | { type: 'wait'; uid: number; time: number }
   | { type: 'end'; winner: Team | null; reason: string; time: number };
 

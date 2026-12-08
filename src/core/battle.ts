@@ -4,13 +4,14 @@ import {
 } from './pieces';
 import { Rng } from './rng';
 import {
-  KNIGHT_JUMPS, canAct, defOf, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable, royalTrait, slideDamage,
+  KNIGHT_JUMPS, attackMultiplier, canAct, chattyFactor, defOf, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
+  lightningCells, liveCogs, royalTrait, slideDamage,
   type BoardLike,
 } from './rules';
 import { chooseAction } from './ai';
 import {
   DEATH_ABILITY_KINDS, LONGING_POOL, PAWN_CLASS, RICH, awakeningOf, devotionTarget, inPromotionZone, longingLook, promotionOf,
-  type AwakeningInfo,
+  type AwakeningInfo, type PromotionInfo,
 } from './abilities';
 import type { Action, BattleEvent, BattleResult, RuleSet, Team, TeamSetup, Technique, Tile, Unit } from './types';
 
@@ -125,6 +126,7 @@ export class Battle implements BoardLike {
         break;
       }
     }
+    if (u.chatty) r *= chattyFactor(this, u);
     return r;
   }
 
@@ -141,15 +143,27 @@ export class Battle implements BoardLike {
       }
     }
 
+    // 【無縫の稲妻】溜め終えたら放つ（溜め中に倒れたら取り消し）
+    for (const u of this.units) {
+      if (!u.channel) continue;
+      if (!u.alive || u.bombAt !== undefined) u.channel = undefined;
+      else if (this.time >= u.channel.fireAt) {
+        this.fireLightning(u);
+        if (this.result) return;
+      }
+    }
+
     // 行動ゲージ
     const ready: Unit[] = [];
     if (this.rule === 'rich') {
       const haste = [this.haste(0), this.haste(1)];
       const remains = this.units.filter((h) => h.alive && h.kind === 'HR');
       for (const u of this.units) {
-        if (!canAct(u)) continue;
+        // 【無縫の稲妻】溜め中は行動しない
+        if (!canAct(u) || u.channel) continue;
         let r = haste[u.team];
         if (remains.some((h) => h.team !== u.team && cheb(h.x, h.y, u.x, u.y) <= RICH.remainsRadius)) r *= RICH.remainsSlow;
+        if (u.chatty) r *= chattyFactor(this, u);
         u.cd -= dt * r;
         if (u.cd <= 0) ready.push(u);
       }
@@ -166,6 +180,11 @@ export class Battle implements BoardLike {
             const amount = this.heal(a, RICH.remainsHeal);
             if (amount > 0) this.emit({ type: 'heal', uid: a.uid, amount, time: this.time });
           }
+        }
+        // 【人形教典】主人と歯車の回復
+        for (const m of this.units) {
+          if (!m.alive || !m.dolled || !m.cogs) continue;
+          for (const a of [m, ...m.cogs.filter((c) => c.alive && c.master === m)]) m.stats.healDone += this.heal(a, RICH.dolledRegen);
         }
       }
     } else {
@@ -249,8 +268,9 @@ export class Battle implements BoardLike {
       return;
     }
 
-    // 攻撃
+    // 攻撃（攻撃力の倍率は始点で決まる：【お喋り】）
     const fx = u.x, fy = u.y;
+    const mul = this.rule === 'rich' ? attackMultiplier(this, u) : 1;
     if (a.mode === 'slide' && a.dist > 0) {
       u.traveled += a.dist;
       if (!a.via) this.leaveVeins(u, fx, fy, a.endX, a.endY, a.dist);
@@ -261,6 +281,7 @@ export class Battle implements BoardLike {
     if (a.mode === 'slide' && a.via) base *= RICH.wallKickSlide;
     const overwhelm = u.technique === 'overwhelm' && a.mode === 'slide' && a.dist > 0;
     if (overwhelm) base *= 1 + RICH.overwhelmBonus;
+    base *= mul;
     const t = a.target;
     const tx = t.x, ty = t.y;
     let dmg = Math.max(1, Math.round(base * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
@@ -499,12 +520,16 @@ export class Battle implements BoardLike {
       const aw = awakeningOf(this.rule, t.stats.originalKind);
       if (aw?.trigger === 'death' && this.deathAwakening(t, aw, by)) return;
     }
-    by.stats.kills++;
+    // 味方を巻き込んだ場合（【無縫の稲妻】）は撃破数に数えない
+    if (by.team !== t.team) by.stats.kills++;
     const team = t.team;
+    const foe: Team = team === 0 ? 1 : 0;
     this.unlink(t);
+    const master = this.detachWiles(t);
     // 【調略】倒した敵を寝返らせる
     if (this.headhunt(by, t)) {
-      if (this.onlyKingLeft(team)) this.finish(by.team, `チェックメイト：${team === 0 ? '左' : '右'}チームが王駒のみ`);
+      if (this.onlyKingLeft(team)) this.finish(foe, `チェックメイト：${team === 0 ? '左' : '右'}チームが王駒のみ`);
+      else this.cogLoss(t, master, by);
       return;
     }
     t.alive = false;
@@ -512,11 +537,123 @@ export class Battle implements BoardLike {
     this.grid[t.y * BOARD_SIZE + t.x] = null;
     this.emit({ type: 'death', uid: t.uid, by: by.uid, time: this.time });
     if (t.isKing) {
-      this.finish(by.team, `チェックメイト：王駒（${defOf(t).name}）撃破`);
+      this.finish(foe, `チェックメイト：王駒（${defOf(t).name}）撃破`);
       return;
     }
     if (this.onlyKingLeft(team)) {
-      this.finish(by.team, `チェックメイト：${team === 0 ? '左' : '右'}チームが王駒のみ`);
+      this.finish(foe, `チェックメイト：${team === 0 ? '左' : '右'}チームが王駒のみ`);
+      return;
+    }
+    this.cogLoss(t, master, by);
+  }
+
+  // ---------------- 【手管】【人形教典】 ----------------
+
+  /** 【手管】u（主人）の歯車を n 体まで新しく選ぶ。選んだ駒を返す */
+  private addCogs(u: Unit, n: number): Unit[] {
+    if (n <= 0) return [];
+    const cands = this.units.filter((a) => a !== u && a.team === u.team && isCounted(a) && !a.master && !PIECES[a.kind].immobile);
+    this.rng.shuffle(cands);
+    const picked = cands.slice(0, n);
+    for (const c of picked) c.master = u;
+    u.cogs = [...(u.cogs ?? []), ...picked];
+    if (picked.length) this.emit({ type: 'cogs', uid: u.uid, cogs: picked.map((c) => c.uid), time: this.time });
+    return picked;
+  }
+
+  /** u が盤面から離れる（倒れる・寝返る・爆発待ちや聖骸になる）ときに【手管】の関係を解く。歯車だったなら主人を返す */
+  private detachWiles(u: Unit): Unit | null {
+    if (u.cogs) {
+      for (const c of u.cogs) if (c.master === u) c.master = undefined;
+      u.cogs = undefined;
+      u.dolled = false;
+    }
+    const m = u.master ?? null;
+    u.master = undefined;
+    return m && m.alive && m.team === u.team ? m : null;
+  }
+
+  /** 【手管】歯車 c を失った主人がダメージを受ける（by は原因を作った駒） */
+  private cogLoss(c: Unit, master: Unit | null, by: Unit) {
+    if (!master || !master.alive || this.result) return;
+    const dmg = Math.max(1, Math.round(master.maxHp * RICH.cogLossDamage));
+    this.emit({ type: 'cogLost', uid: c.uid, master: master.uid, time: this.time });
+    this.emit({ type: 'hurt', uid: c.uid, target: master.uid, dmg, time: this.time, guard: this.guardOf(master)?.uid });
+    this.damage(by, master, dmg);
+  }
+
+  /** 成り条件を無視して成りを発動させる（【人形教典】） */
+  private forcePromote(u: Unit) {
+    if (!u.promoKind || !u.alive || u.bombAt !== undefined) return;
+    const p = promotionOf(this.rule, u.promoKind);
+    if (!p) return;
+    switch (p.trigger) {
+      case 'ready':
+        this.activateReady(u);
+        return;
+      case 'adjacent': {
+        const t = devotionTarget(this.rule, u, this.units);
+        if (t) this.contract(u, t, p);
+        return;
+      }
+      case 'kills':
+        // 【調略】撃破数の条件を外し、次に倒した敵で発動する
+        u.promoForced = true;
+        this.emit({ type: 'ability', uid: u.uid, name: p.name, royal: false, text: '次に倒した敵を寝返らせられるようになった', time: this.time });
+        return;
+      default:
+        this.tryPromote(u, true);
+    }
+  }
+
+  /** 【人形教典】歯車を補充し、全ての歯車の成りを発動させ、回復し続けるようにする */
+  private dolledDivine(u: Unit, name: string) {
+    const p = u.promoKind ? promotionOf(this.rule, u.promoKind) : null;
+    if (p?.id === 'wiles') {
+      u.promoKind = null;
+      u.stats.promotedAt ??= this.time;
+    }
+    this.addCogs(u, RICH.dolledCogs - liveCogs(u));
+    u.dolled = true;
+    const cogs = (u.cogs ?? []).filter((c) => c.alive && c.master === u);
+    this.announce(u, name, `${cogs.length} 体の歯車を従えた`);
+    for (const c of cogs) this.forcePromote(c);
+  }
+
+  // ---------------- 【無縫の稲妻】 ----------------
+
+  /** 盤面の中央側の向きを選んで溜め始める */
+  private unleash(u: Unit, name: string) {
+    const c = (BOARD_SIZE - 1) / 2;
+    const dx = c - u.x, dy = c - u.y;
+    let opts: [number, number][];
+    if (Math.abs(dx) > Math.abs(dy)) opts = [[Math.sign(dx), 0]];
+    else if (Math.abs(dy) > Math.abs(dx)) opts = [[0, Math.sign(dy)]];
+    else if (dx === 0) opts = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    else opts = [[Math.sign(dx), 0], [0, Math.sign(dy)]];
+    const dir = this.rng.pick(opts);
+    const fireAt = this.time + RICH.unleashDelay;
+    u.channel = { dir, fireAt };
+    const word = dir[0] > 0 ? '右' : dir[0] < 0 ? '左' : dir[1] > 0 ? '下' : '上';
+    this.announce(u, name, `${word}へ稲妻を溜め始めた`);
+    this.emit({ type: 'charge', uid: u.uid, dir, fireAt, time: this.time });
+  }
+
+  /** 溜め終えた稲妻を放つ：範囲内の全ての駒（敵味方を問わない）にダメージ */
+  private fireLightning(u: Unit) {
+    const { dir } = u.channel!;
+    u.channel = undefined;
+    const cells = lightningCells(u.x, u.y, dir, RICH.unleashWidth);
+    this.emit({ type: 'lightning', uid: u.uid, dir, cells, time: this.time });
+    u.cd = RICH.unleashStiff;
+    u.cdTotal = u.cd;
+    const victims = cells.map(([x, y]) => this.at(x, y)).filter((e): e is Unit => !!e && e !== u && isTargetable(e));
+    for (const e of victims) {
+      if (this.result) return;
+      if (!isTargetable(e)) continue;
+      const dmg = this.armorCut(e, RICH.unleashDamage);
+      this.emit({ type: 'hurt', uid: u.uid, target: e.uid, dmg, time: this.time, guard: this.guardOf(e)?.uid });
+      this.damage(u, e, dmg);
     }
   }
 
@@ -524,7 +661,7 @@ export class Battle implements BoardLike {
   private headhunt(by: Unit, t: Unit): boolean {
     if (this.rule !== 'rich' || !by.promoKind || !by.alive || by.bombAt !== undefined) return false;
     const p = promotionOf(this.rule, by.promoKind);
-    if (p?.trigger !== 'kills' || by.stats.kills < RICH.headhuntKills) return false;
+    if (p?.trigger !== 'kills' || (by.stats.kills < RICH.headhuntKills && !by.promoForced)) return false;
     if (t.isKing || DEATH_ABILITY_KINDS.includes(t.stats.originalKind)) return false;
     by.promoKind = null;
     by.stats.promotedAt = this.time;
@@ -540,11 +677,12 @@ export class Battle implements BoardLike {
 
   // ---------------- 成り ----------------
 
-  private tryPromote(u: Unit) {
+  /** 成りの条件を満たしていれば発動する（force なら条件を無視する：【人形教典】） */
+  private tryPromote(u: Unit, force = false) {
     if (!u.promoKind || !u.alive || u.bombAt !== undefined) return;
     const p = promotionOf(this.rule, u.promoKind);
     if (!p) return;
-    if (p.trigger === 'lastColumn' && !inPromotionZone(p, u.team, u.x)) return;
+    if (!force && p.trigger === 'lastColumn' && !inPromotionZone(p, u.team, u.x)) return;
     if (p.trigger === 'ready' || p.trigger === 'adjacent' || p.trigger === 'kills') return;
     switch (p.id) {
       case 'mastery':
@@ -609,14 +747,19 @@ export class Battle implements BoardLike {
       if (p?.trigger !== 'adjacent') continue;
       const t = devotionTarget(this.rule, u, this.units);
       if (!t || cheb(u.x, u.y, t.x, t.y) > 1) continue;
-      u.guarding = t;
-      t.guardedBy = u;
-      this.setMaxHp(u, u.maxHp + RICH.devotionBonus, 'add');
-      u.promoKind = null;
-      u.stats.promotedAt = this.time;
-      this.emit({ type: 'ability', uid: u.uid, name: p.name, royal: false, text: `${PIECES[t.kind].name} と契約した`, time: this.time });
-      this.emit({ type: 'bond', uid: u.uid, target: t.uid, time: this.time });
+      this.contract(u, t, p);
     }
+  }
+
+  /** 【献身】u が t と契約する */
+  private contract(u: Unit, t: Unit, p: PromotionInfo) {
+    u.guarding = t;
+    t.guardedBy = u;
+    this.setMaxHp(u, u.maxHp + RICH.devotionBonus, 'add');
+    u.promoKind = null;
+    u.stats.promotedAt = this.time;
+    this.emit({ type: 'ability', uid: u.uid, name: p.name, royal: false, text: `${PIECES[t.kind].name} と契約した`, time: this.time });
+    this.emit({ type: 'bond', uid: u.uid, target: t.uid, time: this.time });
   }
 
   /** 【憧れ】ランダムな駒種になり、HPを回復する */
@@ -640,9 +783,24 @@ export class Battle implements BoardLike {
     const p = promotionOf(this.rule, u.promoKind);
     if (p?.trigger !== 'ready') return;
     u.promoKind = null;
-    u.canMend = true;
     u.stats.promotedAt ??= this.time;
-    this.emit({ type: 'ability', uid: u.uid, name: p.name, royal: false, text: '回復できるようになった', time: this.time });
+    let text = '';
+    switch (p.id) {
+      case 'lamplight':
+        u.canMend = true;
+        text = '回復できるようになった';
+        break;
+      case 'wiles': {
+        const cogs = this.addCogs(u, RICH.wilesCogs);
+        text = cogs.length ? `${cogs.map((c) => PIECES[c.kind].name).join('・')} を歯車にした` : '歯車にできる味方がいなかった';
+        break;
+      }
+      case 'chatty':
+        u.chatty = true;
+        text = '隣の味方の数で強さが変わるようになった';
+        break;
+    }
+    this.emit({ type: 'ability', uid: u.uid, name: p.name, royal: false, text, time: this.time });
   }
 
   // ---------------- 王位覚醒 ----------------
@@ -667,8 +825,12 @@ export class Battle implements BoardLike {
       } else if (aw.trigger === 'outnumbered') {
         let diff = 0;
         for (const a of this.units) if (isCounted(a)) diff += a.team === u.team ? -1 : 1;
-        if (diff < RICH.onslaughtDeficit) continue;
+        if (diff < (aw.id === 'unleash' ? RICH.unleashDeficit : RICH.onslaughtDeficit)) continue;
         u.awakenUsed = true;
+        if (aw.id === 'unleash') {
+          this.unleash(u, aw.name);
+          continue;
+        }
         this.announce(u, aw.name, '盤面を十字に切り裂いた');
         this.onslaught(u);
         if (this.result) return;
@@ -718,6 +880,11 @@ export class Battle implements BoardLike {
       // 成り条件を無視して【熟達】が発動する
       const p = u.promoKind ? promotionOf(this.rule, u.promoKind) : null;
       if (p?.id === 'mastery') this.transformBy(u, p.to![0], p.name);
+      return;
+    }
+    if (aw.id === 'dolled') {
+      u.awakenUsed = true;
+      this.dolledDivine(u, aw.name);
       return;
     }
     if (aw.id === 'goodBoy') {
@@ -806,6 +973,8 @@ export class Battle implements BoardLike {
         t.awakenUsed = true;
         t.isKing = false;
         this.unlink(t);
+        const lostMaster = this.detachWiles(t);
+        this.cogLoss(t, lostMaster, by);
         t.bombAt = this.time + RICH.bombDelay;
         t.promoKind = null;
         t.skin = { image: 'chess_ChronoPawn-Chan_InnerBomb', label: false };
@@ -823,6 +992,7 @@ export class Battle implements BoardLike {
         t.kind = 'HR';
         t.promoKind = null;
         this.unlink(t);
+        this.cogLoss(t, this.detachWiles(t), by);
         t.maxHp = PIECES.HR.hp;
         t.hp = t.maxHp;
         t.skin = { image: 'chess_SyronoPawn-Chan_HolyRemains', label: false };

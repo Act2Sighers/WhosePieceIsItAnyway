@@ -1,7 +1,7 @@
 import type { Battle } from '../core/battle';
 import { RICH, promotionOf, promotionProgress } from '../core/abilities';
 import { BOARD_SIZE as BOARD_N, PIECES } from '../core/pieces';
-import { isCounted } from '../core/rules';
+import { isCounted, lightningCells, liveCogs } from '../core/rules';
 import type { BattleEvent, Unit } from '../core/types';
 import { CANVAS_PX, CELL, PAD, TEAM_COLOR, TEAM_PLATE, cellCenter, drawBoard, drawCrown, drawPiece, hpColor } from './draw';
 import { shortName } from './sprites';
@@ -27,6 +27,8 @@ type Fx =
   | { kind: 'hail'; x: number; y: number; t0: number; seed: number }
   /** 【鎌鼬】マスを切り裂く風の刃 */
   | { kind: 'gale'; x: number; y: number; t0: number; seed: number }
+  /** 【無縫の稲妻】範囲のマス（ピクセル中心）と向き */
+  | { kind: 'bolt'; cells: [number, number][]; sx: number; sy: number; dir: [number, number]; t0: number; seed: number }
   /** 跳躍攻撃の弧：A から T へ弧を描いて飛ぶ */
   | { kind: 'arc'; ax: number; ay: number; tx: number; ty: number; color: string; t0: number; travel: number }
   /** 隣接攻撃の突き */
@@ -49,6 +51,8 @@ type Fx =
   | { kind: 'feathers'; x: number; y: number; t0: number; seed: number };
 
 const FX_FADE = 0.4;
+/** 【手管】主人と歯車の色 */
+const COG_COLOR = '#9b5cff';
 
 /** 折れ線 F→V→T（V が無ければ直線）の長さ（マス） */
 function pathLen(fx: number, fy: number, tx: number, ty: number, via: [number, number]): number {
@@ -88,6 +92,8 @@ export class BattleView {
   private lastImpact = 0;
   /** 直近の移動の到着時刻（【氷雨】【鎌鼬】を到着に合わせる） */
   private lastArrive: { uid: number; time: number; at: number } | null = null;
+  /** 直近の【手管】歯車の喪失（主人の被弾の表示を演出に合わせる） */
+  private cogLostAt: { uid: number; time: number; at: number } | null = null;
   /** 直近の【氷雨】【鎌鼬】（被弾の表示を演出に合わせる） */
   private sweepAt: { uid: number; time: number; at: number } | null = null;
   hoverUid: number | null = null;
@@ -262,6 +268,8 @@ export class BattleView {
           let impact = e.time + 0.08;
           const sw = this.sweepAt;
           if (sw && sw.uid === e.uid && sw.time === e.time) impact = sw.at;
+          const cl = this.cogLostAt;
+          if (cl && cl.uid === e.uid && cl.time === e.time) impact = cl.at;
           const r = this.roar;
           if (r && r.uid === e.uid && r.time === e.time) {
             // 波（0.6秒で半径 盤面×1.45 まで広がる）が届く頃に当てる
@@ -350,6 +358,39 @@ export class BattleView {
           });
           break;
         }
+        case 'cogs': {
+          // 【手管】主人から歯車へ紫の弧
+          const m = this.unit(e.uid);
+          const [mx, my] = cellCenter(m.x, m.y);
+          for (const id of e.cogs) {
+            const c = this.unit(id);
+            const [px, py] = cellCenter(c.x, c.y);
+            this.fx.push({ kind: 'arc', ax: mx, ay: my, tx: px, ty: py, color: COG_COLOR, t0: e.time, travel: 0.3 });
+            this.fx.push({ kind: 'ring', x: px, y: py, color: COG_COLOR, t0: e.time + 0.3 });
+          }
+          break;
+        }
+        case 'cogLost': {
+          // 【手管】失った歯車から主人へ、ちぎれた糸が跳ね返る
+          const c = this.unit(e.uid), m = this.unit(e.master);
+          const [px, py] = cellCenter(c.x, c.y);
+          const [mx, my] = cellCenter(m.x, m.y);
+          const t0 = Math.max(e.time, this.lastImpact), travel = 0.25;
+          this.fx.push({ kind: 'arc', ax: px, ay: py, tx: mx, ty: my, color: COG_COLOR, t0, travel });
+          this.cogLostAt = { uid: e.uid, time: e.time, at: t0 + travel };
+          this.popups.push({ x: mx + 18, y: my + 4, text: '歯車', color: '#d9b8ff', t0: t0 + travel, small: true });
+          this.onLog({ time: e.time, text: `${this.label(m)} が歯車（${PIECES[c.kind].name}）を失った`, cls: m.team === 0 ? 'l' : 'r' });
+          break;
+        }
+        case 'charge':
+          // 予告は描画時に駒の状態（channel）から描く
+          break;
+        case 'lightning': {
+          const u = this.unit(e.uid);
+          const [sx, sy] = cellCenter(u.x, u.y);
+          this.fx.push({ kind: 'bolt', cells: e.cells.map(([x, y]) => cellCenter(x, y)), sx, sy, dir: e.dir, t0: e.time, seed: e.uid });
+          break;
+        }
         case 'onslaught': {
           this.fx.push({ kind: 'cross', t0: e.time });
           break;
@@ -419,6 +460,7 @@ export class BattleView {
       case 'shot': return f.t0 + f.travel + 0.3;
       case 'hail': return f.t0 + 0.6;
       case 'gale': return f.t0 + 0.45;
+      case 'bolt': return f.t0 + 0.9;
     }
   }
 
@@ -622,6 +664,36 @@ export class BattleView {
           ctx.restore();
           break;
         }
+        case 'bolt': {
+          // 【無縫の稲妻】範囲全体の閃光と、向きに沿って走る稲妻
+          const p = (t - f.t0) / 0.9;
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, 1 - p) * (p < 0.08 ? 1 : 0.7);
+          ctx.fillStyle = p < 0.08 ? '#ffffff' : '#fff3a8';
+          for (const [x, y] of f.cells) ctx.fillRect(x - CELL / 2, y - CELL / 2, CELL, CELL);
+          ctx.globalAlpha = Math.max(0, 1 - p);
+          ctx.strokeStyle = '#ffffff';
+          ctx.shadowColor = '#ffe14d';
+          ctx.shadowBlur = 16;
+          ctx.lineWidth = 4;
+          ctx.lineJoin = 'round';
+          const [dx, dy] = f.dir;
+          const len = CELL * BOARD_N * 1.2;
+          let seed = f.seed * 9.7 + Math.floor((t - f.t0) * 20);
+          const rnd = () => { const r = Math.sin(seed++ * 12.9898) * 43758.5453; return r - Math.floor(r); };
+          for (const off of [-2, -1, 0, 1, 2]) {
+            ctx.beginPath();
+            const ox = f.sx + (dx === 0 ? off * CELL : 0), oy = f.sy + (dy === 0 ? off * CELL : 0);
+            ctx.moveTo(ox, oy);
+            for (let k = 1; k <= 12; k++) {
+              const d = (len * k) / 12, j = (rnd() - 0.5) * CELL * 0.5;
+              ctx.lineTo(ox + dx * d + (dx === 0 ? j : 0), oy + dy * d + (dy === 0 ? j : 0));
+            }
+            ctx.stroke();
+          }
+          ctx.restore();
+          break;
+        }
         case 'splash': {
           // 水柱と、放物線を描いて落ちるしぶき
           const p = (t - f.t0) / 0.8;
@@ -742,6 +814,32 @@ export class BattleView {
 
     this.fx = this.fx.filter((f) => t < this.fxEnd(f));
     this.drawFx(ctx, t, 'under');
+
+    // 【無縫の稲妻】溜め中の予告（範囲が点滅し、放つ直前ほど速く濃くなる）
+    for (const u of b.units) {
+      if (!u.alive || !u.channel) continue;
+      const left = Math.max(0, u.channel.fireAt - t);
+      const urgency = 1 - Math.min(1, left / RICH.unleashDelay);
+      const blink = 0.5 + 0.5 * Math.sin(t * (6 + 24 * urgency));
+      const cells = lightningCells(u.x, u.y, u.channel.dir, RICH.unleashWidth);
+      if (!cells.length) continue;
+      ctx.save();
+      ctx.fillStyle = `rgba(255,255,255,${0.22 + 0.4 * urgency * blink})`;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const [x, y] of cells) {
+        const [cx, cy] = cellCenter(x, y);
+        ctx.fillRect(cx - CELL / 2 + 1, cy - CELL / 2 + 1, CELL - 2, CELL - 2);
+        x0 = Math.min(x0, cx - CELL / 2); y0 = Math.min(y0, cy - CELL / 2);
+        x1 = Math.max(x1, cx + CELL / 2); y1 = Math.max(y1, cy + CELL / 2);
+      }
+      // 範囲の外枠（流れる破線）
+      ctx.strokeStyle = `rgba(255,${Math.round(140 - 60 * urgency)},0,${0.6 + 0.4 * blink})`;
+      ctx.lineWidth = 3;
+      ctx.setLineDash([10, 6]);
+      ctx.lineDashOffset = -t * 30;
+      ctx.strokeRect(x0 + 2, y0 + 2, x1 - x0 - 4, y1 - y0 - 4);
+      ctx.restore();
+    }
 
     // 聖骸の範囲
     for (const h of b.units) {
@@ -864,6 +962,38 @@ export class BattleView {
         tint,
       });
       if (u.isKing) drawCrown(ctx, cx - CELL * 0.33, cy - CELL * 0.36, 16);
+      if (u.alive) {
+        // 【手管】歯車の印／主人は生きている歯車の数
+        const cogMark = u.master?.alive && u.master.team === u.team;
+        const masterN = u.cogs ? liveCogs(u) : 0;
+        if (cogMark || masterN) {
+          ctx.save();
+          ctx.fillStyle = COG_COLOR;
+          ctx.strokeStyle = '#fff';
+          ctx.lineWidth = 1.5;
+          const gx = cx + CELL * 0.33, gy = cy - CELL * 0.34;
+          ctx.beginPath(); ctx.arc(gx, gy, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = '#fff';
+          ctx.font = 'bold 11px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(cogMark ? '⚙' : String(masterN), gx, gy + 0.5);
+          ctx.restore();
+        }
+        // 【無縫の稲妻】溜め中の残り秒数
+        if (u.channel) {
+          const left = Math.max(0, u.channel.fireAt - t);
+          ctx.save();
+          ctx.font = 'bold 18px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+          ctx.fillStyle = '#ffe14d';
+          ctx.strokeText(left.toFixed(1), cx, cy - CELL * 0.55);
+          ctx.fillText(left.toFixed(1), cx, cy - CELL * 0.55);
+          ctx.restore();
+        }
+      }
       // 【鏡の使命】装甲
       if (u.alive && u.armor && t < u.armor.until && u.armor.count > 0) {
         ctx.save();
@@ -893,6 +1023,23 @@ export class BattleView {
           ctx.fillStyle = '#e8b93c';
           ctx.fillRect(bx, by + 8, bw * promotionProgress(promo, u, b.units, b.rule), 2);
         }
+      }
+      ctx.restore();
+    }
+
+    // 【手管】マウスを乗せた主人・歯車について、主人と歯車を結ぶ線
+    const hov = this.hoverUid !== null ? b.units.find((u) => u.uid === this.hoverUid) : undefined;
+    const master = hov?.cogs ? hov : hov?.master?.alive ? hov.master : undefined;
+    if (master?.alive && master.cogs) {
+      const [ax, ay] = cellCenter(...this.position(master, t));
+      ctx.save();
+      ctx.strokeStyle = 'rgba(190,140,255,0.9)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([3, 5]);
+      for (const c of master.cogs) {
+        if (!c.alive || c.master !== master) continue;
+        const [bx2, by2] = cellCenter(...this.position(c, t));
+        ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx2, by2); ctx.stroke();
       }
       ctx.restore();
     }

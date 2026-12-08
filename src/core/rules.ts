@@ -1,4 +1,5 @@
 import { BOARD_SIZE, PIECES, slideMultiplier, type PieceDef, type Vec } from './pieces';
+import { RICH } from './abilities';
 import type { Action, Team, Unit, Via } from './types';
 
 export interface BoardLike {
@@ -198,6 +199,59 @@ export function cannonTargets(board: BoardLike, u: Unit, px: number, py: number)
       if (!o || o === u) continue;
       if (o.team !== u.team && isTargetable(o)) out.push(o);
       break;
+    }
+  }
+  return out;
+}
+
+/** 【お喋り】(x,y) の隣接8マスにいる、数に入る味方の数（u 自身は除く） */
+export function alliesAdjacent(board: BoardLike, u: Unit, x: number, y: number): number {
+  let n = 0;
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    if (!dx && !dy) continue;
+    const nx = x + dx, ny = y + dy;
+    if (!inBounds(nx, ny)) continue;
+    const o = board.at(nx, ny);
+    if (o && o !== u && o.team === u.team && isCounted(o)) n++;
+  }
+  return n;
+}
+
+/** 【お喋り】(x,y) にいるときの攻撃力・行動ゲージの倍率（お喋りでなければ 1） */
+export function chattyFactor(board: BoardLike, u: Unit, x = u.x, y = u.y): number {
+  if (!u.chatty) return 1;
+  return Math.max(0.1, 1 + RICH.chattyPerAlly * (alliesAdjacent(board, u, x, y) - RICH.chattyBase));
+}
+
+/** 【手管】の主人として、生きている歯車の数 */
+export function liveCogs(u: Unit): number {
+  if (!u.cogs) return 0;
+  let n = 0;
+  for (const c of u.cogs) if (c.alive && c.master === u) n++;
+  return n;
+}
+
+/** 攻撃力の倍率（【手管】の歯車・主人、【お喋り】）。(x,y) は攻撃の始点 */
+export function attackMultiplier(board: BoardLike, u: Unit, x = u.x, y = u.y): number {
+  let m = 1;
+  if (u.master?.alive && u.master.team === u.team) m *= 1 + RICH.cogAtk;
+  if (u.cogs) m *= 1 + RICH.masterAtkPerCog * liveCogs(u);
+  if (u.chatty) m *= chattyFactor(board, u, x, y);
+  return m;
+}
+
+/** 【無縫の稲妻】(x,y) から dir の向きへ放つ稲妻の範囲（自身のマスは除く） */
+export function lightningCells(x: number, y: number, dir: [number, number], width: number): [number, number][] {
+  const half = Math.floor(width / 2);
+  const out: [number, number][] = [];
+  const [dx, dy] = dir;
+  for (let k = 0; ; k++) {
+    const cx = x + dx * k, cy = y + dy * k;
+    if (!inBounds(cx, cy)) break;
+    for (let s = -half; s <= half; s++) {
+      const px = cx + (dx === 0 ? s : 0), py = cy + (dy === 0 ? s : 0);
+      if (!inBounds(px, py) || (px === x && py === y)) continue;
+      out.push([px, py]);
     }
   }
   return out;

@@ -11,11 +11,11 @@ import type { RuleSet, Team, Technique, Unit } from './types';
 
 export type PromotionId =
   | 'standard' | 'longing' | 'promotion' | 'cultivate' | 'mastery' | 'dragonize'
-  | 'devotion' | 'lamplight' | 'headhunt' | 'exploit' | 'explore';
+  | 'devotion' | 'lamplight' | 'headhunt' | 'exploit' | 'explore' | 'wiles' | 'chatty';
 export type AwakeningId =
   | 'awakening' | 'innerBomb' | 'holyRemains' | 'goodBoy'
   | 'bonVoyage' | 'sweetsSeller' | 'wingdom' | 'onslaught'
-  | 'mirror' | 'glow' | 'lion';
+  | 'mirror' | 'glow' | 'lion' | 'dolled' | 'unleash';
 
 export interface PromotionInfo {
   id: PromotionId;
@@ -122,6 +122,27 @@ export const RICH = {
   galeBase: 4,
   /** AI：【開発】【発見】で技を得ることの価値 */
   techniqueValue: 12,
+  /** 【手管】【人形教典】歯車にする数 */
+  wilesCogs: 2,
+  dolledCogs: 4,
+  /** 【手管】歯車の攻撃力の増加分（割合） */
+  cogAtk: 0.15,
+  /** 【手管】主人の攻撃力の増加分（生きている歯車1体あたりの割合） */
+  masterAtkPerCog: 0.1,
+  /** 【手管】歯車を失ったときに主人が受けるダメージ（主人の最大HPに対する割合） */
+  cogLossDamage: 0.12,
+  /** 【人形教典】主人と歯車の回復量（毎秒） */
+  dolledRegen: 1,
+  /** 【お喋り】隣の味方がこの数で等倍。1体増えるごとの攻撃力・行動ゲージの速さの増加分 */
+  chattyBase: 2,
+  chattyPerAlly: 0.1,
+  /** 【無縫の稲妻】味方の駒の数が敵の駒の数よりこれだけ以上少なくなると発動（どちらも王駒を含む） */
+  unleashDeficit: 3,
+  /** 【無縫の稲妻】溜めの秒数・放った後の硬直・幅（マス）・ダメージ */
+  unleashDelay: 5,
+  unleashStiff: 2,
+  unleashWidth: 5,
+  unleashDamage: 270,
 };
 
 /** ポーン格（【灯の導き】の判定から外す） */
@@ -220,6 +241,14 @@ const RICH_PROMOTIONS: Partial<Record<PieceId, PromotionInfo>> = {
     id: 'explore', name: '発見', en: 'Explore', trigger: 'lastColumn', technique: 'gale',
     desc: `相手陣営の最奥1列に到達すると発動。以後、移動（突進攻撃での移動を含む）すると「鎌鼬」が起きる：移動の終点の上下左右4マスにいる敵全てに小さなダメージ（基本 ${RICH.galeBase}、突進と同じく移動距離に応じて増える）を与える。`,
   },
+  BQ: {
+    id: 'wiles', name: '手管', en: 'Wiles', trigger: 'ready',
+    desc: `すぐに発動（試合開始時、または【憧れ】などで黒のクイーンになったとき）。自身を除く味方からランダムに ${RICH.wilesCogs} 体を選んで自身の「歯車」にし、自身はその「主人」になる。歯車は攻撃力が ${Math.round(RICH.cogAtk * 100)}% 増える。主人は生きている歯車1体につき攻撃力が ${Math.round(RICH.masterAtkPerCog * 100)}% 増える。ただし歯車を失う（倒れる・寝返るなど）たびに、主人は最大HPの ${Math.round(RICH.cogLossDamage * 100)}% のダメージを受ける。歯車は補充しない。`,
+  },
+  WQ: {
+    id: 'chatty', name: 'お喋り', en: 'Chatty', trigger: 'ready',
+    desc: `すぐに発動（試合開始時、または【憧れ】などで白のクイーンになったとき）。以後、隣接8マスにいる味方の数に応じて攻撃力と行動ゲージの溜まる速さが変わる：${RICH.chattyBase} 体で等倍、1体増えるごとに ${Math.round(RICH.chattyPerAlly * 100)}% 上がり、1体減るごとに ${Math.round(RICH.chattyPerAlly * 100)}% 下がる。突進攻撃は始点での味方の数で決まる。`,
+  },
   CP: {
     id: 'cultivate', name: '開拓', en: 'Cultivate', trigger: 'lastColumn',
     desc: `相手陣営の最奥1列に到達すると「開拓地」になる。開拓地は攻撃されず、駒の数にも数えない。開拓地1つにつき味方全員の行動ゲージが ${Math.round(RICH.cultivateHaste * 100)}% 速く溜まる（重なる）。`,
@@ -227,6 +256,14 @@ const RICH_PROMOTIONS: Partial<Record<PieceId, PromotionInfo>> = {
 };
 
 const RICH_AWAKENINGS: Partial<Record<PieceId, AwakeningInfo>> = {
+  BQ: {
+    id: 'dolled', name: '人形教典', en: 'DolledDivine', trigger: 'royal',
+    desc: `王位を得るとすぐ（試合開始時を含む）発動。【手管】の歯車を ${RICH.dolledCogs} 体にする（【手管】を使用済みなら、生きている歯車が ${RICH.dolledCogs} 体になるまで補充する）。歯車になった駒は成り条件を無視して成りが発動する。主人と歯車は毎秒 ${RICH.dolledRegen} ずつHPが回復し続ける。`,
+  },
+  WQ: {
+    id: 'unleash', name: '無縫の稲妻', en: 'UnveiledUnleash', trigger: 'outnumbered',
+    desc: `味方の駒の数が敵の駒の数より ${RICH.unleashDeficit} 以上少なくなると発動（どちらも王駒を含む）。上下左右のうち盤面の中央側を向き、${RICH.unleashDelay} 秒間その場で溜めてから、その向きへ幅 ${RICH.unleashWidth} マスの「稲妻」を盤の端まで放つ。範囲内の全ての駒（敵味方を問わない）に ${RICH.unleashDamage} ダメージ。放った後 ${RICH.unleashStiff} 秒間は動けない。`,
+  },
   GI: {
     id: 'mirror', name: '鏡の使命', en: "Mirror'sMission", trigger: 'teamDamage',
     desc: `味方全体の被ダメージ合計が ${RICH.mirrorDamage} に達すると発動。味方全員に「装甲」を ${RICH.armorCount} 枚付ける。攻撃を受けると装甲を1枚使い、ダメージを最大 ${RICH.armorBlock} 軽減する。装甲は ${RICH.armorDuration} 秒で消える。`,
