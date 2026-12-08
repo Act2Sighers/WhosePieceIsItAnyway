@@ -11,11 +11,13 @@ import type { RuleSet, Team, Technique, Unit } from './types';
 
 export type PromotionId =
   | 'standard' | 'longing' | 'promotion' | 'cultivate' | 'mastery' | 'dragonize'
-  | 'devotion' | 'lamplight' | 'headhunt' | 'exploit' | 'explore' | 'wiles' | 'chatty';
+  | 'devotion' | 'lamplight' | 'headhunt' | 'exploit' | 'explore' | 'wiles' | 'chatty'
+  | 'lunarlight' | 'sunshine';
 export type AwakeningId =
   | 'awakening' | 'innerBomb' | 'holyRemains' | 'goodBoy'
   | 'bonVoyage' | 'sweetsSeller' | 'wingdom' | 'onslaught'
-  | 'mirror' | 'glow' | 'lion' | 'dolled' | 'unleash';
+  | 'mirror' | 'glow' | 'lion' | 'dolled' | 'unleash'
+  | 'nocturne' | 'halo';
 
 export interface PromotionInfo {
   id: PromotionId;
@@ -143,6 +145,21 @@ export const RICH = {
   unleashStiff: 2,
   unleashWidth: 5,
   unleashDamage: 270,
+  /** 【月光】駒の数で負けているとき：差1つごとに掛ける倍率（上限あり） */
+  lunarGrowth: 1.15,
+  lunarCap: 3,
+  /** 【月光】駒の数で勝っているとき：差1つごとに下げる割合（下限あり） */
+  lunarPerLead: 0.05,
+  lunarFloor: 0.6,
+  /** 【陽光】待機1秒あたりの回復量（最大HPに対する割合）／持ち主が受け取る割合 */
+  sunshineRate: 0.08,
+  sunshineShare: 0.2,
+  /** 【夜の足音】【朝の眼差し】朝・夜それぞれの長さ（秒）。開始からの1区間目（0〜5秒）は朝も夜も来ない */
+  phaseLength: 5,
+  /** 【夜の足音】暗闇のダメージ（それまでに倒れた駒1体あたり） */
+  darknessPerFall: 3,
+  /** 【朝の眼差し】聖域の回復量（最大HPに対する割合） */
+  sanctuaryHeal: 0.2,
 };
 
 /** ポーン格（【灯の導き】の判定から外す） */
@@ -249,6 +266,14 @@ const RICH_PROMOTIONS: Partial<Record<PieceId, PromotionInfo>> = {
     id: 'chatty', name: 'お喋り', en: 'Chatty', trigger: 'ready',
     desc: `すぐに発動（試合開始時、または【憧れ】などで白のクイーンになったとき）。以後、隣接8マスにいる味方の数に応じて攻撃力と行動ゲージの溜まる速さが変わる：${RICH.chattyBase} 体で等倍、1体増えるごとに ${Math.round(RICH.chattyPerAlly * 100)}% 上がり、1体減るごとに ${Math.round(RICH.chattyPerAlly * 100)}% 下がる。突進攻撃は始点での味方の数で決まる。`,
   },
+  BK: {
+    id: 'lunarlight', name: '月光', en: 'Lunarlight', trigger: 'ready',
+    desc: `すぐに発動（試合開始時、または【憧れ】などで黒のキングになったとき）。以後、攻撃力と行動ゲージの溜まる速さが駒の数の差で変わる（どちらも王駒を含む）。互角で等倍。駒の数で負けているときは差1つごとに ×${RICH.lunarGrowth}（掛け合わせ、最大 ×${RICH.lunarCap}）と極端に強く・速くなり、勝っているときは差1つごとに ${Math.round(RICH.lunarPerLead * 100)}% 下がる（最小 ×${RICH.lunarFloor}）。`,
+  },
+  WK: {
+    id: 'sunshine', name: '陽光', en: 'Sunshine', trigger: 'ready',
+    desc: `すぐに発動（試合開始時、または【憧れ】などで白のキングになったとき）。以後、自身から見て8方向（前後・左右・斜め）の線上にいる味方は、盤の端まで（途中に駒がいても）「待機」するとHPが回復する（待機1秒あたり最大HPの ${Math.round(RICH.sunshineRate * 100)}%）。そのたびに自身も、回復した量の ${Math.round(RICH.sunshineShare * 100)}% を回復する。`,
+  },
   CP: {
     id: 'cultivate', name: '開拓', en: 'Cultivate', trigger: 'lastColumn',
     desc: `相手陣営の最奥1列に到達すると「開拓地」になる。開拓地は攻撃されず、駒の数にも数えない。開拓地1つにつき味方全員の行動ゲージが ${Math.round(RICH.cultivateHaste * 100)}% 速く溜まる（重なる）。`,
@@ -263,6 +288,14 @@ const RICH_AWAKENINGS: Partial<Record<PieceId, AwakeningInfo>> = {
   WQ: {
     id: 'unleash', name: '無縫の稲妻', en: 'UnveiledUnleash', trigger: 'outnumbered',
     desc: `味方の駒の数が敵の駒の数より ${RICH.unleashDeficit} 以上少なくなると発動（どちらも王駒を含む）。上下左右のうち盤面の中央側を向き、${RICH.unleashDelay} 秒間その場で溜めてから、その向きへ幅 ${RICH.unleashWidth} マスの「稲妻」を盤の端まで放つ。範囲内の全ての駒（敵味方を問わない）に ${RICH.unleashDamage} ダメージ。放った後 ${RICH.unleashStiff} 秒間は動けない。`,
+  },
+  BK: {
+    id: 'nocturne', name: '夜の足音', en: 'NoiseofNocturne', trigger: 'royal',
+    desc: `王位を得るとすぐ（試合開始時を含む）発動。王位を持っている間、盤上に「夜」が訪れる（試合開始から ${RICH.phaseLength}〜${RICH.phaseLength * 2} 秒、${RICH.phaseLength * 3}〜${RICH.phaseLength * 4} 秒、…）。夜の間、それまでに駒（敵味方・駒種を問わない）が倒れたマスが「暗闇」になる。暗闇は、移動・突進・押し出しでそのマスに入った敵に、それまでに倒れた駒の総数 × ${RICH.darknessPerFall} のダメージを1回だけ与える。一度でも敵にダメージを与えたマスは、以後の夜には暗闇にならない。`,
+  },
+  WK: {
+    id: 'halo', name: '朝の眼差し', en: 'HaloofHorizon', trigger: 'royal',
+    desc: `王位を得るとすぐ（試合開始時を含む）発動。王位を持っている間、盤上に「朝」が訪れる（試合開始から ${RICH.phaseLength * 2}〜${RICH.phaseLength * 3} 秒、${RICH.phaseLength * 4}〜${RICH.phaseLength * 5} 秒、…。開始直後の ${RICH.phaseLength} 秒間は来ない）。朝の間、盤の外周32マスが「聖域」になる。聖域は、移動・突進でそのマスに入った味方のHPを最大HPの ${Math.round(RICH.sanctuaryHeal * 100)}% 回復する。HPが減っていない駒と、同じ朝のうちに聖域で回復した駒には反応しない。一度でも味方を回復したマスは、以後の朝には聖域にならない。`,
   },
   GI: {
     id: 'mirror', name: '鏡の使命', en: "Mirror'sMission", trigger: 'teamDamage',
@@ -353,6 +386,8 @@ export function promotionGain(rule: RuleSet, kind: PieceId): number {
       return RICH.devotionValue;
     case 'lamplight':
     case 'headhunt':
+    case 'lunarlight':
+    case 'sunshine':
       return 0;
     case 'exploit':
     case 'explore':

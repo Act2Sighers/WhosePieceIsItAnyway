@@ -1,7 +1,7 @@
 import type { Battle } from '../core/battle';
 import { RICH, promotionOf, promotionProgress } from '../core/abilities';
 import { BOARD_SIZE as BOARD_N, PIECES } from '../core/pieces';
-import { isCounted, lightningCells, liveCogs } from '../core/rules';
+import { dayPhase, isCounted, isEdgeCell, lightningCells, liveCogs, onSunLine, royalTrait } from '../core/rules';
 import type { BattleEvent, Unit } from '../core/types';
 import { CANVAS_PX, CELL, PAD, TEAM_COLOR, TEAM_PLATE, cellCenter, drawBoard, drawCrown, drawPiece, hpColor } from './draw';
 import { shortName } from './sprites';
@@ -48,9 +48,18 @@ type Fx =
   /** 【鬼神の一撃】盤面を横切る×印 */
   | { kind: 'cross'; t0: number }
   /** 羽の民が舞い降りる羽 */
-  | { kind: 'feathers'; x: number; y: number; t0: number; seed: number };
+  | { kind: 'feathers'; x: number; y: number; t0: number; seed: number }
+  /** 【夜の足音】暗闇から立ち上る影 */
+  | { kind: 'shade'; x: number; y: number; t0: number; seed: number }
+  /** 【陽光】白のキングから味方へ届く細い光 */
+  | { kind: 'ray'; ax: number; ay: number; tx: number; ty: number; t0: number };
 
 const FX_FADE = 0.4;
+/** 【夜の足音】暗闇の色／【朝の眼差し】聖域の色 */
+const NIGHT_COLOR = '#b48cff';
+const SUN_COLOR = '#ffd75e';
+/** 朝・夜の切り替わりのフェード（秒） */
+const PHASE_FADE = 0.4;
 /** 【手管】主人と歯車の色 */
 const COG_COLOR = '#9b5cff';
 
@@ -406,6 +415,33 @@ export class BattleView {
           this.onLog({ time: e.time, text, cls: 'end' });
           break;
         }
+        case 'darkness': {
+          // 【夜の足音】暗闇から影が立ち上って噛みつく
+          const t = this.unit(e.target);
+          const [px, py] = cellCenter(e.x, e.y);
+          this.fx.push({ kind: 'shade', x: px, y: py, t0: e.time, seed: e.target });
+          this.hit(e.target, e.guard, px, py, e.time + 0.15, String(e.dmg), NIGHT_COLOR, true);
+          this.onLog({ time: e.time, text: `${this.label(t)} が暗闇を踏んだ（${e.dmg}ダメージ）`, cls: t.team === 0 ? 'r' : 'l' });
+          break;
+        }
+        case 'sanctuary': {
+          const t = this.unit(e.target);
+          const [px, py] = cellCenter(e.x, e.y);
+          this.fx.push({ kind: 'pillar', x: px, y: py, color: SUN_COLOR, t0: e.time });
+          this.popups.push({ x: px, y: py - 10, text: `+${e.amount}`, color: '#fff1a8', t0: e.time + 0.1, big: true });
+          this.onLog({ time: e.time, text: `${this.label(t)} が聖域で回復した（+${e.amount}）`, cls: t.team === 0 ? 'l' : 'r' });
+          break;
+        }
+        case 'sunshine': {
+          // 【陽光】回数が多いので、細い光と小さな数字だけにする
+          const s = this.unit(e.uid), t = this.unit(e.target);
+          const [ax, ay] = cellCenter(s.x, s.y);
+          const [px, py] = cellCenter(t.x, t.y);
+          this.fx.push({ kind: 'ray', ax, ay, tx: px, ty: py, t0: e.time });
+          this.popups.push({ x: px + 14, y: py - 4, text: `+${e.amount}`, color: SUN_COLOR, t0: e.time + 0.1, small: true });
+          if (e.self > 0) this.popups.push({ x: ax + 14, y: ay - 4, text: `+${e.self}`, color: SUN_COLOR, t0: e.time + 0.2, small: true });
+          break;
+        }
         case 'wait':
           break;
       }
@@ -457,6 +493,8 @@ export class BattleView {
       case 'cross': return f.t0 + 1.1;
       case 'roar': return f.t0 + 0.9;
       case 'feathers': return f.t0 + 1.2;
+      case 'shade': return f.t0 + 0.9;
+      case 'ray': return f.t0 + 0.5;
       case 'shot': return f.t0 + f.travel + 0.3;
       case 'hail': return f.t0 + 0.6;
       case 'gale': return f.t0 + 0.45;
@@ -694,6 +732,46 @@ export class BattleView {
           ctx.restore();
           break;
         }
+        case 'shade': {
+          // 黒紫の靄が膨らみ、影の手が数本伸び上がる
+          const age = t - f.t0;
+          const p = age / 0.9;
+          ctx.save();
+          ctx.globalAlpha = 1 - p;
+          const g = ctx.createRadialGradient(f.x, f.y, 2, f.x, f.y, CELL * (0.35 + 0.25 * p));
+          g.addColorStop(0, 'rgba(20,0,40,0.95)');
+          g.addColorStop(1, 'rgba(60,20,110,0)');
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(f.x, f.y, CELL * (0.35 + 0.25 * p), 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = NIGHT_COLOR;
+          ctx.lineWidth = 3;
+          ctx.lineCap = 'round';
+          for (let i = 0; i < 5; i++) {
+            const a = -Math.PI / 2 + (i - 2) * 0.45 + Math.sin(f.seed * 7 + i) * 0.15;
+            const len = CELL * 0.55 * Math.min(1, age / 0.25);
+            ctx.beginPath();
+            ctx.moveTo(f.x, f.y + CELL * 0.2);
+            ctx.quadraticCurveTo(f.x + Math.cos(a + 0.6) * len * 0.5, f.y + Math.sin(a + 0.6) * len * 0.5, f.x + Math.cos(a) * len, f.y + Math.sin(a) * len);
+            ctx.stroke();
+          }
+          ctx.restore();
+          break;
+        }
+        case 'ray': {
+          const p = (t - f.t0) / 0.5;
+          ctx.save();
+          ctx.globalAlpha = 0.7 * (1 - p);
+          ctx.strokeStyle = SUN_COLOR;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(f.ax, f.ay);
+          ctx.lineTo(f.tx, f.ty);
+          ctx.stroke();
+          ctx.restore();
+          break;
+        }
         case 'splash': {
           // 水柱と、放物線を描いて落ちるしぶき
           const p = (t - f.t0) / 0.8;
@@ -807,12 +885,102 @@ export class BattleView {
     }
   }
 
+  /**
+   * 【夜の足音】【朝の眼差し】盤面の朝・夜。
+   * 夜は盤を暗くして暗闇のマスに黒紫の靄を出し、夜以外は次の夜に暗闇になるマスを小さな印で示す。
+   * 朝は盤を明るくして聖域のマスを金色に光らせる（朝以外は何も出さない）。
+   */
+  private drawPhase(ctx: CanvasRenderingContext2D, t: number) {
+    const b = this.battle;
+    if (b.rule !== 'rich') return;
+    const owners = ([0, 1] as const).map((team) => b.king(team)).filter((k): k is Unit => !!k?.alive);
+    const nightTeams = owners.filter((k) => royalTrait(k).nocturne).map((k) => k.team);
+    const haloTeams = owners.filter((k) => royalTrait(k).halo).map((k) => k.team);
+    if (!nightTeams.length && !haloTeams.length) return;
+    const p = dayPhase(t);
+    const since = t - p.index * RICH.phaseLength;
+    const fade = Math.min(1, since / PHASE_FADE, p.left / PHASE_FADE);
+    const board = (color: string) => {
+      ctx.fillStyle = color;
+      ctx.fillRect(PAD, PAD, CELL * BOARD_N, CELL * BOARD_N);
+    };
+    const cellRect = (i: number) => {
+      const [cx, cy] = cellCenter(i % BOARD_N, Math.floor(i / BOARD_N));
+      return [cx, cy] as const;
+    };
+    ctx.save();
+    // 暗闇
+    const night = p.phase === 'night' && nightTeams.length > 0;
+    if (night) board(`rgba(14,12,40,${0.4 * fade})`);
+    for (const team of nightTeams) {
+      for (const i of b.darkCells(team)) {
+        const [cx, cy] = cellRect(i);
+        if (!night) {
+          // 次の夜の予告（小さな印）
+          ctx.fillStyle = 'rgba(60,30,100,0.35)';
+          ctx.beginPath();
+          ctx.arc(cx, cy + CELL * 0.3, 4, 0, Math.PI * 2);
+          ctx.fill();
+          continue;
+        }
+        ctx.globalAlpha = fade;
+        const r = CELL * 0.46;
+        const g = ctx.createRadialGradient(cx, cy, 3, cx, cy, r);
+        g.addColorStop(0, 'rgba(8,0,20,0.9)');
+        g.addColorStop(0.65, 'rgba(45,15,85,0.65)');
+        g.addColorStop(1, 'rgba(90,50,160,0.05)');
+        ctx.fillStyle = g;
+        ctx.fillRect(cx - CELL / 2, cy - CELL / 2, CELL, CELL);
+        // 渦巻く靄
+        ctx.strokeStyle = 'rgba(180,140,255,0.45)';
+        ctx.lineWidth = 1.5;
+        for (let k = 0; k < 2; k++) {
+          const a0 = t * (1.2 + k * 0.5) + i + k * Math.PI;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r * (0.45 + 0.25 * k), a0, a0 + Math.PI * 0.9);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = TEAM_COLOR[team];
+        ctx.globalAlpha = 0.5 * fade;
+        ctx.setLineDash([4, 4]);
+        ctx.strokeRect(cx - CELL / 2 + 3, cy - CELL / 2 + 3, CELL - 6, CELL - 6);
+        ctx.setLineDash([]);
+        ctx.globalAlpha = 1;
+      }
+    }
+    // 聖域
+    const morning = p.phase === 'morning' && haloTeams.length > 0;
+    if (morning) {
+      board(`rgba(255,236,170,${0.16 * fade})`);
+      for (let y = 0; y < BOARD_N; y++) for (let x = 0; x < BOARD_N; x++) {
+        if (!isEdgeCell(x, y)) continue;
+        const open = haloTeams.filter((team) => b.sanctuaryAt(team, x, y));
+        if (!open.length) continue;
+        const [cx, cy] = cellCenter(x, y);
+        const pulse = 0.5 + 0.5 * Math.sin(t * 3 + x + y);
+        ctx.globalAlpha = fade;
+        const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, CELL * 0.5);
+        g.addColorStop(0, `rgba(255,250,210,${0.55 + 0.2 * pulse})`);
+        g.addColorStop(1, 'rgba(255,200,60,0.08)');
+        ctx.fillStyle = g;
+        ctx.fillRect(cx - CELL / 2 + 1, cy - CELL / 2 + 1, CELL - 2, CELL - 2);
+        ctx.strokeStyle = open.length === 1 ? TEAM_COLOR[open[0]] : SUN_COLOR;
+        ctx.globalAlpha = 0.6 * fade;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(cx - CELL / 2 + 3, cy - CELL / 2 + 3, CELL - 6, CELL - 6);
+        ctx.globalAlpha = 1;
+      }
+    }
+    ctx.restore();
+  }
+
   render(ctx: CanvasRenderingContext2D, t: number) {
     drawBoard(ctx, {});
     const b = this.battle;
     const size = 60;
 
     this.fx = this.fx.filter((f) => t < this.fxEnd(f));
+    this.drawPhase(ctx, t);
     this.drawFx(ctx, t, 'under');
 
     // 【無縫の稲妻】溜め中の予告（範囲が点滅し、放つ直前ほど速く濃くなる）
@@ -1023,6 +1191,21 @@ export class BattleView {
           ctx.fillStyle = '#e8b93c';
           ctx.fillRect(bx, by + 8, bw * promotionProgress(promo, u, b.units, b.rule), 2);
         }
+      }
+      ctx.restore();
+    }
+
+    // 【陽光】マウスを乗せた白のキングの8方向の線
+    const sunHov = this.hoverUid !== null ? b.units.find((u) => u.uid === this.hoverUid && u.alive && u.sunshine) : undefined;
+    if (sunHov) {
+      ctx.save();
+      for (let y = 0; y < BOARD_N; y++) for (let x = 0; x < BOARD_N; x++) {
+        if (!onSunLine(sunHov.x, sunHov.y, x, y)) continue;
+        const [qx, qy] = cellCenter(x, y);
+        const a = b.at(x, y);
+        const lit = a && a.team === sunHov.team && isCounted(a);
+        ctx.fillStyle = lit ? 'rgba(255,215,94,0.32)' : 'rgba(255,215,94,0.12)';
+        ctx.fillRect(qx - CELL / 2 + 1, qy - CELL / 2 + 1, CELL - 2, CELL - 2);
       }
       ctx.restore();
     }

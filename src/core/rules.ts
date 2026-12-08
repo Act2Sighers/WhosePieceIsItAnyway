@@ -4,6 +4,7 @@ import type { Action, Team, Unit, Via } from './types';
 
 export interface BoardLike {
   at(x: number, y: number): Unit | null;
+  readonly units: readonly Unit[];
 }
 
 /** 左チームは +x、右チームは -x が前方 */
@@ -237,7 +238,49 @@ export function attackMultiplier(board: BoardLike, u: Unit, x = u.x, y = u.y): n
   if (u.master?.alive && u.master.team === u.team) m *= 1 + RICH.cogAtk;
   if (u.cogs) m *= 1 + RICH.masterAtkPerCog * liveCogs(u);
   if (u.chatty) m *= chattyFactor(board, u, x, y);
+  if (u.lunar) m *= lunarFactor(board.units, u);
   return m;
+}
+
+// ---------------- 黒・白のキング ----------------
+
+/** 駒の数の差（敵 − 味方。どちらも王駒を含む） */
+export function countDeficit(units: readonly Unit[], team: Team): number {
+  let d = 0;
+  for (const a of units) if (isCounted(a)) d += a.team === team ? -1 : 1;
+  return d;
+}
+
+/** 【月光】攻撃力・行動ゲージの倍率（負けているほど極端に上がり、勝っているほど下がる） */
+export function lunarFactor(units: readonly Unit[], u: Unit): number {
+  if (!u.lunar) return 1;
+  const d = countDeficit(units, u.team);
+  if (d > 0) return Math.min(RICH.lunarCap, Math.pow(RICH.lunarGrowth, d));
+  return Math.max(RICH.lunarFloor, 1 + RICH.lunarPerLead * d);
+}
+
+/** 【陽光】(sx,sy) から見て8方向の線上（盤の端まで、途中の駒は無視）に (x,y) があるか */
+export function onSunLine(sx: number, sy: number, x: number, y: number): boolean {
+  const dx = x - sx, dy = y - sy;
+  if (!dx && !dy) return false;
+  return dx === 0 || dy === 0 || Math.abs(dx) === Math.abs(dy);
+}
+
+/**
+ * 【夜の足音】【朝の眼差し】時刻 t の区間。開始から phaseLength 秒ごとに区切り、
+ * 0番目（開始直後）は何も来ず、奇数番目が夜、2以上の偶数番目が朝。
+ */
+export function dayPhase(t: number): { phase: 'none' | 'night' | 'morning'; index: number; left: number } {
+  const L = RICH.phaseLength;
+  const index = Math.floor(t / L);
+  const left = (index + 1) * L - t;
+  if (index === 0) return { phase: 'none', index, left };
+  return { phase: index % 2 === 1 ? 'night' : 'morning', index, left };
+}
+
+/** 盤の外周（角・辺）のマスか（【朝の眼差し】の聖域） */
+export function isEdgeCell(x: number, y: number): boolean {
+  return x === 0 || y === 0 || x === BOARD_SIZE - 1 || y === BOARD_SIZE - 1;
 }
 
 /** 【無縫の稲妻】(x,y) から dir の向きへ放つ稲妻の範囲（自身のマスは除く） */

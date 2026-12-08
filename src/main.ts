@@ -3,8 +3,8 @@ import { PRESETS, makePreset, migrateSetup, validateSetup, type PresetId } from 
 import { MAX_NON_KING, NATIVE_KING_IDS, PALETTE_GROUPS, PIECES, ROYAL_HP_BONUS, slideMultiplier, type PieceId } from './core/pieces';
 import { Rng, randomSeed } from './core/rng';
 import type { RuleSet, Team, TeamSetup } from './core/types';
-import { awakeningOf, promotionOf, promotionProgress } from './core/abilities';
-import { alliesAdjacent, attackMultiplier, chattyFactor, liveCogs } from './core/rules';
+import { RICH, awakeningOf, promotionOf, promotionProgress } from './core/abilities';
+import { alliesAdjacent, attackMultiplier, chattyFactor, countDeficit, dayPhase, isCounted, liveCogs, lunarFactor, onSunLine, royalTrait } from './core/rules';
 import { BattleView, type LogEntry } from './ui/battleView';
 import { CANVAS_PX, CELL, PAD, drawCrown, drawPiece, hpColor, setupCanvas } from './ui/draw';
 import { Editor, drawMoveDiagram, type Tool } from './ui/editor';
@@ -276,6 +276,15 @@ function abilityLine(u: import('./core/types').Unit): string {
   if (u.cogs) s += `<br>【手管】主人：歯車 ${liveCogs(u)} 体（攻撃力 ×${attackMultiplier(battle, u).toFixed(2)}）${u.dolled ? '・回復中' : ''}`;
   if (u.master?.alive && u.master.team === u.team) s += `<br>【手管】${PIECES[u.master.kind].name} の歯車${u.master.dolled ? '・回復中' : ''}`;
   if (u.chatty) s += `<br>【お喋り】隣の味方 ${alliesAdjacent(battle, u, u.x, u.y)} 体：攻撃力・行動ゲージ ×${chattyFactor(battle, u).toFixed(2)}`;
+  if (u.lunar) s += `<br>【月光】駒の数の差 ${countDeficit(battle.units, u.team) > 0 ? '劣勢' : countDeficit(battle.units, u.team) < 0 ? '優勢' : '互角'}（${Math.abs(countDeficit(battle.units, u.team))}）：攻撃力・行動ゲージ ×${lunarFactor(battle.units, u).toFixed(2)}`;
+  if (u.sunshine) {
+    const lit = battle.units.filter((a) => a !== u && a.team === u.team && isCounted(a) && onSunLine(u.x, u.y, a.x, a.y)).length;
+    s += `<br>【陽光】線上の味方 ${lit} 体が待機で回復できる`;
+  } else if (u.hp < u.maxHp && battle.sunFor(u)) s += '<br>【陽光】待機すると回復する';
+  if (royalTrait(u).nocturne) {
+    s += `<br>【夜の足音】暗闇 ${battle.darkCells(u.team).length} マス・ダメージ ${battle.darknessDamage()}`;
+  }
+  if (royalTrait(u).halo) s += `<br>【朝の眼差し】聖域 残り ${32 - battle.sanctSpent[u.team].size} マス`;
   if (u.channel) s += `<br>【無縫の稲妻】放つまで ${Math.max(0, u.channel.fireAt - battle.time).toFixed(1)} 秒`;
   if (u.guarding?.alive) s += `<br>【献身】${PIECES[u.guarding.kind].name} の受けるダメージを肩代わり中`;
   if (u.guardedBy?.alive) s += `<br>【献身】${PIECES[u.guardedBy.kind].name} に守られている`;
@@ -382,7 +391,22 @@ function renderRosters() {
     });
   });
   const st = $<HTMLElement>('#status');
-  st.textContent = `${battle.time.toFixed(1)}秒　残り 左${battle.alive(0).length}／右${battle.alive(1).length}`;
+  st.textContent = `${battle.time.toFixed(1)}秒　残り 左${battle.alive(0).length}／右${battle.alive(1).length}${phaseText(battle)}`;
+}
+
+/** 【夜の足音】【朝の眼差し】朝・夜の状態（どちらの持ち主もいなければ空） */
+function phaseText(b: Battle): string {
+  if (b.rule !== 'rich') return '';
+  const kings = [b.king(0), b.king(1)].filter((k) => k?.alive);
+  const night = kings.some((k) => royalTrait(k!).nocturne), morning = kings.some((k) => royalTrait(k!).halo);
+  if (!night && !morning) return '';
+  const p = dayPhase(b.time);
+  if (p.phase === 'night' && night) return `　🌙 夜（残り ${p.left.toFixed(1)} 秒）`;
+  if (p.phase === 'morning' && morning) return `　☀ 朝（残り ${p.left.toFixed(1)} 秒）`;
+  // 次に来るのが持ち主のいない区間なら、その次まで数える
+  const nextIsNight = p.index % 2 === 0;
+  const wait = p.left + (nextIsNight ? (night ? 0 : RICH.phaseLength) : (morning ? 0 : RICH.phaseLength));
+  return `　${(nextIsNight && night) || (!nextIsNight && !morning) ? '夜' : '朝'}まで ${wait.toFixed(1)} 秒`;
 }
 
 // ---------------- メインループ ----------------

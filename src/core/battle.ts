@@ -4,7 +4,7 @@ import {
 } from './pieces';
 import { Rng } from './rng';
 import {
-  KNIGHT_JUMPS, attackMultiplier, canAct, chattyFactor, defOf, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
+  KNIGHT_JUMPS, attackMultiplier, canAct, chattyFactor, dayPhase, defOf, isEdgeCell, lunarFactor, onSunLine, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
   lightningCells, liveCogs, royalTrait, slideDamage,
   type BoardLike,
 } from './rules';
@@ -42,6 +42,15 @@ export class Battle implements BoardLike {
   private healClock = 0;
   /** チームごとの被ダメージ合計（【鏡の使命】） */
   readonly teamDamage: [number, number] = [0, 0];
+  /** 【夜の足音】これまでに駒が倒れたマス（y*9+x）と、倒れた駒の総数（試合開始から常に記録する） */
+  readonly fallCells = new Set<number>();
+  fallCount = 0;
+  /** 【夜の足音】暗闇でダメージを与え終えたマス（暗闇の持ち主のチームごと） */
+  readonly darkSpent: [Set<number>, Set<number>] = [new Set(), new Set()];
+  /** 【朝の眼差し】聖域で回復し終えたマス（チームごと） */
+  readonly sanctSpent: [Set<number>, Set<number>] = [new Set(), new Set()];
+  /** 【朝の眼差し】駒が最後に聖域で回復した朝の番号 */
+  private sanctUsed = new Map<number, number>();
   /** イベントを記録するか（大量シミュレーション時は false） */
   recordEvents = true;
 
@@ -127,6 +136,7 @@ export class Battle implements BoardLike {
       }
     }
     if (u.chatty) r *= chattyFactor(this, u);
+    if (u.lunar) r *= lunarFactor(this.units, u);
     return r;
   }
 
@@ -164,6 +174,7 @@ export class Battle implements BoardLike {
         let r = haste[u.team];
         if (remains.some((h) => h.team !== u.team && cheb(h.x, h.y, u.x, u.y) <= RICH.remainsRadius)) r *= RICH.remainsSlow;
         if (u.chatty) r *= chattyFactor(this, u);
+        if (u.lunar) r *= lunarFactor(this.units, u);
         u.cd -= dt * r;
         if (u.cd <= 0) ready.push(u);
       }
@@ -237,6 +248,7 @@ export class Battle implements BoardLike {
       u.stats.waits++;
       this.emit({ type: 'wait', uid: u.uid, time: this.time });
       this.setCooldown(u, def.interval * WAIT_FACTOR);
+      if (this.rule === 'rich') this.bask(u, def.interval * WAIT_FACTOR);
       return;
     }
 
@@ -258,7 +270,7 @@ export class Battle implements BoardLike {
       this.emit({ type: 'move', uid: u.uid, fx, fy, tx: a.x, ty: a.y, time: this.time, slide: a.slide, via: a.via });
       this.setCooldown(u, def.interval + (a.slide ? STIFF_PER_SQUARE * a.dist : 0));
       this.growFruit(u, fx, fy);
-      this.stepOnVein(u);
+      this.landOn(u);
       if (this.result) return;
       // 【氷雨】【鎌鼬】
       if (u.technique === 'hail') this.sweep(u, 'hail', hailCells(fx, fy, a.x, a.y), RICH.hailDamage);
@@ -313,8 +325,8 @@ export class Battle implements BoardLike {
       if (this.result || !u.alive) return;
     }
     if (a.mode === 'slide' && a.dist > 0) {
-      // 突進の終点が水脈なら、攻撃の後で踏む
-      this.stepOnVein(u);
+      // 突進の終点が水脈・暗闇・聖域なら、攻撃の後で踏む
+      this.landOn(u);
       if (this.result) return;
       this.tryPromote(u);
     }
@@ -333,8 +345,8 @@ export class Battle implements BoardLike {
     this.moveUnit(t, x, y);
     t.hasMoved = moved;
     this.emit({ type: 'push', uid: t.uid, by: by.uid, fx, fy, tx: x, ty: y, time: this.time });
-    // 押し出された先が水脈なら踏む
-    this.stepOnVein(t);
+    // 押し出された先が水脈・暗闇なら踏む
+    this.landOn(t);
   }
 
   /** 【跳弾】(hx,hy) から桂馬跳びの位置にいる敵からランダムに1体へ、本体の一部のダメージ */
@@ -397,6 +409,107 @@ export class Battle implements BoardLike {
       this.tiles.push({ id, kind: 'vein', team: u.team, x, y, until, src: u });
       this.emit({ type: 'vein', id, x, y, team: u.team, time: this.time });
     }
+  }
+
+  /** 駒が移動・突進・押し出しでマスに入った：水脈・暗闇・聖域 */
+  private landOn(u: Unit) {
+    this.stepOnVein(u);
+    if (this.result || this.rule !== 'rich') return;
+    this.stepInDark(u);
+    if (this.result) return;
+    this.stepInSanctuary(u);
+  }
+
+  // ---------------- 黒・白のキング ----------------
+
+  /** 【夜の足音】今が夜なら、team の駒を傷つける暗闇の持ち主（相手の王駒） */
+  nightOwner(team: Team, t = this.time): Unit | null {
+    if (this.rule !== 'rich' || dayPhase(t).phase !== 'night') return null;
+    const k = this.king(team === 0 ? 1 : 0);
+    return k && k.alive && royalTrait(k).nocturne ? k : null;
+  }
+
+  /** 【夜の足音】暗闇の持ち主 owner にとって、まだ暗闇になるマス（夜かどうかは問わない） */
+  darkCells(owner: Team): number[] {
+    const spent = this.darkSpent[owner];
+    return [...this.fallCells].filter((i) => !spent.has(i));
+  }
+
+  /** 【夜の足音】暗闇のダメージ（倒れた駒の総数に比例） */
+  darknessDamage(): number {
+    return Math.max(1, Math.round(this.fallCount * RICH.darknessPerFall));
+  }
+
+  /** 【朝の眼差し】今が朝なら、team の駒を回復する聖域の持ち主（自軍の王駒） */
+  morningOwner(team: Team, t = this.time): Unit | null {
+    if (this.rule !== 'rich' || dayPhase(t).phase !== 'morning') return null;
+    const k = this.king(team);
+    return k && k.alive && royalTrait(k).halo ? k : null;
+  }
+
+  /** 【朝の眼差し】team にとって (x,y) がまだ聖域になるマスか（朝かどうかは問わない） */
+  sanctuaryAt(team: Team, x: number, y: number): boolean {
+    return isEdgeCell(x, y) && !this.sanctSpent[team].has(y * BOARD_SIZE + x);
+  }
+
+  /** 【朝の眼差し】u が今の朝のうちに、まだ聖域で回復していないか */
+  sanctuaryFresh(u: Unit): boolean {
+    return this.sanctUsed.get(u.uid) !== dayPhase(this.time).index;
+  }
+
+  /** 【夜の足音】駒が倒れたマスを記録する */
+  private recordFall(x: number, y: number) {
+    this.fallCells.add(y * BOARD_SIZE + x);
+    this.fallCount++;
+  }
+
+  /** 【夜の足音】夜に暗闇へ入った敵がダメージを受ける */
+  private stepInDark(u: Unit) {
+    if (!u.alive || !isTargetable(u)) return;
+    const k = this.nightOwner(u.team);
+    if (!k) return;
+    const i = u.y * BOARD_SIZE + u.x;
+    if (!this.fallCells.has(i) || this.darkSpent[k.team].has(i)) return;
+    this.darkSpent[k.team].add(i);
+    const raw = this.darknessDamage();
+    const dmg = this.armorCut(u, raw);
+    this.emit({ type: 'darkness', uid: k.uid, target: u.uid, x: u.x, y: u.y, dmg, time: this.time, armored: dmg !== raw || undefined, guard: this.guardOf(u)?.uid });
+    this.damage(k, u, dmg);
+  }
+
+  /** 【朝の眼差し】朝に聖域へ入った（HPが減っている）味方が回復する */
+  private stepInSanctuary(u: Unit) {
+    if (!u.alive || !isCounted(u) || u.hp >= u.maxHp) return;
+    const k = this.morningOwner(u.team);
+    if (!k || !this.sanctuaryAt(u.team, u.x, u.y) || !this.sanctuaryFresh(u)) return;
+    const amount = this.heal(u, u.maxHp * RICH.sanctuaryHeal);
+    if (amount <= 0) return;
+    this.sanctSpent[u.team].add(u.y * BOARD_SIZE + u.x);
+    this.sanctUsed.set(u.uid, dayPhase(this.time).index);
+    k.stats.healDone += amount;
+    this.emit({ type: 'sanctuary', uid: k.uid, target: u.uid, x: u.x, y: u.y, amount, time: this.time });
+  }
+
+  /** 【陽光】u に陽光を届ける味方（8方向の線上にいる白のキング。いなければ null） */
+  sunFor(u: Unit): Unit | null {
+    if (this.rule !== 'rich') return null;
+    return this.units.find((s) => s !== u && s.sunshine && s.team === u.team && isCounted(s) && onSunLine(s.x, s.y, u.x, u.y)) ?? null;
+  }
+
+  /** 【陽光】secs 秒待機した u が回復し、持ち主も少し回復する */
+  private bask(u: Unit, secs: number) {
+    if (!isCounted(u) || u.hp >= u.maxHp) return;
+    const s = this.sunFor(u);
+    if (!s) return;
+    const amount = this.heal(u, u.maxHp * RICH.sunshineRate * secs);
+    if (amount <= 0) return;
+    s.stats.healDone += amount;
+    const bank = s.sunshine!;
+    bank.bank += amount * RICH.sunshineShare;
+    const whole = Math.floor(bank.bank);
+    bank.bank -= whole;
+    const self = whole > 0 ? this.heal(s, whole) : 0;
+    this.emit({ type: 'sunshine', uid: s.uid, target: u.uid, amount, self, time: this.time });
   }
 
   /** 敵の水脈があるマスで止まった駒がダメージを受ける */
@@ -515,10 +628,14 @@ export class Battle implements BoardLike {
   /** t が倒れる。王位覚醒で倒れなかったり【調略】で寝返ったりすることもある */
   private kill(t: Unit, by: Unit) {
     t.hp = 0;
-    // 王駒が倒れたときに発動する王位覚醒
+    const fx = t.x, fy = t.y;
+    // 王駒が倒れたときに発動する王位覚醒（倒れたことには変わりないので、倒れたマスは記録する）
     if (t.isKing && !t.awakenUsed) {
       const aw = awakeningOf(this.rule, t.stats.originalKind);
-      if (aw?.trigger === 'death' && this.deathAwakening(t, aw, by)) return;
+      if (aw?.trigger === 'death' && this.deathAwakening(t, aw, by)) {
+        this.recordFall(fx, fy);
+        return;
+      }
     }
     // 味方を巻き込んだ場合（【無縫の稲妻】）は撃破数に数えない
     if (by.team !== t.team) by.stats.kills++;
@@ -535,6 +652,7 @@ export class Battle implements BoardLike {
     t.alive = false;
     t.diedAt = this.time;
     this.grid[t.y * BOARD_SIZE + t.x] = null;
+    this.recordFall(fx, fy);
     this.emit({ type: 'death', uid: t.uid, by: by.uid, time: this.time });
     if (t.isKing) {
       this.finish(foe, `チェックメイト：王駒（${defOf(t).name}）撃破`);
@@ -799,6 +917,14 @@ export class Battle implements BoardLike {
         u.chatty = true;
         text = '隣の味方の数で強さが変わるようになった';
         break;
+      case 'lunarlight':
+        u.lunar = true;
+        text = '劣勢なほど強く、優勢なほど弱くなった';
+        break;
+      case 'sunshine':
+        u.sunshine = { bank: 0 };
+        text = '8方向の線上の味方が待機で回復できるようになった';
+        break;
     }
     this.emit({ type: 'ability', uid: u.uid, name: p.name, royal: false, text, time: this.time });
   }
@@ -885,6 +1011,12 @@ export class Battle implements BoardLike {
     if (aw.id === 'dolled') {
       u.awakenUsed = true;
       this.dolledDivine(u, aw.name);
+      return;
+    }
+    if (aw.id === 'nocturne' || aw.id === 'halo') {
+      u.awakenUsed = true;
+      u.royal = { ...u.royal, ...(aw.id === 'nocturne' ? { nocturne: true } : { halo: true }) };
+      this.announce(u, aw.name, aw.id === 'nocturne' ? '盤上に夜が訪れるようになった' : '盤上に朝が訪れるようになった');
       return;
     }
     if (aw.id === 'goodBoy') {

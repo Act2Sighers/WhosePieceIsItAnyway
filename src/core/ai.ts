@@ -1,13 +1,13 @@
 // 全駒共通の行動AI。
 // 取りうる行動をすべて列挙し、「得られるもの − 危険」を点数化して最も高い行動を選ぶ。
-import { BOARD_SIZE, PIECES, ROYAL_VALUE, STIFF_PER_SQUARE, type PieceDef } from './pieces';
+import { BOARD_SIZE, PIECES, ROYAL_VALUE, STIFF_PER_SQUARE, WAIT_FACTOR, type PieceDef } from './pieces';
 import {
   KNIGHT_JUMPS, ORTHO4, attackMultiplier, canAct, canBeHealed, cannonTargets, chattyFactor, defOf, lightningCells, forwardSign, galeCells, galeDamage, generateActions, hailCells, inBounds,
-  isCounted, isTargetable, royalTrait, slideDamage, slideLine, toWorld, type BoardLike,
+  isCounted, isTargetable, onSunLine, royalTrait, slideDamage, slideLine, toWorld, type BoardLike,
 } from './rules';
 import { RICH, devotionTarget, inPromotionZone, promotionGain, promotionOf } from './abilities';
 import type { Rng } from './rng';
-import type { Action, RuleSet, Tile, Unit } from './types';
+import type { Action, RuleSet, Team, Tile, Unit } from './types';
 
 export interface AiContext extends BoardLike {
   readonly units: Unit[];
@@ -15,6 +15,13 @@ export interface AiContext extends BoardLike {
   readonly rng: Rng;
   readonly rule: RuleSet;
   readonly tiles: readonly Tile[];
+  /** 【夜の足音】【朝の眼差し】【陽光】 */
+  nightOwner(team: Team): Unit | null;
+  darkCells(owner: Team): number[];
+  darknessDamage(): number;
+  morningOwner(team: Team): Unit | null;
+  sanctuaryAt(team: Team, x: number, y: number): boolean;
+  sanctuaryFresh(u: Unit): boolean;
 }
 
 export const AI = {
@@ -64,6 +71,12 @@ export const AI = {
   devotionPull: 1.2,
   /** 【お喋り】倍率が 1.0 上がることの価値 */
   chattyValue: 25,
+  /** 【朝の眼差し】聖域で回復することの価値（回復の価値に対する倍率） */
+  sanctuary: 1,
+  /** 【陽光】待機で回復することの価値（回復の価値に対する倍率） */
+  sunshineWait: 1,
+  /** 【陽光】傷ついた駒が陽光の届くマスへ移る重み（失ったHPの割合に掛ける） */
+  sunshineLine: 3,
   /** 行動選択のゆらぎ */
   noise: 1.5,
   /** この時間を過ぎると徐々に攻撃的になる */
@@ -179,6 +192,13 @@ function threatMap(ctx: AiContext, mover: Unit): Float32Array {
   for (const q of ctx.units) {
     if (!q.channel || !q.alive || q === mover) continue;
     for (const [x, y] of lightningCells(q.x, q.y, q.channel.dir, RICH.unleashWidth)) map[idx(x, y)] += RICH.unleashDamage;
+  }
+  // 【夜の足音】夜の暗闇（入ったときだけ傷つくので、今いるマスは除く）
+  const night = ctx.rule === 'rich' ? ctx.nightOwner(mover.team) : null;
+  if (night) {
+    const d = ctx.darknessDamage();
+    const here = idx(mover.x, mover.y);
+    for (const i of ctx.darkCells(night.team)) if (i !== here) map[i] += d;
   }
   return map;
 }
@@ -321,6 +341,17 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
   const helpless = fwdOnly && (!Number.isFinite(curNear) || (hereThreat > 0 && bestOpportunity(ctx, u, u.x, u.y) === 0));
   const delta = (a: number, b: number) => (a === b ? 0 : Math.max(-AI.approachCap, Math.min(AI.approachCap, a - b)));
   const chattyNow = u.chatty ? chattyFactor(ctx, u) : 1;
+  // 【朝の眼差し】朝に傷ついた駒が聖域へ入る価値
+  const wounded = u.hp < u.maxHp && ctx.rule === 'rich';
+  const sanctuaryGain = wounded && ctx.morningOwner(u.team) && ctx.sanctuaryFresh(u)
+    ? healValue(u, u.maxHp * RICH.sanctuaryHeal) : 0;
+  const sanctuaryBonus = (x: number, y: number) =>
+    sanctuaryGain && (x !== u.x || y !== u.y) && ctx.sanctuaryAt(u.team, x, y) ? sanctuaryGain * AI.sanctuary : 0;
+  // 【陽光】傷ついた駒は陽光の届くマスを好み、そこで待機して回復する
+  const suns = wounded ? ctx.units.filter((h) => h !== u && h.sunshine && h.team === u.team && isCounted(h)) : [];
+  const sunLit = (x: number, y: number) => suns.some((h) => onSunLine(h.x, h.y, x, y));
+  const sunNow = sunLit(u.x, u.y);
+  const missing = 1 - u.hp / u.maxHp;
 
   // 【献身】の対象
   const devotee = promo?.trigger === 'adjacent' ? devotionTarget(ctx.rule, u, ctx.units) : null;
@@ -346,6 +377,8 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
     if (isKing) s += alliesAround(x, y) * AI.kingHuddle;
     // 【お喋り】味方に囲まれたマスに居座る
     if (u.chatty) s += (chattyFactor(ctx, u, x, y) - chattyNow) * AI.chattyValue;
+    s += sanctuaryBonus(x, y);
+    if (wounded && sunLit(x, y) !== sunNow) s += (sunNow ? -1 : 1) * missing * AI.sunshineLine;
     const promotes = promotesBy(x, y);
     if (promotes) s += promoGain * AI.promote;
     else if (devotee) s += delta(cheb(u.x, u.y, devotee.x, devotee.y), cheb(x, y, devotee.x, devotee.y)) * AI.devotionPull;
@@ -368,6 +401,7 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
       // 前にしか進めない駒が攻撃を受けながら立ち止まるのは避ける
       if (helpless) s -= hereDanger * AI.stuckUnderFire;
       s += bestOpportunity(ctx, u, u.x, u.y) * AI.opportunity * 0.5;
+      if (sunNow) s += healValue(u, u.maxHp * RICH.sunshineRate * def.interval * WAIT_FACTOR) * AI.sunshineWait;
     } else if (a.kind === 'move') {
       s = positional(a.x, a.y, a.slide ? STIFF_PER_SQUARE * a.dist : 0);
       // 【氷雨】【鎌鼬】移動で巻き込む敵
@@ -412,6 +446,7 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
       s -= stiff * AI.stiffCost * 0.5;
       s += 2; // 攻撃そのものを少し好む
       if (a.mode === 'slide' && a.dist > 0 && promotesBy(a.endX, a.endY)) s += promoGain * AI.promote;
+      if (a.mode === 'slide' && a.dist > 0) s += sanctuaryBonus(a.endX, a.endY);
     }
     s += ctx.rng.next() * AI.noise;
     if (s > bestScore) {

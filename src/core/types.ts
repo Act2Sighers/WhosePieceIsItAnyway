@@ -69,6 +69,10 @@ export interface Unit {
     passAllies?: boolean;
     /** 【果樹の宴】移動すると元いたマスに実りが生える */
     fruit?: boolean;
+    /** 【夜の足音】夜の間、駒が倒れたマスが「暗闇」になる */
+    nocturne?: boolean;
+    /** 【朝の眼差し】朝の間、盤の外周が「聖域」になる */
+    halo?: boolean;
   };
   /** 【献身】守っている駒（この駒が受けるダメージを代わりに受ける） */
   guarding?: Unit;
@@ -92,6 +96,10 @@ export interface Unit {
   chatty?: boolean;
   /** 【無縫の稲妻】溜め中：dir の向きに fireAt で放つ */
   channel?: { dir: [number, number]; fireAt: number };
+  /** 【月光】駒の数で負けているほど攻撃力と行動ゲージの速さが上がる（勝っているほど下がる） */
+  lunar?: boolean;
+  /** 【陽光】8方向の線上の味方が待機で回復できる。bank は持ち主の回復の端数 */
+  sunshine?: { bank: number };
   /** 【灯篭】攻撃の代わりに回復も選べる */
   canMend?: boolean;
   /** 実り：残りの回復回数と、次に回復する時刻 */
@@ -188,6 +196,12 @@ export type BattleEvent =
   | { type: 'charge'; uid: number; dir: [number, number]; fireAt: number; time: number }
   /** 【無縫の稲妻】放った（cells は稲妻の範囲） */
   | { type: 'lightning'; uid: number; dir: [number, number]; cells: [number, number][]; time: number }
+  /** 【夜の足音】暗闇を target が踏んだ（uid は黒のキング） */
+  | { type: 'darkness'; uid: number; target: number; x: number; y: number; dmg: number; time: number; armored?: boolean; guard?: number }
+  /** 【朝の眼差し】聖域を target が踏んだ（uid は白のキング） */
+  | { type: 'sanctuary'; uid: number; target: number; x: number; y: number; amount: number; time: number }
+  /** 【陽光】待機した target が回復し、持ち主 uid も self 回復した */
+  | { type: 'sunshine'; uid: number; target: number; amount: number; self: number; time: number }
   | { type: 'wait'; uid: number; time: number }
   | { type: 'end'; winner: Team | null; reason: string; time: number };
 
