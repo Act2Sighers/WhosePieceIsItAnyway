@@ -141,7 +141,7 @@ function standardPromotion(kind: PieceId): PromotionInfo | null {
 const RICH_PROMOTIONS: Partial<Record<PieceId, PromotionInfo>> = {
   FU: {
     id: 'longing', name: '憧れ', en: 'Longing', trigger: 'lastColumn',
-    desc: '相手陣営の最奥1列に到達すると、飛車・角行・銀将・金将・玉将・ナイト・ルーク・ビショップ・クイーン・キング・アシュヴァ・ガジャ・ラタ・マントリ・ラージャのいずれか（ランダム）になり、HPをそれなりに回復する。なった先の駒の成りは使えない（王位を持っている歩兵なら使える）。',
+    desc: '相手陣営の最奥1列に到達すると、飛車・角行・銀将・金将・玉将・ナイト・ルーク・ビショップ・クイーン・キング・アシュヴァ・ガジャ・ラタ・マントリ・ラージャのいずれか（ランダム）になり、HPをそれなりに回復する。なった先の駒の成りは使えない（王位を持っている歩兵なら使える。ただし【献身】は王位を持っている間は使えない）。',
   },
   BP: {
     id: 'promotion', name: '昇格', en: 'Promotion', trigger: 'lastColumn',
@@ -169,7 +169,7 @@ const RICH_PROMOTIONS: Partial<Record<PieceId, PromotionInfo>> = {
   },
   GI: {
     id: 'devotion', name: '献身', en: 'Devotion', trigger: 'adjacent',
-    desc: `味方の王駒（自身が王駒なら、自身以外で最も価値の高い味方）の隣に着くと、その駒と契約する。自身の最大HPとHPが ${RICH.devotionBonus} 増え、以後その駒が受けるダメージはすべて自身が代わりに受ける（自身のHPを超えた分は消える）。どちらかが倒れる・寝返るなどすると契約は切れ、別の銀将が改めて契約できる。他の銀将や契約済みの駒とは契約できない。`,
+    desc: `味方の王駒の隣に着くと、その駒と契約する（自身が王位を持っている間は使えない）。自身の最大HPとHPが ${RICH.devotionBonus} 増え、以後その駒が受けるダメージはすべて自身が代わりに受ける（自身のHPを超えた分は消える）。どちらかが倒れる・寝返るなどすると契約は切れ、別の銀将が改めて契約できる。王駒を守れる銀将は同時に1体だけ。`,
   },
   KI: {
     id: 'lamplight', name: '灯篭', en: 'Lamplight', trigger: 'ready',
@@ -281,23 +281,12 @@ export function promotionGain(rule: RuleSet, kind: PieceId): number {
   }
 }
 
-/** 【献身】を持つ（持っていた）駒か。他の【献身】持ちとは契約できない */
-export function isDevotee(rule: RuleSet, u: Unit): boolean {
-  return promotionOf(rule, u.stats.originalKind)?.id === 'devotion'
-    || (u.promoKind !== null && promotionOf(rule, u.promoKind)?.id === 'devotion');
-}
-
-/** 【献身】の対象（いなければ null） */
-export function devotionTarget(rule: RuleSet, u: Unit, units: readonly Unit[]): Unit | null {
-  const ok = (a: Unit) => a !== u && a.team === u.team && a.alive && a.bombAt === undefined && !a.guardedBy
-    && !PIECES[a.kind].immobile && !isDevotee(rule, a);
-  if (!u.isKing) {
-    const k = units.find((a) => a.team === u.team && a.isKing && a.alive);
-    return k && ok(k) ? k : null;
-  }
-  let best: Unit | null = null;
-  for (const a of units) if (ok(a) && (!best || PIECES[a.kind].value > PIECES[best.kind].value)) best = a;
-  return best;
+/** 【献身】の対象＝味方の王駒（いなければ null）。守る側の能力なので、自身が王位を持っている間は使えない */
+export function devotionTarget(_rule: RuleSet, u: Unit, units: readonly Unit[]): Unit | null {
+  if (u.isKing) return null;
+  const k = units.find((a) => a.team === u.team && a.isKing && a.alive);
+  const ok = !!k && k.bombAt === undefined && !k.guardedBy && !PIECES[k.kind].immobile;
+  return ok ? k : null;
 }
 
 /** 成りゲージの進み具合（0〜1） */

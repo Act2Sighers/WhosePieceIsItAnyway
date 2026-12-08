@@ -264,7 +264,9 @@ function abilityHtml(kind: PieceId): string {
 function abilityLine(u: import('./core/types').Unit): string {
   if (!battle || battle.rule !== 'rich' || PIECES[u.kind].uncounted || u.bombAt !== undefined) return '';
   const p = u.promoKind ? promotionOf('rich', u.promoKind) : null;
-  let s = `<br>成り：${p ? `【${p.name}】${Math.round(promotionProgress(p, u, battle.units, battle.rule) * 100)}%` : '使用済み／なし'}`;
+  let s = `<br>成り：${!p ? '使用済み／なし'
+    : p.id === 'devotion' && u.isKing ? `【${p.name}】王位を持っている間は使えない`
+    : `【${p.name}】${Math.round(promotionProgress(p, u, battle.units, battle.rule) * 100)}%`}`;
   if (u.isKing) {
     const a = awakeningOf('rich', u.stats.originalKind);
     s += `　王位覚醒：${a ? `【${a.name}】${u.awakenUsed ? '発動済み' : '未発動'}` : 'なし'}`;
