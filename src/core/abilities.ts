@@ -40,10 +40,10 @@ export interface AwakeningInfo {
   desc: string;
   /**
    * death：王駒の状態で倒れたとき／royal：王位を得たとき（試合開始時を含む）
-   * population：盤上の駒の総数が閾値以下／lowHp：自身の残りHPが閾値以下
+   * population：盤上の駒の総数が閾値以下／outnumbered：味方の駒の数が敵の駒の数より閾値以上少ない
    * teamDamage：味方全体の被ダメージ合計が閾値以上／wounded：傷ついた味方の割合が閾値以上
    */
-  trigger: 'death' | 'royal' | 'population' | 'lowHp' | 'teamDamage' | 'wounded';
+  trigger: 'death' | 'royal' | 'population' | 'outnumbered' | 'teamDamage' | 'wounded';
 }
 
 // ---------------- 数値（調整用） ----------------
@@ -80,7 +80,8 @@ export const RICH = {
   /** 【羽の王国】召喚する羽の民の数 */
   wingCount: 4,
   /** 【鬼神の一撃】発動する残りHPの割合と、対角線上の敵へのダメージ */
-  onslaughtHp: 0.5,
+  /** 【鬼神の一撃】味方の駒の数が敵の駒の数よりこれだけ以上少なくなると発動（どちらも王駒を含む） */
+  onslaughtDeficit: 3,
   onslaughtDamage: 80,
   /** 【献身】共有HPに上乗せする量 */
   devotionBonus: 60,
@@ -211,8 +212,8 @@ const RICH_AWAKENINGS: Partial<Record<PieceId, AwakeningInfo>> = {
     desc: `盤上の駒が合計 ${RICH.wingdomPopulation} 体以下になると発動。盤上のランダムな空きマスに、味方として「羽の民」を ${RICH.wingCount} 体召喚する。羽の民は最大HPがかなり低いが攻撃力は少し高く、1体ごとに「鷹」（前後左右へ突進）か「燕」（斜めへ突進）のどちらかになる。`,
   },
   KA: {
-    id: 'onslaught', name: '鬼神の一撃', en: "Ogre'sOnslaught", trigger: 'lowHp',
-    desc: `自身の残りHPが ${Math.round(RICH.onslaughtHp * 100)}% 以下になると発動。盤面の2本の対角線上（17マス）にいる敵全てに ${RICH.onslaughtDamage} ダメージを与える。`,
+    id: 'onslaught', name: '鬼神の一撃', en: "Ogre'sOnslaught", trigger: 'outnumbered',
+    desc: `味方の駒の数が敵の駒の数より ${RICH.onslaughtDeficit} 以上少なくなると発動（どちらも王駒を含む）。盤面の2本の対角線上（17マス）にいる敵全てに ${RICH.onslaughtDamage} ダメージを与える。`,
   },
   FU: {
     id: 'awakening', name: '目覚め', en: 'Awakening', trigger: 'death',

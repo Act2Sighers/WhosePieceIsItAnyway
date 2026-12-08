@@ -567,8 +567,10 @@ export class Battle implements BoardLike {
         u.awakenUsed = true;
         const n = this.summonWings(u);
         this.announce(u, aw.name, `羽の民を ${n} 体召喚した`);
-      } else if (aw.trigger === 'lowHp') {
-        if (u.hp > u.maxHp * RICH.onslaughtHp) continue;
+      } else if (aw.trigger === 'outnumbered') {
+        let diff = 0;
+        for (const a of this.units) if (isCounted(a)) diff += a.team === u.team ? -1 : 1;
+        if (diff < RICH.onslaughtDeficit) continue;
         u.awakenUsed = true;
         this.announce(u, aw.name, '盤面を十字に切り裂いた');
         this.onslaught(u);
