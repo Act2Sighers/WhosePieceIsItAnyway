@@ -1,4 +1,4 @@
-import { Battle, SIM_DT } from './core/battle';
+import { Battle, SIM_DT, TECHNIQUE_NAME } from './core/battle';
 import { PRESETS, makePreset, migrateSetup, validateSetup, type PresetId } from './core/formations';
 import { MAX_NON_KING, NATIVE_KING_IDS, PALETTE_GROUPS, PIECES, ROYAL_HP_BONUS, slideMultiplier, type PieceId } from './core/pieces';
 import { Rng, randomSeed } from './core/rng';
@@ -271,6 +271,7 @@ function abilityLine(u: import('./core/types').Unit): string {
     const a = awakeningOf('rich', u.stats.originalKind);
     s += `　王位覚醒：${a ? `【${a.name}】${u.awakenUsed ? '発動済み' : '未発動'}` : 'なし'}`;
   }
+  if (u.technique) s += `<br>技：${TECHNIQUE_NAME[u.technique]}`;
   if (u.guarding?.alive) s += `<br>【献身】${PIECES[u.guarding.kind].name} の受けるダメージを肩代わり中`;
   if (u.guardedBy?.alive) s += `<br>【献身】${PIECES[u.guardedBy.kind].name} に守られている`;
   if (u.armor && u.armor.count > 0 && battle.time < u.armor.until) {

@@ -1,7 +1,10 @@
 // 全駒共通の行動AI。
 // 取りうる行動をすべて列挙し、「得られるもの − 危険」を点数化して最も高い行動を選ぶ。
 import { BOARD_SIZE, PIECES, ROYAL_VALUE, STIFF_PER_SQUARE, type PieceDef } from './pieces';
-import { canAct, canBeHealed, defOf, forwardSign, generateActions, inBounds, isCounted, isTargetable, royalTrait, slideDamage, toWorld, type BoardLike } from './rules';
+import {
+  KNIGHT_JUMPS, ORTHO4, canAct, canBeHealed, cannonTargets, defOf, forwardSign, galeCells, galeDamage, generateActions, hailCells, inBounds,
+  isCounted, isTargetable, royalTrait, slideDamage, slideLine, toWorld, type BoardLike,
+} from './rules';
 import { RICH, devotionTarget, inPromotionZone, promotionGain, promotionOf } from './abilities';
 import type { Rng } from './rng';
 import type { Action, RuleSet, Tile, Unit } from './types';
@@ -103,42 +106,81 @@ function hasAnyMoveFrom(def: PieceDef, team: Unit['team'], x: number, y: number)
   });
 }
 
+/** 突進で i マス進んでから当てたときのダメージ（【壁蹴り】【圧倒】込み） */
+function slideHit(u: Unit, i: number, bounced: boolean): number {
+  let d = slideDamage(defOf(u), i);
+  if (bounced) d *= RICH.wallKickSlide;
+  if (u.technique === 'overwhelm' && i > 0) d *= 1 + RICH.overwhelmBonus;
+  return d;
+}
+
+/** 行動 a の攻撃で与えるダメージの見積もり */
+function attackDamage(u: Unit, a: Extract<Action, { kind: 'attack' }>): number {
+  if (a.mode === 'cannon') return RICH.cannonDamage;
+  if (a.mode === 'slide') return slideHit(u, a.dist, !!a.via);
+  return defOf(u).stepAtk;
+}
+
+/** 敵 e の脅威の重み（mover より先に動く敵ほど脅威） */
+const threatWeight = (e: Unit, mover: Unit) => (e.cd <= defOf(mover).interval ? 1 : 0.5);
+
+/** 敵 e が (ex,ey) にいるとき、次の行動で各マスに与えうるダメージを map に足す（mover と e 自身は障害物とみなさない） */
+function addThreat(ctx: AiContext, map: Float32Array, e: Unit, ex: number, ey: number, mover: Unit, w: number) {
+  const trait = royalTrait(e);
+  const def = defOf(e);
+  const blocked = (x: number, y: number) => {
+    const o = ctx.at(x, y);
+    return o !== null && o !== mover && o !== e;
+  };
+  for (const v of def.steps.concat(def.extraAttacks)) {
+    const [dx, dy] = toWorld(v, e.team);
+    const x = ex + dx, y = ey + dy;
+    if (inBounds(x, y)) map[idx(x, y)] += def.stepAtk * w;
+  }
+  for (const v of def.slides) {
+    const [dx, dy] = toWorld(v, e.team);
+    const { cells, bounce } = slideLine(ex, ey, dx, dy, e.technique === 'wallKick');
+    for (let i = 0; i < cells.length; i++) {
+      const [x, y] = cells[i];
+      map[idx(x, y)] += slideHit(e, i, bounce >= 0 && i >= bounce) * w;
+      if (blocked(x, y)) {
+        if (trait.passAllies && ctx.at(x, y)!.team === e.team) continue; // 【海峡渡り】味方は飛び越える
+        break;
+      }
+    }
+  }
+  // 【砲撃】上下左右の最も近い駒まで届く
+  if (e.technique === 'cannon') {
+    for (const [dx, dy] of ORTHO4) {
+      for (let x = ex + dx, y = ey + dy; inBounds(x, y); x += dx, y += dy) {
+        map[idx(x, y)] += RICH.cannonDamage * w;
+        if (blocked(x, y)) break;
+      }
+    }
+  }
+}
+
 /**
  * 敵（mover の敵）が次の行動で各マスに与えうるダメージの見積もり。
  * mover 自身は盤上から取り除いた状態で計算する（自分の元いたマスは空きとみなす）。
  */
 function threatMap(ctx: AiContext, mover: Unit): Float32Array {
   const map = new Float32Array(N * N);
-  const myNext = defOf(mover).interval;
-  const blocked = (x: number, y: number) => {
-    const o = ctx.at(x, y);
-    return o !== null && o !== mover;
-  };
   for (const e of ctx.units) {
     if (e.team === mover.team || !canAct(e)) continue;
-    const trait = royalTrait(e);
-    const def = defOf(e);
-    // 自分より先に動く敵ほど脅威
-    const w = e.cd <= myNext ? 1 : 0.5;
-    for (const v of def.steps.concat(def.extraAttacks)) {
-      const [dx, dy] = toWorld(v, e.team);
-      const x = e.x + dx, y = e.y + dy;
-      if (inBounds(x, y)) map[idx(x, y)] += def.stepAtk * w;
-    }
-    for (const v of def.slides) {
-      const [dx, dy] = toWorld(v, e.team);
-      for (let k = 1; ; k++) {
-        const x = e.x + dx * k, y = e.y + dy * k;
-        if (!inBounds(x, y)) break;
-        map[idx(x, y)] += slideDamage(def, k - 1) * w;
-        if (blocked(x, y)) {
-          if (trait.passAllies && ctx.at(x, y)!.team === e.team) continue; // 【海峡渡り】味方は飛び越える
-          break;
-        }
-      }
-    }
+    addThreat(ctx, map, e, e.x, e.y, mover, threatWeight(e, mover));
   }
   return map;
+}
+
+/** cells にいる、u が攻撃できる敵（skip は除く）。【跳弾】【鎌鼬】【氷雨】の見積もり用 */
+function foesAt(ctx: AiContext, u: Unit, cells: [number, number][], skip?: Unit): Unit[] {
+  const out: Unit[] = [];
+  for (const [x, y] of cells) {
+    const o = ctx.at(x, y);
+    if (o && o !== u && o !== skip && o.team !== u.team && isTargetable(o)) out.push(o);
+  }
+  return out;
 }
 
 /** u が (px,py) にいるとき、次の行動で得られる最大の攻撃価値 */
@@ -169,15 +211,18 @@ function bestOpportunity(ctx: AiContext, u: Unit, px: number, py: number): numbe
   }
   for (const v of def.slides) {
     const [dx, dy] = toWorld(v, u.team);
-    for (let k = 1; ; k++) {
-      const x = px + dx * k, y = py + dy * k;
-      if (!inBounds(x, y)) break;
-      const o = ctx.at(x, y);
+    const { cells, bounce } = slideLine(px, py, dx, dy, u.technique === 'wallKick');
+    for (let i = 0; i < cells.length; i++) {
+      const o = ctx.at(cells[i][0], cells[i][1]);
       if (!o || o === u) continue;
       if (o.team === u.team && passAllies) continue;
-      if (o.team !== u.team && isTargetable(o)) best = Math.max(best, attackValue(slideDamage(def, k - 1), o));
+      if (o.team !== u.team && isTargetable(o)) best = Math.max(best, attackValue(slideHit(u, i, bounce >= 0 && i >= bounce), o));
       break;
     }
+  }
+  // 【砲撃】
+  if (u.technique === 'cannon') {
+    for (const t of cannonTargets(ctx, u, px, py)) best = Math.max(best, attackValue(RICH.cannonDamage, t));
   }
   return best;
 }
@@ -311,15 +356,45 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
       s += bestOpportunity(ctx, u, u.x, u.y) * AI.opportunity * 0.5;
     } else if (a.kind === 'move') {
       s = positional(a.x, a.y, a.slide ? STIFF_PER_SQUARE * a.dist : 0);
+      // 【氷雨】【鎌鼬】移動で巻き込む敵
+      if (u.technique === 'hail') {
+        for (const e of foesAt(ctx, u, hailCells(u.x, u.y, a.x, a.y))) s += attackValue(RICH.hailDamage, e) * aggression;
+      } else if (u.technique === 'gale') {
+        const d = galeDamage(RICH.galeBase, a.slide ? a.dist : cheb(u.x, u.y, a.x, a.y));
+        for (const e of foesAt(ctx, u, galeCells(a.x, a.y))) s += attackValue(d, e) * aggression;
+      }
     } else if (a.kind === 'heal') {
       s = healValue(a.target, RICH.lamplightHeal) * aggression + 1;
       s -= dangerCost(hereThreat, body, selfValue, risk) * 0.5;
     } else {
-      const dmg = a.mode === 'slide' ? slideDamage(def, a.dist) : def.stepAtk;
+      const dmg = attackDamage(u, a);
       const stiff = a.mode === 'slide' ? STIFF_PER_SQUARE * a.dist : 0;
-      s = attackValue(dmg, a.target) * aggression;
+      const t = a.target;
+      s = attackValue(dmg, t) * aggression;
+      // 【跳弾】跳ね先の候補への価値の平均
+      if (u.technique === 'ricochet') {
+        const foes = foesAt(ctx, u, KNIGHT_JUMPS.map(([dx, dy]) => [t.x + dx, t.y + dy] as [number, number]), t);
+        if (foes.length) s += foes.reduce((acc, e) => acc + attackValue(dmg * RICH.ricochetRatio, e), 0) / foes.length * aggression;
+      }
+      // 【鎌鼬】突進攻撃の終点の周り
+      if (u.technique === 'gale' && a.mode === 'slide' && a.dist > 0) {
+        const d = galeDamage(RICH.galeBase, a.dist);
+        for (const e of foesAt(ctx, u, galeCells(a.endX, a.endY), t)) s += attackValue(d, e) * aggression;
+      }
       // 攻撃後の位置の危険（倒せる相手からの脅威は差し引かない簡易評価）
-      s -= dangerCost(threat[idx(a.endX, a.endY)] * (1 + stiff * 0.5), body, selfValue, risk);
+      let endThreat = threat[idx(a.endX, a.endY)];
+      // 【圧倒】押し出した相手からの脅威は、押し出した先から見積もり直す（隣にしか攻撃できない相手なら届かなくなる）
+      if (u.technique === 'overwhelm' && a.mode === 'slide' && a.dist > 0 && canAct(t) && !PIECES[t.kind].immobile) {
+        const px = t.x + Math.sign(t.x - a.endX), py = t.y + Math.sign(t.y - a.endY);
+        if (inBounds(px, py) && !ctx.at(px, py)) {
+          const w = threatWeight(t, u);
+          const before = new Float32Array(N * N), after = new Float32Array(N * N);
+          addThreat(ctx, before, t, t.x, t.y, u, w);
+          addThreat(ctx, after, t, px, py, u, w);
+          endThreat = Math.max(0, endThreat - before[idx(a.endX, a.endY)] + after[idx(a.endX, a.endY)]);
+        }
+      }
+      s -= dangerCost(endThreat * (1 + stiff * 0.5), body, selfValue, risk);
       s -= stiff * AI.stiffCost * 0.5;
       s += 2; // 攻撃そのものを少し好む
       if (a.mode === 'slide' && a.dist > 0 && promotesBy(a.endX, a.endY)) s += promoGain * AI.promote;

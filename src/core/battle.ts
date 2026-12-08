@@ -3,15 +3,23 @@ import {
   maxHpOf, type PieceId,
 } from './pieces';
 import { Rng } from './rng';
-import { canAct, defOf, forwardSign, isCounted, isTargetable, royalTrait, slideDamage, type BoardLike } from './rules';
+import {
+  KNIGHT_JUMPS, canAct, defOf, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable, royalTrait, slideDamage,
+  type BoardLike,
+} from './rules';
 import { chooseAction } from './ai';
 import {
   DEATH_ABILITY_KINDS, LONGING_POOL, PAWN_CLASS, RICH, awakeningOf, devotionTarget, inPromotionZone, longingLook, promotionOf,
   type AwakeningInfo,
 } from './abilities';
-import type { Action, BattleEvent, BattleResult, RuleSet, Team, TeamSetup, Tile, Unit } from './types';
+import type { Action, BattleEvent, BattleResult, RuleSet, Team, TeamSetup, Technique, Tile, Unit } from './types';
 
 export const SIM_DT = 1 / 60;
+
+/** 【開発】【発見】の技の名前 */
+export const TECHNIQUE_NAME: Record<Technique, string> = {
+  ricochet: '跳弾', overwhelm: '圧倒', wallKick: '壁蹴り', hail: '氷雨', cannon: '砲撃', gale: '鎌鼬',
+};
 
 const cheb = (ax: number, ay: number, bx: number, by: number) => Math.max(Math.abs(ax - bx), Math.abs(ay - by));
 
@@ -226,13 +234,17 @@ export class Battle implements BoardLike {
     if (a.kind === 'move') {
       const fx = u.x, fy = u.y;
       u.traveled += a.slide ? a.dist : cheb(fx, fy, a.x, a.y);
-      if (a.slide) this.leaveVeins(u, fx, fy, a.x, a.y, a.dist);
+      if (a.slide && !a.via) this.leaveVeins(u, fx, fy, a.x, a.y, a.dist);
       this.moveUnit(u, a.x, a.y);
-      this.emit({ type: 'move', uid: u.uid, fx, fy, tx: a.x, ty: a.y, time: this.time, slide: a.slide });
+      this.emit({ type: 'move', uid: u.uid, fx, fy, tx: a.x, ty: a.y, time: this.time, slide: a.slide, via: a.via });
       this.setCooldown(u, def.interval + (a.slide ? STIFF_PER_SQUARE * a.dist : 0));
       this.growFruit(u, fx, fy);
       this.stepOnVein(u);
       if (this.result) return;
+      // 【氷雨】【鎌鼬】
+      if (u.technique === 'hail') this.sweep(u, 'hail', hailCells(fx, fy, a.x, a.y), RICH.hailDamage);
+      else if (u.technique === 'gale') this.sweep(u, 'gale', galeCells(a.x, a.y), galeDamage(RICH.galeBase, a.slide ? a.dist : cheb(fx, fy, a.x, a.y)));
+      if (this.result || !u.alive) return;
       this.tryPromote(u);
       return;
     }
@@ -241,28 +253,105 @@ export class Battle implements BoardLike {
     const fx = u.x, fy = u.y;
     if (a.mode === 'slide' && a.dist > 0) {
       u.traveled += a.dist;
-      this.leaveVeins(u, fx, fy, a.endX, a.endY, a.dist);
+      if (!a.via) this.leaveVeins(u, fx, fy, a.endX, a.endY, a.dist);
       this.moveUnit(u, a.endX, a.endY);
     }
-    const base = a.mode === 'slide' ? slideDamage(def, a.dist) : def.stepAtk;
+    let base = a.mode === 'slide' ? slideDamage(def, a.dist) : a.mode === 'cannon' ? RICH.cannonDamage : def.stepAtk;
+    // 【壁蹴り】折り返した突進／【圧倒】1マス以上進んでからの突進
+    if (a.mode === 'slide' && a.via) base *= RICH.wallKickSlide;
+    const overwhelm = u.technique === 'overwhelm' && a.mode === 'slide' && a.dist > 0;
+    if (overwhelm) base *= 1 + RICH.overwhelmBonus;
     const t = a.target;
+    const tx = t.x, ty = t.y;
     let dmg = Math.max(1, Math.round(base * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
     // 【鏡の使命】装甲
     const raw = dmg;
     dmg = this.armorCut(t, dmg);
     const armored = dmg !== raw;
     this.emit({
-      type: 'attack', uid: u.uid, target: t.uid, fx, fy, ax: u.x, ay: u.y, tx: t.x, ty: t.y,
-      dmg, mode: a.mode, dist: a.dist, time: this.time, armored, guard: this.guardOf(t)?.uid,
+      type: 'attack', uid: u.uid, target: t.uid, fx, fy, ax: u.x, ay: u.y, tx, ty,
+      dmg, mode: a.mode, dist: a.dist, time: this.time, armored, guard: this.guardOf(t)?.uid, via: a.via,
+      overwhelm: overwhelm || undefined,
     });
     this.setCooldown(u, def.interval + (a.mode === 'slide' ? STIFF_PER_SQUARE * a.dist : 0));
     this.damage(u, t, dmg);
     if (this.result) return;
+    // 【圧倒】当たった駒を突進と同じ方向へ1マス押し出す
+    if (overwhelm) {
+      this.push(u, t, Math.sign(tx - u.x), Math.sign(ty - u.y));
+      if (this.result) return;
+    }
+    // 【跳弾】
+    if (u.technique === 'ricochet') {
+      this.ricochet(u, t, tx, ty, raw);
+      if (this.result) return;
+    }
+    // 【鎌鼬】突進攻撃で動いた場合も起きる
+    if (u.technique === 'gale' && a.mode === 'slide' && a.dist > 0) {
+      this.sweep(u, 'gale', galeCells(u.x, u.y).filter(([x, y]) => this.at(x, y) !== t), galeDamage(RICH.galeBase, a.dist));
+      if (this.result || !u.alive) return;
+    }
     if (a.mode === 'slide' && a.dist > 0) {
       // 突進の終点が水脈なら、攻撃の後で踏む
       this.stepOnVein(u);
       if (this.result) return;
       this.tryPromote(u);
+    }
+  }
+
+  // ---------------- 【開発】【発見】の技 ----------------
+
+  /** 【圧倒】by の突進が当たった t を (dx,dy) へ1マス押し出す（先に駒がいるか盤外なら押し出さない） */
+  private push(by: Unit, t: Unit, dx: number, dy: number) {
+    if (!t.alive || t.team === by.team || !isTargetable(t) || PIECES[t.kind].immobile) return;
+    const x = t.x + dx, y = t.y + dy;
+    if (!inBounds(x, y) || this.at(x, y)) return;
+    const fx = t.x, fy = t.y;
+    // 本人の移動ではないので、初回2マス前進などの扱いは変えない
+    const moved = t.hasMoved;
+    this.moveUnit(t, x, y);
+    t.hasMoved = moved;
+    this.emit({ type: 'push', uid: t.uid, by: by.uid, fx, fy, tx: x, ty: y, time: this.time });
+    // 押し出された先が水脈なら踏む
+    this.stepOnVein(t);
+  }
+
+  /** 【跳弾】(hx,hy) から桂馬跳びの位置にいる敵からランダムに1体へ、本体の一部のダメージ */
+  private ricochet(u: Unit, t: Unit, hx: number, hy: number, raw: number) {
+    const cells = KNIGHT_JUMPS.map(([dx, dy]) => [hx + dx, hy + dy] as [number, number]).filter(([x, y]) => inBounds(x, y));
+    const foes = cells.map(([x, y]) => this.at(x, y)).filter((e): e is Unit => !!e && e !== t && e.team !== u.team && isTargetable(e));
+    if (!foes.length) {
+      // 外れても、跳弾が起きたことが分かるように軌道だけ描く
+      const empty = cells.filter(([x, y]) => !this.at(x, y));
+      const free = empty.length ? empty : cells.filter(([x, y]) => !(x === u.x && y === u.y));
+      if (!free.length) return;
+      const [x, y] = this.rng.pick(free);
+      this.emit({ type: 'ricochet', uid: u.uid, fx: hx, fy: hy, tx: x, ty: y, time: this.time });
+      return;
+    }
+    const e = this.rng.pick(foes);
+    let dmg = Math.max(1, Math.round(raw * RICH.ricochetRatio));
+    const before = dmg;
+    dmg = this.armorCut(e, dmg);
+    this.emit({
+      type: 'ricochet', uid: u.uid, fx: hx, fy: hy, tx: e.x, ty: e.y, target: e.uid, dmg,
+      armored: dmg !== before || undefined, guard: this.guardOf(e)?.uid, time: this.time,
+    });
+    this.damage(u, e, dmg);
+  }
+
+  /** 【氷雨】【鎌鼬】cells にいる敵全てに base 前後のダメージ */
+  private sweep(u: Unit, tech: 'hail' | 'gale', cells: [number, number][], base: number) {
+    if (!cells.length) return;
+    this.emit({ type: 'sweep', uid: u.uid, tech, cells, time: this.time });
+    const foes = cells.map(([x, y]) => this.at(x, y)).filter((e): e is Unit => !!e && e.team !== u.team && isTargetable(e));
+    for (const e of foes) {
+      if (this.result) return;
+      if (!isTargetable(e) || e.team === u.team) continue;
+      let dmg = Math.max(1, Math.round(base * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
+      dmg = this.armorCut(e, dmg);
+      this.emit({ type: 'hurt', uid: u.uid, target: e.uid, dmg, time: this.time, guard: this.guardOf(e)?.uid });
+      this.damage(u, e, dmg);
     }
   }
 
@@ -475,6 +564,14 @@ export class Battle implements BoardLike {
       case 'longing':
         this.longing(u);
         break;
+      case 'exploit':
+      case 'explore': {
+        u.promoKind = null;
+        u.technique = p.technique;
+        u.stats.promotedAt = this.time;
+        this.emit({ type: 'ability', uid: u.uid, name: p.name, royal: false, text: `${TECHNIQUE_NAME[p.technique!]}を得た`, time: this.time });
+        break;
+      }
       case 'cultivate': {
         // 自身と王駒しか残っていないときに開拓すると王駒のみになるので、発動しない
         if (!this.units.some((a) => a !== u && a.team === u.team && isCounted(a) && !a.isKing)) return;

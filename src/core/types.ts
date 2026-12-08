@@ -78,6 +78,8 @@ export interface Unit {
   armor?: { count: number; until: number; src: Unit };
   /** 能力で生み出した駒（実り・羽の民）の生みの親 */
   summoner?: Unit;
+  /** 【開発】【発見】で得た技（跳弾・圧倒・壁蹴り・氷雨・砲撃・鎌鼬） */
+  technique?: Technique;
   /** 【灯篭】攻撃の代わりに回復も選べる */
   canMend?: boolean;
   /** 実り：残りの回復回数と、次に回復する時刻 */
@@ -100,18 +102,40 @@ export interface Tile {
   src: Unit;
 }
 
-export type AttackMode = 'step' | 'extra' | 'slide';
+/**
+ * 【開発】【発見】で得る技。
+ *   ricochet＝跳弾（黒のナイト）／overwhelm＝圧倒（黒のルーク）／wallKick＝壁蹴り（黒のビショップ）
+ *   hail＝氷雨（白のナイト）／cannon＝砲撃（白のルーク）／gale＝鎌鼬（白のビショップ）
+ */
+export type Technique = 'ricochet' | 'overwhelm' | 'wallKick' | 'hail' | 'cannon' | 'gale';
+
+/** cannon＝【砲撃】（動かずに上下左右の最も近い敵を撃つ） */
+export type AttackMode = 'step' | 'extra' | 'slide' | 'cannon';
+
+/** 折り返し地点（【壁蹴り】で盤の端に当たったマス） */
+export type Via = [number, number];
 
 export type Action =
   | { kind: 'wait' }
-  | { kind: 'move'; x: number; y: number; dist: number; slide: boolean }
-  | { kind: 'attack'; mode: AttackMode; target: Unit; endX: number; endY: number; dist: number }
+  | { kind: 'move'; x: number; y: number; dist: number; slide: boolean; via?: Via }
+  | { kind: 'attack'; mode: AttackMode; target: Unit; endX: number; endY: number; dist: number; via?: Via }
   /** 【灯篭】味方の回復（移動・攻撃の代わり） */
   | { kind: 'heal'; target: Unit };
 
 export type BattleEvent =
-  | { type: 'move'; uid: number; fx: number; fy: number; tx: number; ty: number; time: number; slide: boolean }
-  | { type: 'attack'; uid: number; target: number; fx: number; fy: number; ax: number; ay: number; tx: number; ty: number; dmg: number; mode: AttackMode; dist: number; time: number; armored?: boolean; guard?: number }
+  | { type: 'move'; uid: number; fx: number; fy: number; tx: number; ty: number; time: number; slide: boolean; via?: Via }
+  | {
+    type: 'attack'; uid: number; target: number; fx: number; fy: number; ax: number; ay: number; tx: number; ty: number;
+    dmg: number; mode: AttackMode; dist: number; time: number; armored?: boolean; guard?: number; via?: Via;
+    /** 【圧倒】でダメージが増えた */
+    overwhelm?: boolean;
+  }
+  /** 【跳弾】(fx,fy) から (tx,ty) へ跳ねた（target が無ければ外れ） */
+  | { type: 'ricochet'; uid: number; fx: number; fy: number; tx: number; ty: number; target?: number; dmg?: number; armored?: boolean; guard?: number; time: number }
+  /** 【圧倒】uid が by に押し出された */
+  | { type: 'push'; uid: number; by: number; fx: number; fy: number; tx: number; ty: number; time: number }
+  /** 【氷雨】【鎌鼬】技の範囲（ダメージは hurt で別に届く） */
+  | { type: 'sweep'; uid: number; tech: 'hail' | 'gale'; cells: [number, number][]; time: number }
   | { type: 'death'; uid: number; by: number; time: number }
   /** 駒種が変わった（成り・能力による変化）。name は能力名 */
   | { type: 'promote'; uid: number; from: PieceId; to: PieceId; time: number; name?: string }

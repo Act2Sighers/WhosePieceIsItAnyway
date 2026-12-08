@@ -6,7 +6,8 @@ import type { BattleEvent, Unit } from '../core/types';
 import { CANVAS_PX, CELL, PAD, TEAM_COLOR, TEAM_PLATE, cellCenter, drawBoard, drawCrown, drawPiece, hpColor } from './draw';
 import { shortName } from './sprites';
 
-interface Slide { fx: number; fy: number; tx: number; ty: number; t0: number; dur: number }
+/** 駒の移動アニメーション（via があればそこで折り返す：【壁蹴り】） */
+interface Slide { fx: number; fy: number; tx: number; ty: number; t0: number; dur: number; via?: [number, number] }
 interface Visual {
   slide?: Slide;
   bump?: { dx: number; dy: number; t0: number };
@@ -18,8 +19,14 @@ interface Visual {
 
 /** 攻撃演出。座標はキャンバス上のピクセル */
 type Fx =
-  /** 突進の軌跡：S から A まで駒と一緒に伸び、着弾時に T まで突き抜ける */
-  | { kind: 'streak'; sx: number; sy: number; ax: number; ay: number; tx: number; ty: number; color: string; t0: number; travel: number }
+  /** 突進の軌跡：S から A まで駒と一緒に伸び（V があればそこで折り返す）、着弾時に T まで突き抜ける */
+  | { kind: 'streak'; sx: number; sy: number; ax: number; ay: number; tx: number; ty: number; color: string; t0: number; travel: number; vx?: number; vy?: number }
+  /** 【砲撃】A から T へまっすぐ飛ぶ弾 */
+  | { kind: 'shot'; ax: number; ay: number; tx: number; ty: number; color: string; t0: number; travel: number }
+  /** 【氷雨】降り注ぐ氷の粒 */
+  | { kind: 'hail'; x: number; y: number; t0: number; seed: number }
+  /** 【鎌鼬】マスを切り裂く風の刃 */
+  | { kind: 'gale'; x: number; y: number; t0: number; seed: number }
   /** 跳躍攻撃の弧：A から T へ弧を描いて飛ぶ */
   | { kind: 'arc'; ax: number; ay: number; tx: number; ty: number; color: string; t0: number; travel: number }
   /** 隣接攻撃の突き */
@@ -42,6 +49,27 @@ type Fx =
   | { kind: 'feathers'; x: number; y: number; t0: number; seed: number };
 
 const FX_FADE = 0.4;
+
+/** 折れ線 F→V→T（V が無ければ直線）の長さ（マス） */
+function pathLen(fx: number, fy: number, tx: number, ty: number, via: [number, number]): number {
+  return Math.max(Math.abs(via[0] - fx), Math.abs(via[1] - fy)) + Math.max(Math.abs(tx - via[0]), Math.abs(ty - via[1]));
+}
+/** 折れ線 F→V→T の長さ（ピクセル） */
+function pathLenPx(fx: number, fy: number, tx: number, ty: number, via?: [number, number]): number {
+  return via ? Math.hypot(via[0] - fx, via[1] - fy) + Math.hypot(tx - via[0], ty - via[1]) : Math.hypot(tx - fx, ty - fy);
+}
+/** 折れ線 F→V→T 上で、長さの割合 k の位置 */
+function alongPath(fx: number, fy: number, tx: number, ty: number, via: [number, number] | undefined, k: number): [number, number] {
+  if (!via) return [fx + (tx - fx) * k, fy + (ty - fy) * k];
+  const a = Math.hypot(via[0] - fx, via[1] - fy), b = Math.hypot(tx - via[0], ty - via[1]);
+  const d = (a + b) * k;
+  if (d <= a || b === 0) {
+    const q = a ? d / a : 1;
+    return [fx + (via[0] - fx) * q, fy + (via[1] - fy) * q];
+  }
+  const q = (d - a) / b;
+  return [via[0] + (tx - via[0]) * q, via[1] + (ty - via[1]) * q];
+}
 interface Popup { x: number; y: number; text: string; color: string; t0: number; big?: boolean; small?: boolean }
 
 const DEATH_FADE = 0.7;
@@ -56,6 +84,12 @@ export class BattleView {
   private fx: Fx[] = [];
   /** 直近の【獅子の先制】（被弾の表示を波の到達に合わせる） */
   private roar: { uid: number; time: number; x: number; y: number } | null = null;
+  /** 直近の攻撃の着弾時刻（【跳弾】【圧倒】を着弾に合わせる） */
+  private lastImpact = 0;
+  /** 直近の移動の到着時刻（【氷雨】【鎌鼬】を到着に合わせる） */
+  private lastArrive: { uid: number; time: number; at: number } | null = null;
+  /** 直近の【氷雨】【鎌鼬】（被弾の表示を演出に合わせる） */
+  private sweepAt: { uid: number; time: number; at: number } | null = null;
   hoverUid: number | null = null;
 
   constructor(private battle: Battle, private onLog: (e: LogEntry) => void) {}
@@ -95,18 +129,20 @@ export class BattleView {
     for (const e of events) {
       switch (e.type) {
         case 'move': {
-          const dist = Math.max(Math.abs(e.tx - e.fx), Math.abs(e.ty - e.fy));
+          const dist = e.via ? pathLen(e.fx, e.fy, e.tx, e.ty, e.via) : Math.max(Math.abs(e.tx - e.fx), Math.abs(e.ty - e.fy));
           const dur = e.slide ? 0.07 + 0.035 * dist : 0.16;
-          this.v(e.uid).slide = { fx: e.fx, fy: e.fy, tx: e.tx, ty: e.ty, t0: e.time, dur };
+          this.v(e.uid).slide = { fx: e.fx, fy: e.fy, tx: e.tx, ty: e.ty, t0: e.time, dur, via: e.via };
+          this.lastArrive = { uid: e.uid, time: e.time, at: e.time + dur };
           break;
         }
         case 'attack': {
           let delay = 0;
           if (e.ax !== e.fx || e.ay !== e.fy) {
-            const dist = Math.max(Math.abs(e.ax - e.fx), Math.abs(e.ay - e.fy));
+            const dist = e.via ? pathLen(e.fx, e.fy, e.ax, e.ay, e.via) : Math.max(Math.abs(e.ax - e.fx), Math.abs(e.ay - e.fy));
             delay = 0.07 + 0.035 * dist;
-            this.v(e.uid).slide = { fx: e.fx, fy: e.fy, tx: e.ax, ty: e.ay, t0: e.time, dur: delay };
+            this.v(e.uid).slide = { fx: e.fx, fy: e.fy, tx: e.ax, ty: e.ay, t0: e.time, dur: delay, via: e.via };
           }
+          this.lastArrive = { uid: e.uid, time: e.time, at: e.time + delay };
           const dx = Math.sign(e.tx - e.ax), dy = Math.sign(e.ty - e.ay);
           this.v(e.uid).bump = { dx, dy, t0: e.time + delay };
           const color = TEAM_COLOR[this.unit(e.uid).team];
@@ -117,7 +153,13 @@ export class BattleView {
           let impact: number;
           if (e.mode === 'slide') {
             impact = e.time + delay + 0.06;
-            this.fx.push({ kind: 'streak', sx, sy, ax, ay, tx: px, ty: py, color, t0: e.time, travel: delay });
+            const [vx, vy] = e.via ? cellCenter(e.via[0], e.via[1]) : [undefined, undefined];
+            this.fx.push({ kind: 'streak', sx, sy, ax, ay, tx: px, ty: py, color, t0: e.time, travel: delay, vx, vy });
+          } else if (e.mode === 'cannon') {
+            // 【砲撃】その場から弾を撃つ
+            const travel = 0.08 + 0.03 * reach;
+            impact = e.time + travel;
+            this.fx.push({ kind: 'shot', ax, ay, tx: px, ty: py, color, t0: e.time, travel });
           } else if (reach >= 2) {
             // 桂馬・ナイト・ガジャなど離れたマスへの攻撃は弧を描いて飛ぶ
             const travel = 0.12 + 0.05 * reach;
@@ -133,6 +175,9 @@ export class BattleView {
           this.hit(e.target, e.guard, px, py, impact, String(e.dmg), big ? '#ffd34d' : '#fff', big);
           // 【鏡の使命】
           if (e.armored) this.popups.push({ x: px + 18, y: py + 4, text: '装甲', color: '#cfe8ff', t0: impact, small: true });
+          // 【圧倒】
+          if (e.overwhelm) this.popups.push({ x: px - 18, y: py + 4, text: '圧倒', color: '#ffb36b', t0: impact, small: true });
+          this.lastImpact = impact;
           break;
         }
         case 'bond': {
@@ -215,6 +260,8 @@ export class BattleView {
           const t = this.unit(e.target);
           const [px, py] = cellCenter(t.x, t.y);
           let impact = e.time + 0.08;
+          const sw = this.sweepAt;
+          if (sw && sw.uid === e.uid && sw.time === e.time) impact = sw.at;
           const r = this.roar;
           if (r && r.uid === e.uid && r.time === e.time) {
             // 波（0.6秒で半径 盤面×1.45 まで広がる）が届く頃に当てる
@@ -272,6 +319,37 @@ export class BattleView {
           this.roar = { uid: e.uid, time: e.time, x: px, y: py };
           break;
         }
+        case 'ricochet': {
+          // 【跳弾】着弾したマスから、跳ね先へ弧を描く
+          const u = this.unit(e.uid);
+          const [hx, hy] = cellCenter(e.fx, e.fy);
+          const [px, py] = cellCenter(e.tx, e.ty);
+          const t0 = this.lastImpact, travel = 0.22;
+          this.fx.push({ kind: 'arc', ax: hx, ay: hy, tx: px, ty: py, color: TEAM_COLOR[u.team], t0, travel });
+          this.fx.push({ kind: 'ring', x: px, y: py, color: TEAM_COLOR[u.team], t0: t0 + travel });
+          if (e.target !== undefined) {
+            this.hit(e.target, e.guard, px, py, t0 + travel, String(e.dmg), '#fff', false);
+            if (e.armored) this.popups.push({ x: px + 18, y: py + 4, text: '装甲', color: '#cfe8ff', t0: t0 + travel, small: true });
+          }
+          this.popups.push({ x: px - 18, y: py + 4, text: '跳弾', color: '#d7c6ff', t0: t0 + travel, small: true });
+          break;
+        }
+        case 'push': {
+          // 【圧倒】着弾に合わせて押し出される
+          this.v(e.uid).slide = { fx: e.fx, fy: e.fy, tx: e.tx, ty: e.ty, t0: this.lastImpact + 0.04, dur: 0.16 };
+          break;
+        }
+        case 'sweep': {
+          // 【氷雨】【鎌鼬】移動の到着に合わせる
+          const r = this.lastArrive;
+          const t0 = r && r.uid === e.uid && r.time === e.time ? r.at : e.time;
+          this.sweepAt = { uid: e.uid, time: e.time, at: t0 + 0.12 };
+          e.cells.forEach(([x, y], i) => {
+            const [px, py] = cellCenter(x, y);
+            this.fx.push({ kind: e.tech, x: px, y: py, t0, seed: e.uid * 7 + i * 13 + Math.round(e.time * 60) });
+          });
+          break;
+        }
         case 'onslaught': {
           this.fx.push({ kind: 'cross', t0: e.time });
           break;
@@ -301,9 +379,7 @@ export class BattleView {
       const s = v.slide;
       const p = (t - s.t0) / s.dur;
       if (p < 0) { x = s.fx; y = s.fy; } else if (p < 1) {
-        const k = ease(p);
-        x = s.fx + (s.tx - s.fx) * k;
-        y = s.fy + (s.ty - s.fy) * k;
+        [x, y] = alongPath(s.fx, s.fy, s.tx, s.ty, s.via, ease(p));
       }
     }
     if (v?.bump) {
@@ -340,6 +416,9 @@ export class BattleView {
       case 'cross': return f.t0 + 1.1;
       case 'roar': return f.t0 + 0.9;
       case 'feathers': return f.t0 + 1.2;
+      case 'shot': return f.t0 + f.travel + 0.3;
+      case 'hail': return f.t0 + 0.6;
+      case 'gale': return f.t0 + 0.45;
     }
   }
 
@@ -377,14 +456,23 @@ export class BattleView {
         case 'streak': {
           // 移動中は駒の後ろに尾を引き、着弾時に標的まで突き抜ける
           const p = f.travel > 0 ? ease(clamp01((t - f.t0) / f.travel)) : 1;
-          const hx = f.sx + (f.ax - f.sx) * p, hy = f.sy + (f.ay - f.sy) * p;
+          const via = f.vx !== undefined ? [f.vx, f.vy!] as [number, number] : undefined;
           const len = Math.hypot(f.tx - f.ax, f.ty - f.ay) || 1;
           const ux = (f.tx - f.ax) / len, uy = (f.ty - f.ay) / len;
           const fadeStart = f.t0 + f.travel + 0.08;
           const alpha = t < fadeStart ? 1 : 1 - (t - fadeStart) / FX_FADE;
           const back = CELL * 0.3;
-          if (Math.hypot(hx - f.sx, hy - f.sy) > back) {
-            stroke2(f.color, alpha * 0.8, 12, () => { ctx.moveTo(f.sx, f.sy); ctx.lineTo(hx - ux * back, hy - uy * back); });
+          // 尾は駒の少し後ろまで（折り返していれば折り返し地点を通る）
+          const total = Math.max(1, pathLenPx(f.sx, f.sy, f.ax, f.ay, via));
+          const pb = Math.max(0, p - back / total);
+          const [bx, by] = alongPath(f.sx, f.sy, f.ax, f.ay, via, pb);
+          if (pb > 0) {
+            const passed = via && pb * total > Math.hypot(via[0] - f.sx, via[1] - f.sy);
+            stroke2(f.color, alpha * 0.8, 12, () => {
+              ctx.moveTo(f.sx, f.sy);
+              if (passed) ctx.lineTo(via![0], via![1]);
+              ctx.lineTo(bx, by);
+            });
           }
           const q = clamp01((t - f.t0 - f.travel) / 0.08);
           if (q > 0) {
@@ -461,6 +549,76 @@ export class BattleView {
           ctx.strokeStyle = '#ffe08a';
           ctx.lineWidth = 3;
           ctx.strokeRect(f.cx - half, f.cy - half, half * 2, half * 2);
+          ctx.restore();
+          break;
+        }
+        case 'shot': {
+          // 【砲撃】光る弾と短い尾
+          const p = clamp01((t - f.t0) / f.travel);
+          const alpha = t < f.t0 + f.travel ? 1 : 1 - (t - f.t0 - f.travel) / 0.3;
+          const hx = f.ax + (f.tx - f.ax) * p, hy = f.ay + (f.ty - f.ay) * p;
+          const len = Math.hypot(f.tx - f.ax, f.ty - f.ay) || 1;
+          const ux = (f.tx - f.ax) / len, uy = (f.ty - f.ay) / len;
+          const tail = Math.min(CELL * 1.2, len * p);
+          stroke2(f.color, alpha, 6, () => { ctx.moveTo(hx - ux * tail, hy - uy * tail); ctx.lineTo(hx, hy); });
+          if (p < 1) {
+            ctx.save();
+            ctx.fillStyle = '#fff';
+            ctx.strokeStyle = f.color;
+            ctx.lineWidth = 3;
+            ctx.beginPath(); ctx.arc(hx, hy, 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+            ctx.restore();
+          }
+          break;
+        }
+        case 'hail': {
+          // 【氷雨】斜めに降る氷の粒
+          const p = (t - f.t0) / 0.6;
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, 1 - p);
+          ctx.strokeStyle = '#d8f3ff';
+          ctx.fillStyle = 'rgba(150,215,255,0.4)';
+          ctx.fillRect(f.x - CELL / 2 + 4, f.y - CELL / 2 + 4, CELL - 8, CELL - 8);
+          ctx.lineWidth = 3;
+          ctx.lineCap = 'round';
+          ctx.shadowColor = '#9fdcff';
+          ctx.shadowBlur = 6;
+          for (let i = 0; i < 10; i++) {
+            const r1 = Math.sin(f.seed * 12.9898 + i * 78.233) * 43758.5453;
+            const rx = (r1 - Math.floor(r1)) - 0.5;
+            const delay = (i % 4) * 0.06;
+            const q = clamp01((t - f.t0 - delay) / 0.25);
+            if (q <= 0 || q >= 1) continue;
+            const x = f.x + rx * CELL * 0.8 + (1 - q) * CELL * 0.25;
+            const y = f.y - CELL * 0.6 + q * CELL * 0.9;
+            ctx.beginPath(); ctx.moveTo(x + 6, y - 10); ctx.lineTo(x, y); ctx.stroke();
+          }
+          ctx.restore();
+          break;
+        }
+        case 'gale': {
+          // 【鎌鼬】三日月形の斬撃が走る
+          const p = (t - f.t0) / 0.45;
+          const r1 = Math.sin(f.seed * 12.9898) * 43758.5453;
+          const ang = ((r1 - Math.floor(r1)) - 0.5) * 1.2 - 0.6;
+          const q = clamp01(p * 2.2);
+          ctx.save();
+          ctx.translate(f.x, f.y - 4);
+          ctx.rotate(ang);
+          ctx.globalAlpha = Math.max(0, 1 - p);
+          ctx.strokeStyle = '#eafff2';
+          ctx.shadowColor = '#7dffc0';
+          ctx.shadowBlur = 8;
+          ctx.lineWidth = 3;
+          ctx.lineCap = 'round';
+          const R = CELL * 0.42;
+          ctx.beginPath();
+          ctx.arc(0, R * 0.6, R, -Math.PI * 0.85, -Math.PI * 0.85 + Math.PI * 0.7 * q);
+          ctx.stroke();
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(0, R * 0.75, R * 0.9, -Math.PI * 0.8, -Math.PI * 0.8 + Math.PI * 0.6 * q);
+          ctx.stroke();
           ctx.restore();
           break;
         }

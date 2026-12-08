@@ -7,11 +7,11 @@
 // スタンダードルールでは従来の成り（最奥1列で promoteTo へ）だけが働き、王位覚醒は無い。
 // リッチルールで内容が決まっていない駒種は、従来の成りを「通常の成り」として使う。
 import { BOARD_SIZE, PIECES, type PieceId } from './pieces';
-import type { RuleSet, Team, Unit } from './types';
+import type { RuleSet, Team, Technique, Unit } from './types';
 
 export type PromotionId =
   | 'standard' | 'longing' | 'promotion' | 'cultivate' | 'mastery' | 'dragonize'
-  | 'devotion' | 'lamplight' | 'headhunt';
+  | 'devotion' | 'lamplight' | 'headhunt' | 'exploit' | 'explore';
 export type AwakeningId =
   | 'awakening' | 'innerBomb' | 'holyRemains' | 'goodBoy'
   | 'bonVoyage' | 'sweetsSeller' | 'wingdom' | 'onslaught'
@@ -31,6 +31,8 @@ export interface PromotionInfo {
   zone?: number;
   /** 成り先（決まっている場合） */
   to?: PieceId[];
+  /** 【開発】【発見】で得る技 */
+  technique?: Technique;
 }
 
 export interface AwakeningInfo {
@@ -106,6 +108,20 @@ export const RICH = {
   headhuntHp: 0.5,
   /** 【獅子の先制】全ての敵に与えるダメージ（その駒の最大HPに対する割合） */
   lionDamage: 0.1,
+  /** 【跳弾】本体の攻撃に対するダメージの割合 */
+  ricochetRatio: 0.5,
+  /** 【圧倒】突進攻撃のダメージの増加分（割合） */
+  overwhelmBonus: 0.3,
+  /** 【壁蹴り】折り返した突進攻撃のダメージの倍率 */
+  wallKickSlide: 1.0,
+  /** 【氷雨】1マスあたりのダメージ */
+  hailDamage: 10,
+  /** 【砲撃】のダメージ（距離によらず一定） */
+  cannonDamage: 18,
+  /** 【鎌鼬】ダメージの基本値（突進と同じく移動距離の倍率がかかる） */
+  galeBase: 4,
+  /** AI：【開発】【発見】で技を得ることの価値 */
+  techniqueValue: 12,
 };
 
 /** ポーン格（【灯の導き】の判定から外す） */
@@ -179,6 +195,30 @@ const RICH_PROMOTIONS: Partial<Record<PieceId, PromotionInfo>> = {
   OU: {
     id: 'headhunt', name: '調略', en: 'Headhunt', trigger: 'kills',
     desc: `敵を合計 ${RICH.headhuntKills} 体倒すと発動。そのとき倒した敵を、自陣営の駒としてHP ${Math.round(RICH.headhuntHp * 100)}% でその場に復活させる（成りの使用状況は引き継ぐ）。王駒と、倒れたときに発動する能力を持つ駒（歩兵・黒のポーン・白のポーン）は対象外で、その場合は次に倒した対象にできる駒で発動する。`,
+  },
+  BN: {
+    id: 'exploit', name: '開発', en: 'Exploit', trigger: 'lastColumn', technique: 'ricochet',
+    desc: `相手陣営の最奥1列に到達すると発動。以後、攻撃が当たると「跳弾」が起きる：当たったマスから桂馬跳び（前後2マス＋左右1マス／左右2マス＋前後1マス）の位置にいる敵からランダムに1体を選び、本体の攻撃の ${Math.round(RICH.ricochetRatio * 100)}% のダメージを与える。`,
+  },
+  BR: {
+    id: 'exploit', name: '開発', en: 'Exploit', trigger: 'lastColumn', technique: 'overwhelm',
+    desc: `相手陣営の最奥1列に到達すると発動。以後、1マス以上進んでから当てる突進攻撃で「圧倒」が起きる：ダメージが ${Math.round(RICH.overwhelmBonus * 100)}% 増え、当たった駒を突進と同じ方向へ1マス押し出す（押し出す先に駒がいるか盤の外なら押し出さない）。`,
+  },
+  BB: {
+    id: 'exploit', name: '開発', en: 'Exploit', trigger: 'lastColumn', technique: 'wallKick',
+    desc: '相手陣営の最奥1列に到達すると発動。以後、移動と突進攻撃で「壁蹴り」ができる：盤の端のマスで1回だけ、くの字に折り返して進める。',
+  },
+  WN: {
+    id: 'explore', name: '発見', en: 'Explore', trigger: 'lastColumn', technique: 'hail',
+    desc: `相手陣営の最奥1列に到達すると発動。以後、移動すると「氷雨」が起きる：移動前のマスから移動後のマスへ向かうS字の角にあたる2マスにいる敵全てに ${RICH.hailDamage} ダメージを与える。`,
+  },
+  WR: {
+    id: 'explore', name: '発見', en: 'Explore', trigger: 'lastColumn', technique: 'cannon',
+    desc: `相手陣営の最奥1列に到達すると発動。以後、「砲撃」も選べる：その場から動かずに、上下左右それぞれで最も近くにいる駒が敵なら、その駒に ${RICH.cannonDamage} ダメージを与える（距離によらず一定。手前の駒を越えては撃てない）。`,
+  },
+  WB: {
+    id: 'explore', name: '発見', en: 'Explore', trigger: 'lastColumn', technique: 'gale',
+    desc: `相手陣営の最奥1列に到達すると発動。以後、移動（突進攻撃での移動を含む）すると「鎌鼬」が起きる：移動の終点の上下左右4マスにいる敵全てに小さなダメージ（基本 ${RICH.galeBase}、突進と同じく移動距離に応じて増える）を与える。`,
   },
   CP: {
     id: 'cultivate', name: '開拓', en: 'Cultivate', trigger: 'lastColumn',
@@ -277,6 +317,9 @@ export function promotionGain(rule: RuleSet, kind: PieceId): number {
     case 'lamplight':
     case 'headhunt':
       return 0;
+    case 'exploit':
+    case 'explore':
+      return RICH.techniqueValue;
     default:
       return avg(p.to ?? PIECES[kind].promoteTo!) - PIECES[kind].value;
   }

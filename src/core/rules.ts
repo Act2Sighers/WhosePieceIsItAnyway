@@ -1,5 +1,5 @@
 import { BOARD_SIZE, PIECES, slideMultiplier, type PieceDef, type Vec } from './pieces';
-import type { Action, Team, Unit } from './types';
+import type { Action, Team, Unit, Via } from './types';
 
 export interface BoardLike {
   at(x: number, y: number): Unit | null;
@@ -57,6 +57,57 @@ export function canBeHealed(u: Unit): boolean {
   return isCounted(u) && u.hp < u.maxHp;
 }
 
+// ---------------- 【開発】【発見】の技の幾何 ----------------
+
+/** 桂馬跳び8方向（【跳弾】の跳ね先） */
+export const KNIGHT_JUMPS: readonly [number, number][] = [[2, 1], [2, -1], [-2, 1], [-2, -1], [1, 2], [1, -2], [-1, 2], [-1, -2]];
+/** 上下左右 */
+export const ORTHO4: readonly [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+/**
+ * (x,y) から (dx,dy) 方向へ突進するときに通るマス（盤の端まで）。
+ * wallKick なら盤の端のマスで1回だけ折り返す（【壁蹴り】）。bounce は折り返した後の最初のマスの番号（無ければ -1）。
+ * 隅に着いた場合など、来た道を戻るだけになる折り返しはしない。
+ */
+export function slideLine(x: number, y: number, dx: number, dy: number, wallKick: boolean): { cells: [number, number][]; bounce: number } {
+  const cells: [number, number][] = [];
+  let bounce = -1;
+  for (;;) {
+    if (!inBounds(x + dx, y + dy)) {
+      if (!wallKick || bounce >= 0 || !cells.length) break;
+      const ndx = x + dx < 0 || x + dx >= BOARD_SIZE ? -dx : dx;
+      const ndy = y + dy < 0 || y + dy >= BOARD_SIZE ? -dy : dy;
+      if (ndx === -dx && ndy === -dy) break;
+      dx = ndx;
+      dy = ndy;
+      bounce = cells.length;
+      continue;
+    }
+    x += dx;
+    y += dy;
+    cells.push([x, y]);
+  }
+  return { cells, bounce };
+}
+
+/** 【氷雨】(fx,fy) から (tx,ty) へ跳んだときの、S字の角にあたる2マス（桂馬跳びでなければ空） */
+export function hailCells(fx: number, fy: number, tx: number, ty: number): [number, number][] {
+  const dx = tx - fx, dy = ty - fy;
+  if (Math.abs(dx) === 2 && Math.abs(dy) === 1) return [[fx + dx / 2, fy], [fx + dx / 2, ty]];
+  if (Math.abs(dx) === 1 && Math.abs(dy) === 2) return [[fx, fy + dy / 2], [tx, fy + dy / 2]];
+  return [];
+}
+
+/** 【鎌鼬】移動の終点の上下左右（盤内） */
+export function galeCells(x: number, y: number): [number, number][] {
+  return ORTHO4.map(([dx, dy]) => [x + dx, y + dy] as [number, number]).filter(([cx, cy]) => inBounds(cx, cy));
+}
+
+/** 【鎌鼬】moved マス動いたときの1マスあたりのダメージ（乱数のゆらぎ前） */
+export function galeDamage(base: number, moved: number): number {
+  return base * slideMultiplier(moved);
+}
+
 /** 盤面上で駒 u が取りうる全行動（待機を含む） */
 export function generateActions(board: BoardLike, u: Unit): Action[] {
   const def = defOf(u);
@@ -101,28 +152,53 @@ export function generateActions(board: BoardLike, u: Unit): Action[] {
     }
   }
 
-  // 突進型（【海峡渡り】の王駒は味方を飛び越えて進める）
+  // 突進型（【海峡渡り】の王駒は味方を飛び越えて進める。【壁蹴り】なら盤の端で1回折り返せる）
+  const wallKick = u.technique === 'wallKick';
   for (const v of def.slides) {
     const [dx, dy] = toWorld(v, u.team);
-    for (let k = 1; ; k++) {
-      const x = u.x + dx * k, y = u.y + dy * k;
-      if (!inBounds(x, y)) break;
+    const { cells, bounce } = slideLine(u.x, u.y, dx, dy, wallKick);
+    const via: Via | undefined = bounce > 0 ? cells[bounce - 1] : undefined;
+    for (let i = 0; i < cells.length; i++) {
+      const [x, y] = cells[i];
+      const k = i + 1;
+      const v2 = bounce >= 0 && i >= bounce ? via : undefined;
       const occ = occupantIs(x, y);
       if (occ === 'empty') {
-        out.push({ kind: 'move', x, y, dist: k, slide: true });
+        out.push({ kind: 'move', x, y, dist: k, slide: true, via: v2 });
         continue;
       }
       if (occ === 'ally' && passAllies) continue;
       if (occ === 'enemy') {
-        const ex = u.x + dx * (k - 1), ey = u.y + dy * (k - 1);
+        const [ex, ey] = i === 0 ? [u.x, u.y] : cells[i - 1];
         // 攻撃の終点（標的の手前）に味方がいる場合は突進できない
         if (k === 1 || !board.at(ex, ey)) {
-          out.push({ kind: 'attack', mode: 'slide', target: board.at(x, y)!, endX: ex, endY: ey, dist: k - 1 });
+          out.push({ kind: 'attack', mode: 'slide', target: board.at(x, y)!, endX: ex, endY: ey, dist: k - 1, via: v2 });
         }
       }
       break;
     }
   }
 
+  // 【砲撃】上下左右それぞれで最も近い駒が敵なら、動かずに撃てる
+  if (u.technique === 'cannon') {
+    for (const t of cannonTargets(board, u, u.x, u.y)) {
+      out.push({ kind: 'attack', mode: 'cannon', target: t, endX: u.x, endY: u.y, dist: Math.max(Math.abs(t.x - u.x), Math.abs(t.y - u.y)) });
+    }
+  }
+
+  return out;
+}
+
+/** 【砲撃】(px,py) から上下左右それぞれで最も近い駒のうち、攻撃できる敵 */
+export function cannonTargets(board: BoardLike, u: Unit, px: number, py: number): Unit[] {
+  const out: Unit[] = [];
+  for (const [dx, dy] of ORTHO4) {
+    for (let x = px + dx, y = py + dy; inBounds(x, y); x += dx, y += dy) {
+      const o = board.at(x, y);
+      if (!o || o === u) continue;
+      if (o.team !== u.team && isTargetable(o)) out.push(o);
+      break;
+    }
+  }
   return out;
 }
