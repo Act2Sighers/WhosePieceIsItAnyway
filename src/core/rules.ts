@@ -1,4 +1,4 @@
-import { BOARD_SIZE, PIECES, slideMultiplier, type PieceDef, type Vec } from './pieces';
+import { BOARD_SIZE, PIECES, pieceDef, slideMultiplier, type PieceDef, type Vec } from './pieces';
 import { RICH } from './abilities';
 import type { Action, Team, Unit, Via } from './types';
 
@@ -22,7 +22,7 @@ export function inBounds(x: number, y: number): boolean {
 }
 
 export function defOf(u: Unit): PieceDef {
-  return PIECES[u.kind];
+  return pieceDef(u.kind, !!u.rich);
 }
 
 /** 敵の攻撃・爆発の対象になるか（開拓地・爆発待ちは対象外） */

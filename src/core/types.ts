@@ -114,6 +114,8 @@ export interface Unit {
   sunshine?: { bank: number };
   /** 【フルオート・タレット】次にタレットを設置できるようになる時刻 */
   turretReadyAt?: number;
+  /** リッチルールの駒か（基本性能に RICH_STATS を使う） */
+  rich?: boolean;
   /** 【スタミナ・デリバリー】この時刻まで行動ゲージが速く溜まる */
   hasteUntil?: number;
   /** 【灯篭】攻撃の代わりに回復も選べる */

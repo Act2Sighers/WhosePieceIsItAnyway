@@ -6,7 +6,7 @@
 //
 // スタンダードルールでは従来の成り（最奥1列で promoteTo へ）だけが働き、王位覚醒は無い。
 // リッチルールで内容が決まっていない駒種は、従来の成りを「通常の成り」として使う。
-import { BOARD_SIZE, PIECES, type PieceId } from './pieces';
+import { BOARD_SIZE, PIECES, pieceDef, type PieceId } from './pieces';
 import type { RuleSet, Team, Technique, Unit } from './types';
 
 export type PromotionId =
@@ -75,7 +75,7 @@ export const RICH = {
   cultivateValue: 18,
   /** 【海峡渡り】水脈が残る秒数と、踏んだ敵へのダメージ */
   veinDuration: 20,
-  veinDamage: 30,
+  veinDamage: 45,
   /** 【果樹の宴】実りの回復の間隔（秒）・回数・1回の回復量 */
   fruitInterval: 1.2,
   fruitTicks: 3,
@@ -83,11 +83,11 @@ export const RICH = {
   /** 【羽の王国】盤上の駒（両陣営の合計、開拓地・実り・爆発待ちは除く）がこの数以下で発動 */
   wingdomPopulation: 20,
   /** 【羽の王国】召喚する羽の民の数 */
-  wingCount: 4,
+  wingCount: 5,
   /** 【鬼神の一撃】発動する残りHPの割合と、対角線上の敵へのダメージ */
   /** 【鬼神の一撃】味方の駒の数が敵の駒の数よりこれだけ以上少なくなると発動（どちらも王駒を含む） */
   onslaughtDeficit: 3,
-  onslaughtDamage: 80,
+  onslaughtDamage: 100,
   /** 【献身】共有HPに上乗せする量 */
   devotionBonus: 60,
   /** AI：【献身】で契約することの価値 */
@@ -153,7 +153,7 @@ export const RICH = {
   lunarPerLead: 0.05,
   lunarFloor: 0.6,
   /** 【陽光】待機1秒あたりの回復量（最大HPに対する割合）／持ち主が受け取る割合 */
-  sunshineRate: 0.08,
+  sunshineRate: 0.06,
   sunshineShare: 0.2,
   /** 【夜の足音】【朝の眼差し】朝・夜それぞれの長さ（秒）。開始からの1区間目（0〜5秒）は朝も夜も来ない */
   phaseLength: 5,
@@ -165,20 +165,20 @@ export const RICH = {
   turretMax: 2,
   turretCooldown: 3,
   /** 【マキヅノ・インパクト】崩落で落石が起きるマスの数・落石のダメージ */
-  rockCells: 3,
-  rockDamage: 30,
+  rockCells: 4,
+  rockDamage: 45,
   /** 【シークレット・サーカス】スナップで当てたときのダメージ倍率（壁蹴りの倍率は wallKickSlide） */
   snapRatio: 1.0,
   /** 【クリスタル・ハイファイブ】跳躍で中継点にした敵へ与えるダメージ／味方を回復する量 */
-  relayDamage: 20,
-  relayHeal: 20,
+  relayDamage: 14,
+  relayHeal: 14,
   /** 【スタミナ・デリバリー】配達の回復量（突進の要領なら1マスごとに増える割合）・行動ゲージの倍率と秒数 */
   deliveryHeal: 15,
   deliveryPerCell: 0.15,
   deliveryHaste: 1.6,
   deliveryDuration: 3,
   /** 【マタタビ・アクロバット】突風のダメージ（突風が1マス進むごとに増える割合） */
-  gustDamage: 10,
+  gustDamage: 16,
   gustPerCell: 0.15,
 };
 
@@ -418,11 +418,12 @@ export function lastColumnProgress(team: Team, x: number): number {
 export function promotionGain(rule: RuleSet, kind: PieceId): number {
   const p = promotionOf(rule, kind);
   if (!p) return 0;
-  const avg = (ids: readonly PieceId[]) => ids.reduce((a, k) => a + PIECES[k].value, 0) / ids.length;
+  const val = (k: PieceId) => pieceDef(k, rule === 'rich').value;
+  const avg = (ids: readonly PieceId[]) => ids.reduce((a, k) => a + val(k), 0) / ids.length;
   switch (p.id) {
     case 'longing': {
       const ids = LONGING_POOL.map((k) => (k.length === 1 ? (`B${k}` as PieceId) : (k as PieceId)));
-      return avg(ids) - PIECES[kind].value;
+      return avg(ids) - val(kind);
     }
     case 'cultivate':
       return RICH.cultivateValue;
@@ -437,7 +438,7 @@ export function promotionGain(rule: RuleSet, kind: PieceId): number {
     case 'explore':
       return RICH.techniqueValue;
     default:
-      return avg(p.to ?? PIECES[kind].promoteTo!) - PIECES[kind].value;
+      return avg(p.to ?? PIECES[kind].promoteTo!) - val(kind);
   }
 }
 

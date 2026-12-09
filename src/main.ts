@@ -1,10 +1,10 @@
 import { Battle, SIM_DT, TECHNIQUE_NAME } from './core/battle';
 import { PRESETS, makePreset, migrateSetup, validateSetup, type PresetId } from './core/formations';
-import { MAX_NON_KING, NATIVE_KING_IDS, PALETTE_GROUPS, PIECES, ROYAL_HP_BONUS, slideMultiplier, type PieceId } from './core/pieces';
+import { MAX_NON_KING, NATIVE_KING_IDS, PALETTE_GROUPS, PIECES, ROYAL_HP_BONUS, pieceDef, slideMultiplier, type PieceId } from './core/pieces';
 import { Rng, randomSeed } from './core/rng';
 import type { RuleSet, Team, TeamSetup } from './core/types';
 import { RICH, awakeningOf, promotionOf, promotionProgress } from './core/abilities';
-import { alliesAdjacent, attackMultiplier, chattyFactor, countDeficit, dayPhase, isCounted, liveTurrets, liveCogs, lunarFactor, onSunLine, royalTrait } from './core/rules';
+import { alliesAdjacent, defOf, attackMultiplier, chattyFactor, countDeficit, dayPhase, isCounted, liveTurrets, liveCogs, lunarFactor, onSunLine, royalTrait } from './core/rules';
 import { BattleView, type LogEntry } from './ui/battleView';
 import { CANVAS_PX, CELL, PAD, drawCrown, drawPiece, hpColor, setupCanvas } from './ui/draw';
 import { Editor, drawMoveDiagram, type Tool } from './ui/editor';
@@ -103,7 +103,7 @@ window.addEventListener('pointermove', (ev) => {
     const u = inside ? view.unitAtPixel(px, py, viewClock) : null;
     view.hoverUid = u?.uid ?? null;
     if (u) {
-      const d = PIECES[u.kind];
+      const d = defOf(u);
       tooltip.innerHTML =
         `<b style="color:${u.team === 0 ? '#79a6f0' : '#f08181'}">${u.team === 0 ? '左' : '右'}の${d.name}</b>` +
         (u.isKing ? '<b style="color:#ffd34d">［王駒］</b>' : '') +
@@ -152,7 +152,7 @@ function refreshPanels() {
     const k = editor.kingOf(team);
     const hint = rule === 'rich' ? 'パレットの「王冠」で別の駒に変更' : 'スタンダードルールでは玉将・キング・ラージャのみ';
     $<HTMLElement>('.king-info', panel).innerHTML = k
-      ? `王駒：<b>${PIECES[k.kind].name}</b>（HP ${PIECES[k.kind].hp}＋${ROYAL_HP_BONUS}）<small>${hint}</small>`
+      ? `王駒：<b>${PIECES[k.kind].name}</b>（HP ${pieceDef(k.kind, rule === 'rich').hp}＋${ROYAL_HP_BONUS}）<small>${hint}</small>`
       : '王駒：<b>未指定</b><small>パレットの「王冠」で駒を王駒に指定</small>';
     $<HTMLElement>('.count', panel).textContent = `王駒以外：${editor.nonKingCount(team)} / ${MAX_NON_KING}`;
     $<HTMLElement>('.error', panel).textContent = validateSetup(team, editor.setups[team], rule) ?? '';
@@ -236,7 +236,7 @@ let infoKind: PieceId | null = null;
 function showInfo(kind: PieceId) {
   if (infoKind === kind) return;
   infoKind = kind;
-  const d = PIECES[kind];
+  const d = pieceDef(kind, rule === 'rich');
   const c = document.createElement('canvas');
   drawMoveDiagram(setupCanvas(c, 130, 130), kind, 130);
   const promo = d.promoteTo ? d.promoteTo.map((p) => PIECES[p].name.replace(/^(黒|白)の/, '')).join('／') : '—';

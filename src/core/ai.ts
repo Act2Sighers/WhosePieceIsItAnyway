@@ -97,7 +97,7 @@ const cheb = (ax: number, ay: number, bx: number, by: number) => Math.max(Math.a
 /** 倒すと終局する敵（敵チーム最後の王駒以外の駒）。chooseAction ごとに更新 */
 let decisive: Unit | null = null;
 
-const unitValue = (t: Unit) => (t.isKing ? ROYAL_VALUE : PIECES[t.kind].value);
+const unitValue = (t: Unit) => (t.isKing ? ROYAL_VALUE : defOf(t).value);
 
 /** 【献身】t の代わりにダメージを受ける銀将（いなければ null） */
 function guardOf(t: Unit): Unit | null {

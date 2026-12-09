@@ -224,9 +224,44 @@ export const ROYAL_HP_BONUS = 140;
 /** AIが敵の王駒を評価するときの価値 */
 export const ROYAL_VALUE = 100;
 
+// ---- リッチルール専用の基本性能 ----
+export type PieceStats = Pick<PieceDef, 'hp' | 'atk' | 'stepAtk' | 'interval' | 'value'>;
+/**
+ * リッチルールでの基本性能の上書き（書いていない項目は PIECES＝スタンダードルールと同じ）。
+ * スタンダードルールでは同じ動きの駒は同じ性能だが、リッチルールでは駒種ごとに別々に調整する。
+ */
+export const RICH_STATS: Partial<Record<PieceId, Partial<PieceStats>>> = {
+  FU: { hp: 78 },
+  KY: { hp: 95, atk: 13 },
+  KE: { hp: 90 },
+  KA: { hp: 120 },
+  BP: { hp: 80, atk: 11, stepAtk: 11 },
+  WP: { hp: 80, atk: 11, stepAtk: 11 },
+  BR: { hp: 130 },
+  BB: { hp: 125, interval: 1.15 },
+  WB: { interval: 1.15 },
+  BK: { atk: 12, stepAtk: 12 },
+  WK: { atk: 12, stepAtk: 12 },
+};
+const richCache = new Map<PieceId, PieceDef>();
+/** ルールに応じた駒の定義（リッチルールなら RICH_STATS の上書きを反映） */
+export function pieceDef(kind: PieceId, rich: boolean): PieceDef {
+  if (!rich) return PIECES[kind];
+  let d = richCache.get(kind);
+  if (!d) {
+    d = { ...PIECES[kind], ...RICH_STATS[kind] };
+    richCache.set(kind, d);
+  }
+  return d;
+}
+/** 調整用：RICH_STATS を書き換えたあとに呼ぶ */
+export function clearRichCache() {
+  richCache.clear();
+}
+
 /** 駒の最大HP（王駒なら王位補正込み） */
-export function maxHpOf(kind: PieceId, isKing: boolean): number {
-  return PIECES[kind].hp + (isKing ? ROYAL_HP_BONUS : 0);
+export function maxHpOf(kind: PieceId, isKing: boolean, rich = false): number {
+  return pieceDef(kind, rich).hp + (isKing ? ROYAL_HP_BONUS : 0);
 }
 
 /** 編成画面のパレット（どの駒も王駒に指定できる） */

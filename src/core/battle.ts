@@ -82,9 +82,10 @@ export class Battle implements BoardLike {
   }
 
   private spawn(team: Team, kind: PieceId, x: number, y: number, isKing: boolean): Unit {
-    const hp = maxHpOf(kind, isKing);
+    const rich = this.rule === 'rich';
+    const hp = maxHpOf(kind, isKing, rich);
     const u: Unit = {
-      uid: this.nextUid++, team, kind, x, y, isKing,
+      uid: this.nextUid++, team, kind, x, y, isKing, rich,
       hp, maxHp: hp, cd: 0, cdTotal: 1,
       hasMoved: false, alive: true, diedAt: null,
       promoKind: kind, awakenUsed: false, traveled: 0,
@@ -1064,7 +1065,7 @@ export class Battle implements BoardLike {
   /** 駒種を変える（HPの残り割合は引き継ぐ） */
   private changeKind(u: Unit, to: PieceId) {
     u.kind = to;
-    this.setMaxHp(u, maxHpOf(to, u.isKing), 'ratio');
+    this.setMaxHp(u, maxHpOf(to, u.isKing, !!u.rich), 'ratio');
   }
 
   /** 【献身】対象の隣に着いた銀将が契約する */
@@ -1377,11 +1378,11 @@ export class Battle implements BoardLike {
   private pickHeir(t: Unit): Unit | null {
     const cands = this.units.filter((a) => a !== t && a.team === t.team && isCounted(a) && !PIECES[a.kind].immobile);
     if (!cands.length) return null;
-    const maxV = Math.max(...cands.map((a) => PIECES[a.kind].value));
+    const maxV = Math.max(...cands.map((a) => defOf(a).value));
     const maxHp = Math.max(...cands.map((a) => a.hp));
     let best = cands[0], bestS = -Infinity;
     for (const a of cands) {
-      const s = PIECES[a.kind].value / maxV + a.hp / maxHp;
+      const s = defOf(a).value / maxV + a.hp / maxHp;
       if (s > bestS) { bestS = s; best = a; }
     }
     return best;
