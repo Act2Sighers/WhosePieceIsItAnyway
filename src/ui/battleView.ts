@@ -6,8 +6,8 @@ import type { BattleEvent, Unit } from '../core/types';
 import { CANVAS_PX, CELL, PAD, TEAM_COLOR, TEAM_PLATE, cellCenter, drawBoard, drawCrown, drawPiece, hpColor } from './draw';
 import { shortName } from './sprites';
 
-/** 駒の移動アニメーション（via があればそこで折り返す：【壁蹴り】） */
-interface Slide { fx: number; fy: number; tx: number; ty: number; t0: number; dur: number; via?: [number, number] }
+/** 駒の移動アニメーション（via があればそこで折り返す：【壁蹴り】。hop なら等速で2回跳ぶ：【クリスタル・ハイファイブ】） */
+interface Slide { fx: number; fy: number; tx: number; ty: number; t0: number; dur: number; via?: [number, number]; hop?: boolean }
 interface Visual {
   slide?: Slide;
   bump?: { dx: number; dy: number; t0: number };
@@ -248,17 +248,24 @@ export class BattleView {
           this.popups.push({ x: px + 18, y: py + 6, text: '配達', color: DELIVERY_COLOR, t0: e.time + delay + travel, small: true });
           break;
         }
-        case 'perch': {
-          // 【クリスタル・ハイファイブ】駒の上へ跳躍する
-          this.v(e.uid).slide = { fx: e.fx, fy: e.fy, tx: e.tx, ty: e.ty, t0: e.time, dur: 0.22 };
-          const [px, py] = cellCenter(e.tx, e.ty);
-          this.fx.push({ kind: 'ring', x: px, y: py - 14, color: CRYSTAL_COLOR, t0: e.time + 0.22 });
-          this.popups.push({ x: px, y: py - 34, text: '跳躍', color: CRYSTAL_COLOR, t0: e.time + 0.15, small: true });
-          this.lastArrive = { uid: e.uid, time: e.time, at: e.time + 0.22 };
+        case 'relay': {
+          // 【クリスタル・ハイファイブ】中継点の駒に触れて、空きマスへ抜ける
+          const dur = 0.34;
+          const via: [number, number] = [e.rx, e.ry];
+          this.v(e.uid).slide = { fx: e.fx, fy: e.fy, tx: e.tx, ty: e.ty, t0: e.time, dur, via, hop: true };
+          const first = Math.hypot(e.rx - e.fx, e.ry - e.fy);
+          const mid = e.time + dur * first / pathLenPx(e.fx, e.fy, e.tx, e.ty, via);
+          const [px, py] = cellCenter(e.rx, e.ry);
+          this.fx.push({ kind: 'ring', x: px, y: py, color: CRYSTAL_COLOR, t0: mid });
+          this.popups.push({ x: px + 16, y: py + 6, text: '跳躍', color: CRYSTAL_COLOR, t0: mid, small: true });
+          if (e.heal !== undefined) {
+            if (e.heal > 0) this.popups.push({ x: px, y: py - 10, text: `+${e.heal}`, color: '#7dffa0', t0: mid, big: true });
+          } else {
+            this.hitAt.set(e.target, { time: e.time, at: mid });
+          }
+          this.lastArrive = { uid: e.uid, time: e.time, at: e.time + dur };
           break;
         }
-        case 'unperch':
-          break;
         case 'attack': {
           // 【シークレット・サーカス】折り返した後の攻撃は、直前の着弾に続けて動く
           const t0 = e.chain ? Math.max(e.time, this.lastImpact) : e.time;
@@ -577,7 +584,7 @@ export class BattleView {
       const s = v.slide;
       const p = (t - s.t0) / s.dur;
       if (p < 0) { x = s.fx; y = s.fy; } else if (p < 1) {
-        [x, y] = alongPath(s.fx, s.fy, s.tx, s.ty, s.via, ease(p));
+        [x, y] = alongPath(s.fx, s.fy, s.tx, s.ty, s.via, s.hop ? p : ease(p));
       }
     }
     if (v?.bump) {
@@ -1268,7 +1275,7 @@ export class BattleView {
     }
 
     // 生存駒を後に描いて、倒れた駒の残像が下になるようにする
-    const order = [...b.units].sort((a, c) => Number(a.alive) - Number(c.alive) || Number(!!a.perch) - Number(!!c.perch));
+    const order = [...b.units].sort((a, c) => Number(a.alive) - Number(c.alive));
     for (const u of order) {
       let alpha = 1;
       const v = this.vis.get(u.uid);
@@ -1280,19 +1287,18 @@ export class BattleView {
       }
       const [x, y] = this.position(u, t);
       let [cx, cy] = cellCenter(x, y);
-      // 【クリスタル・ハイファイブ】重なっている駒は、下の駒の上に少し小さく描く
-      const perched = u.alive && !!u.perch && !(v?.slide && t < v.slide.t0 + v.slide.dur);
-      if (perched) cy -= CELL * 0.26;
+      // 【クリスタル・ハイファイブ】跳躍中は2回の移動それぞれで弧を描いて跳ぶ
+      const sl = v?.slide;
+      if (sl?.via && sl.hop && t >= sl.t0 && t < sl.t0 + sl.dur) {
+        const total = pathLenPx(sl.fx, sl.fy, sl.tx, sl.ty, sl.via);
+        const first = Math.hypot(sl.via[0] - sl.fx, sl.via[1] - sl.fy) / total;
+        const k = (t - sl.t0) / sl.dur;
+        const q = k < first ? k / first : (k - first) / (1 - first);
+        cy -= Math.sin(Math.PI * q) * CELL * 0.3;
+      }
 
       ctx.save();
       ctx.globalAlpha = alpha;
-      if (perched) {
-        const g = ctx.createRadialGradient(cx, cy + 8, 4, cx, cy + 8, CELL * 0.45);
-        g.addColorStop(0, 'rgba(200,245,255,0.55)');
-        g.addColorStop(1, 'rgba(159,232,255,0)');
-        ctx.fillStyle = g;
-        ctx.beginPath(); ctx.arc(cx, cy + 8, CELL * 0.45, 0, Math.PI * 2); ctx.fill();
-      }
       if (u.uid === this.hoverUid) {
         ctx.fillStyle = 'rgba(255,255,255,0.25)';
         ctx.fillRect(cx - CELL / 2, cy - CELL / 2, CELL, CELL);
@@ -1321,7 +1327,7 @@ export class BattleView {
         : undefined;
       if (u.kind === 'TR') drawTurret(ctx, cx, cy - 2, u.team, v?.aim ?? (u.team === 0 ? 0 : Math.PI), scale, tint);
       else {
-        drawPiece(ctx, u.kind, u.team, cx, cy - 5, size * scale * (perched ? 0.82 : 1), {
+        drawPiece(ctx, u.kind, u.team, cx, cy - 5, size * scale, {
           original: u.stats.originalKind,
           promoted: u.stats.promotedAt !== null,
           skin: u.skin,
@@ -1392,7 +1398,6 @@ export class BattleView {
       }
 
       if (u.alive && (isCounted(u) || u.kind === 'TR')) {
-        if (perched) cy += CELL * 0.26 - 10;
         // 成りゲージ（リッチルールで成りが残っている駒だけ）
         const promo = b.rule === 'rich' && u.promoKind ? promotionOf(b.rule, u.promoKind) : null;
         const bw = CELL * 0.78, bx = cx - bw / 2, by = cy + CELL / 2 - (promo ? 13 : 10);

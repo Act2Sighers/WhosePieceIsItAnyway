@@ -25,14 +25,9 @@ export function defOf(u: Unit): PieceDef {
   return PIECES[u.kind];
 }
 
-/** 敵の攻撃・爆発の対象になるか（開拓地・爆発待ち・【クリスタル・ハイファイブ】で駒に重なっている駒は対象外） */
+/** 敵の攻撃・爆発の対象になるか（開拓地・爆発待ちは対象外） */
 export function isTargetable(u: Unit): boolean {
-  return u.alive && !PIECES[u.kind].untargetable && u.bombAt === undefined && !u.perch;
-}
-
-/** 【クリスタル・ハイファイブ】跳躍して重なれる駒か */
-export function canPerchOn(u: Unit, o: Unit | null): o is Unit {
-  return !!o && o !== u && o.alive && !o.percher && !o.perch && !PIECES[o.kind].uncounted && !PIECES[o.kind].untargetable && o.bombAt === undefined;
+  return u.alive && !PIECES[u.kind].untargetable && u.bombAt === undefined;
 }
 
 /** 【フルオート・タレット】u が置いた、まだ壊れていないタレット */
@@ -49,7 +44,7 @@ export function canDeploy(board: BoardLike, u: Unit): boolean {
 
 /** 【スタミナ・デリバリー】配達を受けられる味方か */
 export function canReceive(u: Unit, a: Unit | null): a is Unit {
-  return !!a && a !== u && a.team === u.team && isCounted(a) && !PIECES[a.kind].immobile && !a.perch;
+  return !!a && a !== u && a.team === u.team && isCounted(a) && !PIECES[a.kind].immobile;
 }
 
 /** 生き残っている駒として数えるか（開拓地・爆発待ちは数えない） */
@@ -135,29 +130,6 @@ export function galeDamage(base: number, moved: number): number {
 
 /** 盤面上で駒 u が取りうる全行動（待機を含む） */
 export function generateActions(board: BoardLike, u: Unit): Action[] {
-  const out = generateAll(board, u);
-  // 【クリスタル・ハイファイブ】上に駒が重なっている駒は移動できない
-  if (!u.percher) return out;
-  return out.filter((a) => a.kind !== 'move' && a.kind !== 'jump' && !((a.kind === 'attack' || a.kind === 'deliver') && a.mode === 'slide' && (a.dist > 0 || !!(a.kind === 'attack' && a.kick))));
-}
-
-/** 【クリスタル・ハイファイブ】駒に重なっている駒の行動：空きマスへの移動か、別の駒への跳躍のどちらか（どちらも無ければ待機） */
-function perchedActions(board: BoardLike, u: Unit): Action[] {
-  const out: Action[] = [];
-  const canJump = (u.jumpChain ?? 0) < RICH.perchChain;
-  for (const v of defOf(u).steps) {
-    const [dx, dy] = toWorld(v, u.team);
-    const x = u.x + dx, y = u.y + dy;
-    if (!inBounds(x, y)) continue;
-    const o = board.at(x, y);
-    if (!o) out.push({ kind: 'move', x, y, dist: 0, slide: false });
-    else if (canJump && canPerchOn(u, o)) out.push({ kind: 'jump', target: o });
-  }
-  return out.length ? out : [{ kind: 'wait' }];
-}
-
-function generateAll(board: BoardLike, u: Unit): Action[] {
-  if (u.perch) return perchedActions(board, u);
   const def = defOf(u);
   const trait = royalTrait(u);
   const { passAllies } = trait;
@@ -181,8 +153,16 @@ function generateAll(board: BoardLike, u: Unit): Action[] {
     if (occ === 'empty') out.push({ kind: 'move', x, y, dist: 0, slide: false });
     else if (occ === 'enemy') out.push({ kind: 'attack', mode: 'step', target: board.at(x, y)!, endX: u.x, endY: u.y, dist: 0 });
     else if (occ === 'ally' && mender && canBeHealed(board.at(x, y)!)) out.push({ kind: 'heal', target: board.at(x, y)! });
-    // 【クリスタル・ハイファイブ】駒の上に跳躍する
-    if (occ !== 'empty' && trait.perch && canPerchOn(u, board.at(x, y))) out.push({ kind: 'jump', target: board.at(x, y)! });
+    // 【クリスタル・ハイファイブ】駒のいるマスを中継点にして、もう1回の移動で空きマスへ抜ける
+    if (occ !== 'empty' && trait.relay) {
+      const r = board.at(x, y)!;
+      for (const w of def.steps) {
+        const [ex, ey] = toWorld(w, u.team);
+        const tx = x + ex, ty = y + ey;
+        // 元いたマスは u 自身がいるので空きマスにならない
+        if (inBounds(tx, ty) && !board.at(tx, ty)) out.push({ kind: 'move', x: tx, y: ty, dist: 0, slide: false, via: [x, y], relay: r });
+      }
+    }
   }
 
   // 【フルオート・タレット】

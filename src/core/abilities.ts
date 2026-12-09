@@ -169,10 +169,9 @@ export const RICH = {
   rockDamage: 30,
   /** 【シークレット・サーカス】スナップで当てたときのダメージ倍率（壁蹴りの倍率は wallKickSlide） */
   snapRatio: 1.0,
-  /** 【クリスタル・ハイファイブ】重なりを解いたときに敵へ与えるダメージ／味方を回復する量／連続で跳躍できる回数 */
-  perchDamage: 20,
-  perchHeal: 20,
-  perchChain: 3,
+  /** 【クリスタル・ハイファイブ】跳躍で中継点にした敵へ与えるダメージ／味方を回復する量 */
+  relayDamage: 20,
+  relayHeal: 20,
   /** 【スタミナ・デリバリー】配達の回復量（突進の要領なら1マスごとに増える割合）・行動ゲージの倍率と秒数 */
   deliveryHeal: 15,
   deliveryPerCell: 0.15,
@@ -332,7 +331,7 @@ const RICH_AWAKENINGS: Partial<Record<PieceId, AwakeningInfo>> = {
   },
   WN: {
     id: 'polarStar', name: 'クリスタル・ハイファイブ', en: 'PolarStar', trigger: 'royal',
-    desc: `王位を得るとすぐ（試合開始時を含む）発動。王位を持っている間、移動先に駒（敵味方を問わない）がいれば、攻撃の代わりに「跳躍」してその駒に重なれる。重なっている間、自身は一切のダメージを受けず、下の駒は移動できない。次の行動では必ず、空きマスへ移動するか別の駒へ跳躍する。重なりを解くと、下の駒が敵なら ${RICH.perchDamage} ダメージ、味方なら ${RICH.perchHeal} 回復。連続で跳躍できるのは ${RICH.perchChain} 回まで。「氷雨」を修得していれば、跳躍でも氷雨が起きる。`,
+    desc: `王位を得るとすぐ（試合開始時を含む）発動。王位を持っている間、「跳躍」ができる：本来の移動先に駒（敵味方を問わない）がいても、そのマスを中継点にして、そこからもう1回の移動で空きマスへ抜けられるなら、その経路を通って移動する。中継点の駒が敵なら ${RICH.relayDamage} ダメージ、味方なら ${RICH.relayHeal} 回復。「氷雨」を修得していれば、跳躍の2回の移動それぞれで氷雨が起きる。`,
   },
   WR: {
     id: 'delivery', name: 'スタミナ・デリバリー', en: 'TastyPackage', trigger: 'royal',

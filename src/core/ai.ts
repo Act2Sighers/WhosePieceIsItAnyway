@@ -80,8 +80,6 @@ export const AI = {
   /** 【フルオート・タレット】タレットを置くこと自体の価値 */
   turretPlace: 10,
   /** 【クリスタル・ハイファイブ】駒に重なって身を守ることの価値／味方の動きを止めてしまうことのコスト */
-  perchRest: 3,
-  perchPin: 1.5,
   /** 【スタミナ・デリバリー】行動ゲージを速めることの価値／傷ついた駒が配達の届くマスへ移る重み */
   deliveryHaste: 4,
   deliveryLine: 2,
@@ -470,9 +468,16 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
       if (sunNow) s += healValue(u, u.maxHp * RICH.sunshineRate * def.interval * WAIT_FACTOR) * AI.sunshineWait;
     } else if (a.kind === 'move') {
       s = positional(a.x, a.y, a.slide ? STIFF_PER_SQUARE * a.dist : 0);
+      // 【クリスタル・ハイファイブ】中継点の敵へダメージ／味方を回復
+      const r = a.relay;
+      if (r) {
+        if (r.team !== u.team) { if (isTargetable(r)) s += attackValue(RICH.relayDamage, r) * aggression; }
+        else if (canBeHealed(r)) s += healValue(r, RICH.relayHeal);
+      }
       // 【氷雨】【鎌鼬】移動で巻き込む敵
       if (u.technique === 'hail') {
-        for (const e of foesAt(ctx, u, hailCells(u.x, u.y, a.x, a.y))) s += attackValue(RICH.hailDamage, e) * aggression;
+        const cells = r && a.via ? [...hailCells(u.x, u.y, a.via[0], a.via[1]), ...hailCells(a.via[0], a.via[1], a.x, a.y)] : hailCells(u.x, u.y, a.x, a.y);
+        for (const e of new Set(foesAt(ctx, u, cells))) s += attackValue(RICH.hailDamage, e) * aggression;
       } else if (u.technique === 'gale') {
         const d = galeDamage(RICH.galeBase, a.slide ? a.dist : cheb(u.x, u.y, a.x, a.y));
         for (const e of foesAt(ctx, u, galeCells(a.x, a.y))) s += attackValue(d, e) * aggression;
@@ -493,11 +498,6 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
       s += opp * 0.6;
       // 壊されやすいマスは避ける
       s -= Math.min(1, threat[idx(a.x, a.y)] / PIECES.TR.hp) * PIECES.TR.value * 0.5;
-    } else if (a.kind === 'jump') {
-      // 【クリスタル・ハイファイブ】重なっている間は一切のダメージを受けない。降りるときに敵へダメージ／味方を回復
-      const t = a.target;
-      s = AI.perchRest + (t.team !== u.team ? attackValue(RICH.perchDamage, t) * aggression : healValue(t, RICH.perchHeal) - AI.perchPin);
-      s += delta(curNear, nearestDist(t.x, t.y)) * approachW * 0.5;
     } else if (a.kind === 'deliver') {
       // 【スタミナ・デリバリー】
       const t = a.target;

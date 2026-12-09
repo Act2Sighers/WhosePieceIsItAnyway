@@ -4,7 +4,7 @@ import {
 } from './pieces';
 import { Rng } from './rng';
 import {
-  KNIGHT_JUMPS, attackMultiplier, canAct, chattyFactor, dayPhase, defOf, isEdgeCell, lunarFactor, onSunLine, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
+  KNIGHT_JUMPS, attackMultiplier, canAct, canBeHealed, chattyFactor, dayPhase, defOf, isEdgeCell, lunarFactor, onSunLine, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
   lightningCells, liveCogs, royalTrait, slideDamage,
   type BoardLike,
 } from './rules';
@@ -234,24 +234,10 @@ export class Battle implements BoardLike {
     u.cdTotal = u.cd;
   }
 
-  /**
-   * u が今のマスから離れる（移動・倒れる・爆発・消える）。
-   * 【クリスタル・ハイファイブ】上に駒が重なっていれば、その駒がそのままマスに残る。
-   */
+  /** u が今のマスから離れる（移動・倒れる・爆発・消える） */
   private vacate(u: Unit) {
     const i = u.y * BOARD_SIZE + u.x;
     if (this.grid[i] === u) this.grid[i] = null;
-    const k = u.percher;
-    if (k) {
-      u.percher = undefined;
-      k.perch = undefined;
-      k.jumpChain = 0;
-      if (k.alive) this.grid[i] = k;
-    }
-    if (u.perch) {
-      u.perch.percher = undefined;
-      u.perch = undefined;
-    }
   }
 
   private moveUnit(u: Unit, x: number, y: number) {
@@ -295,29 +281,17 @@ export class Battle implements BoardLike {
       return;
     }
 
-    if (a.kind === 'jump') {
-      this.jump(u, a.target);
-      return;
-    }
-
     if (a.kind === 'move') {
       const fx = u.x, fy = u.y;
-      // 【クリスタル・ハイファイブ】重なっていた駒から降りる
-      const old = u.perch;
-      if (old) {
-        old.percher = undefined;
-        u.perch = undefined;
+      if (a.relay && a.via) {
+        this.relay(u, a.relay, a.via, a.x, a.y);
+        return;
       }
-      u.jumpChain = 0;
       u.traveled += a.slide ? a.dist : cheb(fx, fy, a.x, a.y);
       if (a.slide && !a.via) this.leaveVeins(u, fx, fy, a.x, a.y, a.dist);
       this.moveUnit(u, a.x, a.y);
       this.emit({ type: 'move', uid: u.uid, fx, fy, tx: a.x, ty: a.y, time: this.time, slide: a.slide, via: a.via });
       this.setCooldown(u, def.interval + (a.slide ? STIFF_PER_SQUARE * a.dist : 0));
-      if (old) {
-        this.leavePerch(u, old);
-        if (this.result || !u.alive) return;
-      }
       this.growFruit(u, fx, fy);
       this.landOn(u);
       if (this.result) return;
@@ -417,7 +391,7 @@ export class Battle implements BoardLike {
   /** 【圧倒】by の突進が当たった t を (dx,dy) へ1マス押し出す（先に駒がいるか盤外なら押し出さない） */
   private push(by: Unit, t: Unit, dx: number, dy: number): boolean {
     // 【クリスタル・ハイファイブ】上に駒が重なっている駒は押し出せない
-    if (!t.alive || t.team === by.team || !isTargetable(t) || PIECES[t.kind].immobile || t.percher) return false;
+    if (!t.alive || t.team === by.team || !isTargetable(t) || PIECES[t.kind].immobile) return false;
     const x = t.x + dx, y = t.y + dy;
     if (!inBounds(x, y) || this.at(x, y)) return false;
     const fx = t.x, fy = t.y;
@@ -545,51 +519,42 @@ export class Battle implements BoardLike {
     }
   }
 
-  /** 【クリスタル・ハイファイブ】t の上に跳躍して重なる */
-  private jump(u: Unit, t: Unit) {
+  /**
+   * 【クリスタル・ハイファイブ】跳躍：駒 r のいる (vx,vy) を中継点にして (tx,ty) へ抜ける。
+   * 中継点の駒が敵ならダメージ、味方なら回復。氷雨は2回の移動それぞれで起きる。
+   */
+  private relay(u: Unit, r: Unit, via: [number, number], tx: number, ty: number) {
     const def = defOf(u);
     const fx = u.x, fy = u.y;
-    const old = u.perch;
-    if (old) {
-      old.percher = undefined;
-      u.perch = undefined;
-    } else {
-      this.vacate(u);
-    }
-    u.x = t.x;
-    u.y = t.y;
-    u.perch = t;
-    t.percher = u;
-    u.hasMoved = true;
-    u.traveled += cheb(fx, fy, t.x, t.y);
-    u.jumpChain = (u.jumpChain ?? 0) + 1;
-    this.emit({ type: 'perch', uid: u.uid, target: t.uid, fx, fy, tx: t.x, ty: t.y, time: this.time });
+    const [vx, vy] = via;
+    u.traveled += cheb(fx, fy, vx, vy) + cheb(vx, vy, tx, ty);
+    this.moveUnit(u, tx, ty);
     this.setCooldown(u, def.interval);
-    if (old) {
-      this.leavePerch(u, old);
+    if (r.alive && r.team !== u.team && isTargetable(r)) {
+      this.emit({ type: 'relay', uid: u.uid, target: r.uid, fx, fy, rx: vx, ry: vy, tx, ty, time: this.time });
+      const dmg = this.armorCut(r, RICH.relayDamage);
+      this.emit({ type: 'hurt', uid: u.uid, target: r.uid, dmg, time: this.time, guard: this.guardOf(r)?.uid });
+      this.damage(u, r, dmg);
       if (this.result || !u.alive) return;
+    } else {
+      const amount = r.alive && r.team === u.team && canBeHealed(r) ? this.heal(r, RICH.relayHeal) : 0;
+      u.stats.healDone += amount;
+      this.emit({ type: 'relay', uid: u.uid, target: r.uid, fx, fy, rx: vx, ry: vy, tx, ty, heal: amount, time: this.time });
     }
     if (u.technique === 'hail') {
-      this.sweep(u, 'hail', hailCells(fx, fy, t.x, t.y), RICH.hailDamage);
+      const seen = new Set<number>();
+      const cells = [...hailCells(fx, fy, vx, vy), ...hailCells(vx, vy, tx, ty)].filter(([x, y]) => {
+        const k = y * BOARD_SIZE + x;
+        if (seen.has(k) || (x === vx && y === vy)) return false;
+        seen.add(k);
+        return true;
+      });
+      this.sweep(u, 'hail', cells, RICH.hailDamage);
       if (this.result || !u.alive) return;
     }
+    this.landOn(u);
+    if (this.result || !u.alive) return;
     this.tryPromote(u);
-  }
-
-  /** 【クリスタル・ハイファイブ】重なっていた駒 p から降りた：敵ならダメージ、味方なら回復 */
-  private leavePerch(u: Unit, p: Unit) {
-    this.emit({ type: 'unperch', uid: u.uid, target: p.uid, time: this.time });
-    if (!p.alive) return;
-    if (p.team !== u.team) {
-      if (!isTargetable(p)) return;
-      const dmg = this.armorCut(p, RICH.perchDamage);
-      this.emit({ type: 'hurt', uid: u.uid, target: p.uid, dmg, time: this.time, guard: this.guardOf(p)?.uid });
-      this.damage(u, p, dmg);
-    } else {
-      const amount = this.heal(p, RICH.perchHeal);
-      u.stats.healDone += amount;
-      if (amount > 0) this.emit({ type: 'mend', uid: u.uid, target: p.uid, amount, time: this.time });
-    }
   }
 
   /** 【跳弾】(hx,hy) から桂馬跳びの位置にいる敵からランダムに1体へ、本体の一部のダメージ */
@@ -1262,7 +1227,7 @@ export class Battle implements BoardLike {
       turret: ['turret', 'タレットを設置できるようになった'],
       bullfight: ['bullfight', '盤の端へ突き当たると崩落を起こすようになった'],
       masquerade: ['snap', 'ずれた位置の敵にも突進攻撃できるようになった'],
-      polarStar: ['perch', '駒の上に跳躍できるようになった'],
+      polarStar: ['relay', '駒を中継点にして跳躍できるようになった'],
       delivery: ['delivery', '味方に配達できるようになった'],
       crossKnock: ['gust', '移動の始点で風影を起こすようになった'],
     };

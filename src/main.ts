@@ -290,8 +290,6 @@ function abilityLine(u: import('./core/types').Unit): string {
     const left = Math.max(0, (u.turretReadyAt ?? 0) - battle.time);
     s += `<br>【フルオート・タレット】タレット ${liveTurrets(battle.units, u)} / ${RICH.turretMax} 体${left > 0 ? `（再設置まで ${left.toFixed(1)} 秒）` : ''}`;
   }
-  if (u.perch) s += `<br>【クリスタル・ハイファイブ】${PIECES[u.perch.kind].name} に重なっている（ダメージを受けない）・連続跳躍 ${u.jumpChain ?? 0} / ${RICH.perchChain}`;
-  if (u.percher) s += `<br>${PIECES[u.percher.kind].name} が上に重なっている（移動できない）`;
   if (u.hasteUntil !== undefined && battle.time < u.hasteUntil) s += `<br>【スタミナ・デリバリー】行動ゲージ ×${RICH.deliveryHaste}（残り ${(u.hasteUntil - battle.time).toFixed(1)} 秒）`;
   if (u.channel) s += `<br>【無縫の稲妻】放つまで ${Math.max(0, u.channel.fireAt - battle.time).toFixed(1)} 秒`;
   if (u.guarding?.alive) s += `<br>【献身】${PIECES[u.guarding.kind].name} の受けるダメージを肩代わり中`;

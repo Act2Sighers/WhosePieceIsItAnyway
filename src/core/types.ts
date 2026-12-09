@@ -79,8 +79,8 @@ export interface Unit {
     bullfight?: boolean;
     /** 【シークレット・サーカス】突進攻撃で「スナップ」できる */
     snap?: boolean;
-    /** 【クリスタル・ハイファイブ】駒の上に「跳躍」して重なれる */
-    perch?: boolean;
+    /** 【クリスタル・ハイファイブ】駒のいるマスを中継点にして「跳躍」できる */
+    relay?: boolean;
     /** 【スタミナ・デリバリー】味方に「配達」できる */
     delivery?: boolean;
     /** 【マタタビ・アクロバット】移動の始点で「風影」が起きる */
@@ -114,12 +114,6 @@ export interface Unit {
   sunshine?: { bank: number };
   /** 【フルオート・タレット】次にタレットを設置できるようになる時刻 */
   turretReadyAt?: number;
-  /** 【クリスタル・ハイファイブ】重なっている駒（この駒は盤面の管理上そのマスに居ない） */
-  perch?: Unit;
-  /** 【クリスタル・ハイファイブ】上に重なっている駒 */
-  percher?: Unit;
-  /** 【クリスタル・ハイファイブ】連続で跳躍した回数（空きマスへ移動すると 0 に戻る） */
-  jumpChain?: number;
   /** 【スタミナ・デリバリー】この時刻まで行動ゲージが速く溜まる */
   hasteUntil?: number;
   /** 【灯篭】攻撃の代わりに回復も選べる */
@@ -162,7 +156,7 @@ export type Via = [number, number];
 
 export type Action =
   | { kind: 'wait' }
-  | { kind: 'move'; x: number; y: number; dist: number; slide: boolean; via?: Via }
+  | { kind: 'move'; x: number; y: number; dist: number; slide: boolean; via?: Via; relay?: Unit }
   | {
     kind: 'attack'; mode: AttackMode; target: Unit; endX: number; endY: number; dist: number; via?: Via;
     /** 【シークレット・サーカス】本来のマスではなく、ずれた位置の敵を攻撃する */
@@ -175,7 +169,6 @@ export type Action =
   /** 【スタミナ・デリバリー】味方への配達（slide＝突進の要領、cannon＝砲撃の要領） */
   | { kind: 'deliver'; mode: 'slide' | 'cannon'; target: Unit; endX: number; endY: number; dist: number }
   /** 【クリスタル・ハイファイブ】target の上に跳躍して重なる */
-  | { kind: 'jump'; target: Unit }
   /** 【灯篭】味方の回復（移動・攻撃の代わり） */
   | { kind: 'heal'; target: Unit };
 
@@ -198,8 +191,7 @@ export type BattleEvent =
   /** 【スタミナ・デリバリー】配達 */
   | { type: 'deliver'; uid: number; target: number; fx: number; fy: number; ax: number; ay: number; amount: number; mode: 'slide' | 'cannon'; time: number }
   /** 【クリスタル・ハイファイブ】target の上に跳躍した／重なりを解いた */
-  | { type: 'perch'; uid: number; target: number; fx: number; fy: number; tx: number; ty: number; time: number }
-  | { type: 'unperch'; uid: number; target: number; time: number }
+  | { type: 'relay'; uid: number; target: number; fx: number; fy: number; rx: number; ry: number; tx: number; ty: number; heal?: number; time: number }
   /** 【跳弾】(fx,fy) から (tx,ty) へ跳ねた（target が無ければ外れ） */
   | { type: 'ricochet'; uid: number; fx: number; fy: number; tx: number; ty: number; target?: number; dmg?: number; armored?: boolean; guard?: number; time: number }
   /** 【圧倒】uid が by に押し出された */
