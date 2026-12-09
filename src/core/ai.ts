@@ -2,7 +2,7 @@
 // 取りうる行動をすべて列挙し、「得られるもの − 危険」を点数化して最も高い行動を選ぶ。
 import { BOARD_SIZE, PIECES, ROYAL_VALUE, STIFF_PER_SQUARE, WAIT_FACTOR, type PieceDef } from './pieces';
 import {
-  KNIGHT_JUMPS, ORTHO4, attackMultiplier, canAct, canBeHealed, cannonTargets, chattyFactor, defOf, lightningCells, forwardSign, galeCells, galeDamage, generateActions, hailCells, inBounds,
+  KNIGHT_JUMPS, ORTHO4, aimLightning, attackMultiplier, canAct, canBeHealed, cannonTargets, chattyFactor, defOf, lightningCells, forwardSign, galeCells, galeDamage, generateActions, hailCells, inBounds,
   isCounted, isTargetable, onSunLine, royalTrait, slideDamage, slideLine, toWorld, type BoardLike,
 } from './rules';
 import { RICH, devotionTarget, inPromotionZone, promotionGain, promotionOf } from './abilities';
@@ -82,6 +82,8 @@ export const AI = {
   /** 【クリスタル・ハイファイブ】駒に重なって身を守ることの価値／味方の動きを止めてしまうことのコスト */
   /** 【スタミナ・デリバリー】行動ゲージを速めることの価値／傷ついた駒が配達の届くマスへ移る重み */
   deliveryHaste: 4,
+  /** 【無縫の稲妻】溜め始めに移動するとき、稲妻の当たり具合を重視する度合い */
+  unleashAim: 1,
   deliveryLine: 2,
   /** 行動選択のゆらぎ */
   noise: 1.5,
@@ -110,6 +112,19 @@ function attackValue(dmg: number, t: Unit): number {
   t = guardOf(t) ?? t;
   let v = (Math.min(dmg, t.hp) / t.maxHp) * unitValue(t);
   if (dmg >= t.hp) v += t.isKing || t === decisive ? AI.kingKillBonus : unitValue(t) * AI.killBonus;
+  return v;
+}
+
+/** 【無縫の稲妻】(x,y) から放つ稲妻の価値（巻き込む敵への価値 − 巻き込む味方の損失） */
+function lightningValue(ctx: AiContext, u: Unit, x: number, y: number): number {
+  const dir = aimLightning(ctx, u, x, y, u.channel?.dir);
+  let v = 0;
+  for (const [cx, cy] of lightningCells(x, y, dir, RICH.unleashWidth)) {
+    const o = ctx.at(cx, cy);
+    if (!o || o === u || !isTargetable(o)) continue;
+    if (o.team !== u.team) v += attackValue(RICH.unleashDamage, o);
+    else if (isCounted(o)) v -= Math.min(RICH.unleashDamage, o.hp) / o.maxHp * unitValue(o) * (1 + AI.killBonus);
+  }
   return v;
 }
 
@@ -466,8 +481,11 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
       if (helpless) s -= hereDanger * AI.stuckUnderFire;
       s += bestOpportunity(ctx, u, u.x, u.y) * AI.opportunity * 0.5;
       if (sunNow) s += healValue(u, u.maxHp * RICH.sunshineRate * def.interval * WAIT_FACTOR) * AI.sunshineWait;
+      if (u.channel) s += lightningValue(ctx, u, u.x, u.y) * AI.unleashAim;
     } else if (a.kind === 'move') {
       s = positional(a.x, a.y, a.slide ? STIFF_PER_SQUARE * a.dist : 0);
+      // 【無縫の稲妻】溜め始めの間は、稲妻をよく当てられる位置へ動く
+      if (u.channel) s += lightningValue(ctx, u, a.x, a.y) * AI.unleashAim;
       // 【クリスタル・ハイファイブ】中継点の敵へダメージ／味方を回復
       const r = a.relay;
       if (r) {

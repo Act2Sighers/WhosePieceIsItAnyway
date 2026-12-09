@@ -107,7 +107,7 @@ export interface Unit {
   /** 【お喋り】隣の味方の数で攻撃力と行動ゲージの速さが変わる */
   chatty?: boolean;
   /** 【無縫の稲妻】溜め中：dir の向きに fireAt で放つ */
-  channel?: { dir: [number, number]; fireAt: number };
+  channel?: { dir: [number, number]; fireAt: number; freeUntil: number };
   /** 【月光】駒の数で負けているほど攻撃力と行動ゲージの速さが上がる（勝っているほど下がる） */
   lunar?: boolean;
   /** 【陽光】8方向の線上の味方が待機で回復できる。bank は持ち主の回復の端数 */

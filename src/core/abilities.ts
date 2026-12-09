@@ -143,6 +143,8 @@ export const RICH = {
   unleashDeficit: 3,
   /** 【無縫の稲妻】溜めの秒数・放った後の硬直・幅（マス）・ダメージ */
   unleashDelay: 5,
+  /** 【無縫の稲妻】溜め始めてからこの秒数の間は、移動と向きの変更ができる */
+  unleashFree: 2,
   unleashStiff: 2,
   unleashWidth: 5,
   unleashDamage: 270,
@@ -307,7 +309,7 @@ const RICH_AWAKENINGS: Partial<Record<PieceId, AwakeningInfo>> = {
   },
   WQ: {
     id: 'unleash', name: '無縫の稲妻', en: 'UnveiledUnleash', trigger: 'outnumbered',
-    desc: `味方の駒の数が敵の駒の数より ${RICH.unleashDeficit} 以上少なくなると発動（どちらも王駒を含む）。上下左右のうち盤面の中央側を向き、${RICH.unleashDelay} 秒間その場で溜めてから、その向きへ幅 ${RICH.unleashWidth} マスの「稲妻」を盤の端まで放つ。範囲内の全ての駒（敵味方を問わない）に ${RICH.unleashDamage} ダメージ。放った後 ${RICH.unleashStiff} 秒間は動けない。`,
+    desc: `味方の駒の数が敵の駒の数より ${RICH.unleashDeficit} 以上少なくなると発動（どちらも王駒を含む）。${RICH.unleashDelay} 秒間溜めてから、上下左右のうち範囲内の敵が最も多い向き（同数なら味方が少ない向き、それも同じなら盤面の中央側）へ、幅 ${RICH.unleashWidth} マスの「稲妻」を盤の端まで放つ。溜め始めてから ${RICH.unleashFree} 秒間は移動でき、向きもそのつど選び直す。残りの時間はその場で溜め、向きは変わらない。範囲内の全ての駒（敵味方を問わない）に ${RICH.unleashDamage} ダメージ。放った後 ${RICH.unleashStiff} 秒間は動けない。`,
   },
   BK: {
     id: 'nocturne', name: '夜の足音', en: 'NoiseofNocturne', trigger: 'royal',

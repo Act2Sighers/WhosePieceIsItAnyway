@@ -130,6 +130,12 @@ export function galeDamage(base: number, moved: number): number {
 
 /** 盤面上で駒 u が取りうる全行動（待機を含む） */
 export function generateActions(board: BoardLike, u: Unit): Action[] {
+  const out = generateAll(board, u);
+  // 【無縫の稲妻】溜め始めの間は移動だけできる
+  return u.channel ? out.filter((a) => a.kind === 'move' || a.kind === 'wait') : out;
+}
+
+function generateAll(board: BoardLike, u: Unit): Action[] {
   const def = defOf(u);
   const trait = royalTrait(u);
   const { passAllies } = trait;
@@ -395,6 +401,48 @@ export function isEdgeCell(x: number, y: number): boolean {
 }
 
 /** 【無縫の稲妻】(x,y) から dir の向きへ放つ稲妻の範囲（自身のマスは除く） */
+/** 【無縫の稲妻】向きの候補（盤面の中央側を先に並べる） */
+function centerwardDirs(x: number, y: number): [number, number][] {
+  const c = (BOARD_SIZE - 1) / 2;
+  const dx = c - x, dy = c - y;
+  const all: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  const lead: [number, number][] = [];
+  if (Math.abs(dx) >= Math.abs(dy) && dx !== 0) lead.push([Math.sign(dx), 0]);
+  if (Math.abs(dy) >= Math.abs(dx) && dy !== 0) lead.push([0, Math.sign(dy)]);
+  return [...lead, ...all.filter((d) => !lead.some((l) => l[0] === d[0] && l[1] === d[1]))];
+}
+
+/**
+ * 【無縫の稲妻】(x,y) にいる u が放つ向き：範囲内の敵が最も多い向き。同数なら味方が少ない向き、
+ * それも同じなら今の向き（keep）→ 盤面の中央側の順。中央側が複数あるときは rng があればランダムに選ぶ。
+ */
+export function aimLightning(
+  board: BoardLike, u: Unit, x: number, y: number, keep?: [number, number], rng?: { pick<T>(a: readonly T[]): T },
+): [number, number] {
+  const order = centerwardDirs(x, y);
+  let best: [number, number][] = [];
+  let bestKey = [-1, 0];
+  for (const d of order) {
+    let foes = 0, friends = 0;
+    for (const [cx, cy] of lightningCells(x, y, d, RICH.unleashWidth)) {
+      const o = board.at(cx, cy);
+      if (!o || o === u || !isTargetable(o)) continue;
+      if (o.team !== u.team) foes++;
+      else if (isCounted(o)) friends++;
+    }
+    const key = [foes, -friends];
+    if (key[0] > bestKey[0] || (key[0] === bestKey[0] && key[1] > bestKey[1])) { best = [d]; bestKey = key; }
+    else if (key[0] === bestKey[0] && key[1] === bestKey[1]) best.push(d);
+  }
+  if (keep && best.some((d) => d[0] === keep[0] && d[1] === keep[1])) return keep;
+  // 中央側の候補（order の先頭側）で同点のもの
+  const c = (BOARD_SIZE - 1) / 2;
+  const lead = best.filter((d) => (d[0] !== 0 && Math.sign(c - x) === d[0]) || (d[1] !== 0 && Math.sign(c - y) === d[1]));
+  if (rng && lead.length > 1) return rng.pick(lead);
+  if (rng && !lead.length && x === c && y === c && best.length > 1) return rng.pick(best);
+  return lead[0] ?? best[0];
+}
+
 export function lightningCells(x: number, y: number, dir: [number, number], width: number): [number, number][] {
   const half = Math.floor(width / 2);
   const out: [number, number][] = [];

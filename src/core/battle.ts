@@ -4,7 +4,7 @@ import {
 } from './pieces';
 import { Rng } from './rng';
 import {
-  KNIGHT_JUMPS, attackMultiplier, canAct, canBeHealed, chattyFactor, dayPhase, defOf, isEdgeCell, lunarFactor, onSunLine, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
+  KNIGHT_JUMPS, aimLightning, attackMultiplier, canAct, canBeHealed, chattyFactor, dayPhase, defOf, isEdgeCell, lunarFactor, onSunLine, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
   lightningCells, liveCogs, royalTrait, slideDamage,
   type BoardLike,
 } from './rules';
@@ -159,6 +159,7 @@ export class Battle implements BoardLike {
     for (const u of this.units) {
       if (!u.channel) continue;
       if (!u.alive || u.bombAt !== undefined) u.channel = undefined;
+      else if (this.time < u.channel.freeUntil) u.channel.dir = aimLightning(this, u, u.x, u.y, u.channel.dir);
       else if (this.time >= u.channel.fireAt) {
         this.fireLightning(u);
         if (this.result) return;
@@ -171,8 +172,8 @@ export class Battle implements BoardLike {
       const haste = [this.haste(0), this.haste(1)];
       const remains = this.units.filter((h) => h.alive && h.kind === 'HR');
       for (const u of this.units) {
-        // 【無縫の稲妻】溜め中は行動しない
-        if (!canAct(u) || u.channel) continue;
+        // 【無縫の稲妻】溜め中は行動しない（溜め始めの間は移動できる）
+        if (!canAct(u) || (u.channel && this.time >= u.channel.freeUntil)) continue;
         let r = haste[u.team];
         if (remains.some((h) => h.team !== u.team && cheb(h.x, h.y, u.x, u.y) <= RICH.remainsRadius)) r *= RICH.remainsSlow;
         if (u.chatty) r *= chattyFactor(this, u);
@@ -953,18 +954,10 @@ export class Battle implements BoardLike {
 
   /** 盤面の中央側の向きを選んで溜め始める */
   private unleash(u: Unit, name: string) {
-    const c = (BOARD_SIZE - 1) / 2;
-    const dx = c - u.x, dy = c - u.y;
-    let opts: [number, number][];
-    if (Math.abs(dx) > Math.abs(dy)) opts = [[Math.sign(dx), 0]];
-    else if (Math.abs(dy) > Math.abs(dx)) opts = [[0, Math.sign(dy)]];
-    else if (dx === 0) opts = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-    else opts = [[Math.sign(dx), 0], [0, Math.sign(dy)]];
-    const dir = this.rng.pick(opts);
+    const dir = aimLightning(this, u, u.x, u.y, undefined, this.rng);
     const fireAt = this.time + RICH.unleashDelay;
-    u.channel = { dir, fireAt };
-    const word = dir[0] > 0 ? '右' : dir[0] < 0 ? '左' : dir[1] > 0 ? '下' : '上';
-    this.announce(u, name, `${word}へ稲妻を溜め始めた`);
+    u.channel = { dir, fireAt, freeUntil: this.time + RICH.unleashFree };
+    this.announce(u, name, `稲妻を溜め始めた（${RICH.unleashFree}秒間は動ける）`);
     this.emit({ type: 'charge', uid: u.uid, dir, fireAt, time: this.time });
   }
 

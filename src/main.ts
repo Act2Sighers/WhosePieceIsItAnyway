@@ -291,7 +291,10 @@ function abilityLine(u: import('./core/types').Unit): string {
     s += `<br>【フルオート・タレット】タレット ${liveTurrets(battle.units, u)} / ${RICH.turretMax} 体${left > 0 ? `（再設置まで ${left.toFixed(1)} 秒）` : ''}`;
   }
   if (u.hasteUntil !== undefined && battle.time < u.hasteUntil) s += `<br>【スタミナ・デリバリー】行動ゲージ ×${RICH.deliveryHaste}（残り ${(u.hasteUntil - battle.time).toFixed(1)} 秒）`;
-  if (u.channel) s += `<br>【無縫の稲妻】放つまで ${Math.max(0, u.channel.fireAt - battle.time).toFixed(1)} 秒`;
+  if (u.channel) {
+    const free = u.channel.freeUntil - battle.time;
+    s += `<br>【無縫の稲妻】放つまで ${Math.max(0, u.channel.fireAt - battle.time).toFixed(1)} 秒${free > 0 ? `（あと ${free.toFixed(1)} 秒は移動・向きの変更ができる）` : ''}`;
+  }
   if (u.guarding?.alive) s += `<br>【献身】${PIECES[u.guarding.kind].name} の受けるダメージを肩代わり中`;
   if (u.guardedBy?.alive) s += `<br>【献身】${PIECES[u.guardedBy.kind].name} に守られている`;
   if (u.armor && u.armor.count > 0 && battle.time < u.armor.until) {
