@@ -4,7 +4,7 @@ import { MAX_NON_KING, NATIVE_KING_IDS, PALETTE_GROUPS, PIECES, ROYAL_HP_BONUS, 
 import { Rng, randomSeed } from './core/rng';
 import type { RuleSet, Team, TeamSetup } from './core/types';
 import { RICH, awakeningOf, promotionOf, promotionProgress } from './core/abilities';
-import { alliesAdjacent, attackMultiplier, chattyFactor, countDeficit, dayPhase, isCounted, liveCogs, lunarFactor, onSunLine, royalTrait } from './core/rules';
+import { alliesAdjacent, attackMultiplier, chattyFactor, countDeficit, dayPhase, isCounted, liveTurrets, liveCogs, lunarFactor, onSunLine, royalTrait } from './core/rules';
 import { BattleView, type LogEntry } from './ui/battleView';
 import { CANVAS_PX, CELL, PAD, drawCrown, drawPiece, hpColor, setupCanvas } from './ui/draw';
 import { Editor, drawMoveDiagram, type Tool } from './ui/editor';
@@ -108,10 +108,10 @@ window.addEventListener('pointermove', (ev) => {
         `<b style="color:${u.team === 0 ? '#79a6f0' : '#f08181'}">${u.team === 0 ? '左' : '右'}の${d.name}</b>` +
         (u.isKing ? '<b style="color:#ffd34d">［王駒］</b>' : '') +
         (u.stats.originalKind !== u.kind ? `（元：${PIECES[u.stats.originalKind].name}）` : '') +
-        (u.bombAt !== undefined ? '<br>爆発待ち' : d.uncounted ? '' :
+        (u.bombAt !== undefined ? '<br>爆発待ち' : d.uncounted && u.kind !== 'TR' ? '' :
           `<br>HP ${u.hp} / ${u.maxHp}　攻撃 ${d.slides.length ? d.atk : d.stepAtk}　間隔 ${d.interval}s` +
           (battle.rule === 'rich' && battle.actionRate(u) !== 1 ? `（行動ゲージ ×${battle.actionRate(u).toFixed(2)}）` : '')) +
-        abilityLine(u) +
+        abilityLine(u) + (u.kind === 'TR' ? '<br>駒の数には数えない。桂馬跳びの位置の敵をランダムに撃つ' : '') +
         `<br>与ダメージ ${u.stats.damageDealt}　撃破 ${u.stats.kills}`;
       tooltip.classList.remove('hidden');
       const r = canvas.getBoundingClientRect();
@@ -285,6 +285,14 @@ function abilityLine(u: import('./core/types').Unit): string {
     s += `<br>【夜の足音】暗闇 ${battle.darkCells(u.team).length} マス・ダメージ ${battle.darknessDamage()}`;
   }
   if (royalTrait(u).halo) s += `<br>【朝の眼差し】聖域 残り ${32 - battle.sanctSpent[u.team].size} マス`;
+  const tr = royalTrait(u);
+  if (tr.turret) {
+    const left = Math.max(0, (u.turretReadyAt ?? 0) - battle.time);
+    s += `<br>【フルオート・タレット】タレット ${liveTurrets(battle.units, u)} / ${RICH.turretMax} 体${left > 0 ? `（再設置まで ${left.toFixed(1)} 秒）` : ''}`;
+  }
+  if (u.perch) s += `<br>【クリスタル・ハイファイブ】${PIECES[u.perch.kind].name} に重なっている（ダメージを受けない）・連続跳躍 ${u.jumpChain ?? 0} / ${RICH.perchChain}`;
+  if (u.percher) s += `<br>${PIECES[u.percher.kind].name} が上に重なっている（移動できない）`;
+  if (u.hasteUntil !== undefined && battle.time < u.hasteUntil) s += `<br>【スタミナ・デリバリー】行動ゲージ ×${RICH.deliveryHaste}（残り ${(u.hasteUntil - battle.time).toFixed(1)} 秒）`;
   if (u.channel) s += `<br>【無縫の稲妻】放つまで ${Math.max(0, u.channel.fireAt - battle.time).toFixed(1)} 秒`;
   if (u.guarding?.alive) s += `<br>【献身】${PIECES[u.guarding.kind].name} の受けるダメージを肩代わり中`;
   if (u.guardedBy?.alive) s += `<br>【献身】${PIECES[u.guardedBy.kind].name} に守られている`;

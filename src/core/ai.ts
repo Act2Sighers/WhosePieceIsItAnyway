@@ -77,6 +77,14 @@ export const AI = {
   sunshineWait: 1,
   /** 【陽光】傷ついた駒が陽光の届くマスへ移る重み（失ったHPの割合に掛ける） */
   sunshineLine: 3,
+  /** 【フルオート・タレット】タレットを置くこと自体の価値 */
+  turretPlace: 10,
+  /** 【クリスタル・ハイファイブ】駒に重なって身を守ることの価値／味方の動きを止めてしまうことのコスト */
+  perchRest: 3,
+  perchPin: 1.5,
+  /** 【スタミナ・デリバリー】行動ゲージを速めることの価値／傷ついた駒が配達の届くマスへ移る重み */
+  deliveryHaste: 4,
+  deliveryLine: 2,
   /** 行動選択のゆらぎ */
   noise: 1.5,
   /** この時間を過ぎると徐々に攻撃的になる */
@@ -133,9 +141,29 @@ function slideHit(u: Unit, i: number, bounced: boolean): number {
 function attackDamage(ctx: AiContext, u: Unit, a: Extract<Action, { kind: 'attack' }>): number {
   const mul = attackMultiplier(ctx, u);
   if (a.mode === 'cannon') return RICH.cannonDamage * mul;
-  if (a.mode === 'slide') return slideHit(u, a.dist, !!a.via) * mul;
+  if (a.mode === 'slide') return slideHit(u, a.dist, !!a.via) * mul * (a.snap ? RICH.snapRatio : 1);
   return defOf(u).stepAtk * mul;
 }
+
+/** 【マタタビ・アクロバット】(fx,fy) から (tx,ty) へ moved マス動いたときに突風が当たる敵と、突風の距離 */
+function gustHits(ctx: AiContext, u: Unit, fx: number, fy: number, tx: number, ty: number, moved: number): { e: Unit; d: number }[] {
+  const out: { e: Unit; d: number }[] = [];
+  const sx = Math.sign(tx - fx), sy = Math.sign(ty - fy);
+  for (const [dx, dy] of [[1, 1], [1, -1], [-1, 1], [-1, -1]] as const) {
+    if (dx === sx && dy === sy) continue;
+    for (let j = 1; j <= moved; j++) {
+      const x = fx + dx * j, y = fy + dy * j;
+      if (!inBounds(x, y)) break;
+      const o = ctx.at(x, y);
+      if (!o || o === u) continue;
+      if (o.team !== u.team && isTargetable(o)) out.push({ e: o, d: j });
+      break;
+    }
+  }
+  return out;
+}
+const gustValue = (ctx: AiContext, u: Unit, fx: number, fy: number, tx: number, ty: number, moved: number) =>
+  gustHits(ctx, u, fx, fy, tx, ty, moved).reduce((acc, { e, d }) => acc + attackValue(RICH.gustDamage * (1 + RICH.gustPerCell * (d - 1)), e), 0);
 
 /** 敵 e の脅威の重み（mover より先に動く敵ほど脅威） */
 const threatWeight = (e: Unit, mover: Unit) => (e.cd <= defOf(mover).interval ? 1 : 0.5);
@@ -164,6 +192,21 @@ function addThreat(ctx: AiContext, map: Float32Array, e: Unit, ex: number, ey: n
       if (blocked(x, y)) {
         if (trait.passAllies && ctx.at(x, y)!.team === e.team) continue; // 【海峡渡り】味方は飛び越える
         break;
+      }
+    }
+  }
+  // 【シークレット・サーカス】突進の途中の各マスから、ずれた位置の2マスへ
+  if (trait.snap) {
+    for (const v of def.slides) {
+      const [dx, dy] = toWorld(v, e.team);
+      const { cells, bounce } = slideLine(ex, ey, dx, dy, e.technique === 'wallKick');
+      for (let i = 0; i < cells.length; i++) {
+        const [x, y] = cells[i];
+        if (blocked(x, y)) break;
+        const b = bounce >= 0 && i >= bounce;
+        const cdx = b ? cells[bounce][0] - cells[bounce - 1][0] : dx, cdy = b ? cells[bounce][1] - cells[bounce - 1][1] : dy;
+        const d = slideHit(e, i + 1, b) * RICH.snapRatio * w;
+        for (const [sx, sy] of [[x + cdx, y], [x, y + cdy]]) if (inBounds(sx, sy)) map[idx(sx, sy)] += d;
       }
     }
   }
@@ -274,6 +317,11 @@ function dangerCost(dmg: number, u: Unit, selfValue: number, risk: number): numb
 export function chooseAction(ctx: AiContext, u: Unit): Action {
   const actions = generateActions(ctx, u);
   if (actions.length === 1) return actions[0];
+  // 【フルオート・タレット】タレットは攻撃できる敵からランダムに選ぶ
+  if (u.kind === 'TR') {
+    const attacks = actions.filter((a) => a.kind === 'attack');
+    return attacks.length ? ctx.rng.pick(attacks) : actions[0];
+  }
 
   const def = defOf(u);
   const isKing = u.isKing;
@@ -352,6 +400,23 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
   const sunLit = (x: number, y: number) => suns.some((h) => onSunLine(h.x, h.y, x, y));
   const sunNow = sunLit(u.x, u.y);
   const missing = 1 - u.hp / u.maxHp;
+  // 【スタミナ・デリバリー】傷ついた駒は、味方の白のルークから配達が届くマスを好む
+  const couriers = wounded ? ctx.units.filter((r) => r !== u && r.team === u.team && canAct(r) && royalTrait(r).delivery) : [];
+  const reachable = (x: number, y: number) => couriers.some((r) => {
+    if (r.x !== x && r.y !== y) return false;
+    const dx = Math.sign(x - r.x), dy = Math.sign(y - r.y);
+    for (let cx = r.x + dx, cy = r.y + dy; cx !== x || cy !== y; cx += dx, cy += dy) {
+      const o = ctx.at(cx, cy);
+      if (o && o !== u) return false;
+    }
+    return true;
+  });
+  const reachNow = couriers.length > 0 && reachable(u.x, u.y);
+  // 【マキヅノ・インパクト】崩落1回の期待値（落石のマスはランダム）
+  const bull = royalTrait(u).bullfight;
+  const collapseValue = bull
+    ? enemies.reduce((acc, e) => acc + attackValue(RICH.rockDamage, e), 0) * RICH.rockCells / (N * N) : 0;
+  const gusty = !!royalTrait(u).gust;
 
   // 【献身】の対象
   const devotee = promo?.trigger === 'adjacent' ? devotionTarget(ctx.rule, u, ctx.units) : null;
@@ -379,6 +444,7 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
     if (u.chatty) s += (chattyFactor(ctx, u, x, y) - chattyNow) * AI.chattyValue;
     s += sanctuaryBonus(x, y);
     if (wounded && sunLit(x, y) !== sunNow) s += (sunNow ? -1 : 1) * missing * AI.sunshineLine;
+    if (couriers.length && reachable(x, y) !== reachNow) s += (reachNow ? -1 : 1) * missing * AI.deliveryLine;
     const promotes = promotesBy(x, y);
     if (promotes) s += promoGain * AI.promote;
     else if (devotee) s += delta(cheb(u.x, u.y, devotee.x, devotee.y), cheb(x, y, devotee.x, devotee.y)) * AI.devotionPull;
@@ -411,14 +477,50 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
         const d = galeDamage(RICH.galeBase, a.slide ? a.dist : cheb(u.x, u.y, a.x, a.y));
         for (const e of foesAt(ctx, u, galeCells(a.x, a.y))) s += attackValue(d, e) * aggression;
       }
+      const moved = a.slide ? a.dist : cheb(u.x, u.y, a.x, a.y);
+      if (gusty) s += gustValue(ctx, u, u.x, u.y, a.x, a.y, moved) * aggression;
+      if (bull && moved >= 2 && !inBounds(a.x + Math.sign(a.x - u.x), a.y + Math.sign(a.y - u.y))) s += collapseValue * aggression;
+    } else if (a.kind === 'deploy') {
+      // 【フルオート・タレット】自身はその場に留まる
+      s = -dangerCost(hereThreat, body, selfValue, risk) + (isKing ? alliesAround(u.x, u.y) * AI.kingHuddle : 0) + AI.turretPlace;
+      let opp = 0;
+      for (const [dx, dy] of KNIGHT_JUMPS) {
+        const x = a.x + dx, y = a.y + dy;
+        if (!inBounds(x, y)) continue;
+        const o = ctx.at(x, y);
+        if (o && o.team !== u.team && isTargetable(o)) opp = Math.max(opp, attackValue(PIECES.TR.stepAtk, o));
+      }
+      s += opp * 0.6;
+      // 壊されやすいマスは避ける
+      s -= Math.min(1, threat[idx(a.x, a.y)] / PIECES.TR.hp) * PIECES.TR.value * 0.5;
+    } else if (a.kind === 'jump') {
+      // 【クリスタル・ハイファイブ】重なっている間は一切のダメージを受けない。降りるときに敵へダメージ／味方を回復
+      const t = a.target;
+      s = AI.perchRest + (t.team !== u.team ? attackValue(RICH.perchDamage, t) * aggression : healValue(t, RICH.perchHeal) - AI.perchPin);
+      s += delta(curNear, nearestDist(t.x, t.y)) * approachW * 0.5;
+    } else if (a.kind === 'deliver') {
+      // 【スタミナ・デリバリー】
+      const t = a.target;
+      const moved = a.mode === 'slide' ? a.dist : 0;
+      const stiff = STIFF_PER_SQUARE * moved;
+      const hasted = t.hasteUntil !== undefined && t.hasteUntil > ctx.time + 1;
+      s = healValue(t, RICH.deliveryHeal * (1 + RICH.deliveryPerCell * moved)) + (hasted ? 0 : AI.deliveryHaste * (t.isKing ? 0.5 : 1));
+      s -= dangerCost(threat[idx(a.endX, a.endY)] * (1 + stiff * 0.5), body, selfValue, risk);
+      s -= stiff * AI.stiffCost;
     } else if (a.kind === 'heal') {
       s = healValue(a.target, RICH.lamplightHeal) * aggression + 1;
       s -= dangerCost(hereThreat, body, selfValue, risk) * 0.5;
     } else {
       const dmg = attackDamage(ctx, u, a);
-      const stiff = a.mode === 'slide' ? STIFF_PER_SQUARE * a.dist : 0;
+      const stiff = a.mode === 'slide' ? STIFF_PER_SQUARE * (a.dist + (a.kick?.dist ?? 0)) : 0;
       const t = a.target;
       s = attackValue(dmg, t) * aggression;
+      // 【シークレット・サーカス】折り返した先での攻撃
+      if (a.kick?.target) {
+        const d2 = slideDamage(def, a.dist + a.kick.dist) * RICH.wallKickSlide * attackMultiplier(ctx, u) * (a.kick.snap ? RICH.snapRatio : 1);
+        s += attackValue(d2, a.kick.target) * aggression;
+      }
+      if (gusty && a.mode === 'slide' && a.dist > 0) s += gustValue(ctx, u, u.x, u.y, a.endX, a.endY, a.dist) * aggression;
       // 【跳弾】跳ね先の候補への価値の平均
       if (u.technique === 'ricochet') {
         const foes = foesAt(ctx, u, KNIGHT_JUMPS.map(([dx, dy]) => [t.x + dx, t.y + dy] as [number, number]), t);
@@ -430,7 +532,7 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
         for (const e of foesAt(ctx, u, galeCells(a.endX, a.endY), t)) s += attackValue(d, e) * aggression;
       }
       // 攻撃後の位置の危険（倒せる相手からの脅威は差し引かない簡易評価）
-      let endThreat = threat[idx(a.endX, a.endY)];
+      let endThreat = a.kick ? threat[idx(a.kick.x, a.kick.y)] : threat[idx(a.endX, a.endY)];
       // 【圧倒】押し出した相手からの脅威は、押し出した先から見積もり直す（隣にしか攻撃できない相手なら届かなくなる）
       if (u.technique === 'overwhelm' && a.mode === 'slide' && a.dist > 0 && canAct(t) && !PIECES[t.kind].immobile) {
         const px = t.x + Math.sign(t.x - a.endX), py = t.y + Math.sign(t.y - a.endY);

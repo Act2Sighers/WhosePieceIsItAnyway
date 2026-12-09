@@ -137,6 +137,7 @@ export class Battle implements BoardLike {
     }
     if (u.chatty) r *= chattyFactor(this, u);
     if (u.lunar) r *= lunarFactor(this.units, u);
+    if (u.hasteUntil !== undefined && this.time < u.hasteUntil) r *= RICH.deliveryHaste;
     return r;
   }
 
@@ -175,6 +176,7 @@ export class Battle implements BoardLike {
         if (remains.some((h) => h.team !== u.team && cheb(h.x, h.y, u.x, u.y) <= RICH.remainsRadius)) r *= RICH.remainsSlow;
         if (u.chatty) r *= chattyFactor(this, u);
         if (u.lunar) r *= lunarFactor(this.units, u);
+        if (u.hasteUntil !== undefined && this.time < u.hasteUntil) r *= RICH.deliveryHaste;
         u.cd -= dt * r;
         if (u.cd <= 0) ready.push(u);
       }
@@ -232,8 +234,28 @@ export class Battle implements BoardLike {
     u.cdTotal = u.cd;
   }
 
+  /**
+   * u が今のマスから離れる（移動・倒れる・爆発・消える）。
+   * 【クリスタル・ハイファイブ】上に駒が重なっていれば、その駒がそのままマスに残る。
+   */
+  private vacate(u: Unit) {
+    const i = u.y * BOARD_SIZE + u.x;
+    if (this.grid[i] === u) this.grid[i] = null;
+    const k = u.percher;
+    if (k) {
+      u.percher = undefined;
+      k.perch = undefined;
+      k.jumpChain = 0;
+      if (k.alive) this.grid[i] = k;
+    }
+    if (u.perch) {
+      u.perch.percher = undefined;
+      u.perch = undefined;
+    }
+  }
+
   private moveUnit(u: Unit, x: number, y: number) {
-    this.grid[u.y * BOARD_SIZE + u.x] = null;
+    this.vacate(u);
     u.x = x;
     u.y = y;
     this.grid[y * BOARD_SIZE + x] = u;
@@ -262,20 +284,61 @@ export class Battle implements BoardLike {
       return;
     }
 
+    if (a.kind === 'deploy') {
+      this.deployTurret(u, a.x, a.y);
+      this.setCooldown(u, def.interval);
+      return;
+    }
+
+    if (a.kind === 'deliver') {
+      this.deliver(u, a);
+      return;
+    }
+
+    if (a.kind === 'jump') {
+      this.jump(u, a.target);
+      return;
+    }
+
     if (a.kind === 'move') {
       const fx = u.x, fy = u.y;
+      // 【クリスタル・ハイファイブ】重なっていた駒から降りる
+      const old = u.perch;
+      if (old) {
+        old.percher = undefined;
+        u.perch = undefined;
+      }
+      u.jumpChain = 0;
       u.traveled += a.slide ? a.dist : cheb(fx, fy, a.x, a.y);
       if (a.slide && !a.via) this.leaveVeins(u, fx, fy, a.x, a.y, a.dist);
       this.moveUnit(u, a.x, a.y);
       this.emit({ type: 'move', uid: u.uid, fx, fy, tx: a.x, ty: a.y, time: this.time, slide: a.slide, via: a.via });
       this.setCooldown(u, def.interval + (a.slide ? STIFF_PER_SQUARE * a.dist : 0));
+      if (old) {
+        this.leavePerch(u, old);
+        if (this.result || !u.alive) return;
+      }
       this.growFruit(u, fx, fy);
       this.landOn(u);
       if (this.result) return;
+      const moved = a.slide ? a.dist : cheb(fx, fy, a.x, a.y);
       // 【氷雨】【鎌鼬】
       if (u.technique === 'hail') this.sweep(u, 'hail', hailCells(fx, fy, a.x, a.y), RICH.hailDamage);
-      else if (u.technique === 'gale') this.sweep(u, 'gale', galeCells(a.x, a.y), galeDamage(RICH.galeBase, a.slide ? a.dist : cheb(fx, fy, a.x, a.y)));
+      else if (u.technique === 'gale') this.sweep(u, 'gale', galeCells(a.x, a.y), galeDamage(RICH.galeBase, moved));
       if (this.result || !u.alive) return;
+      // 【マタタビ・アクロバット】
+      if (royalTrait(u).gust) {
+        this.gust(u, fx, fy, a.x, a.y, moved);
+        if (this.result || !u.alive) return;
+      }
+      // 【マキヅノ・インパクト】2マス以上進み、終点の1マス先が盤の外
+      if (royalTrait(u).bullfight && moved >= 2) {
+        const sx = Math.sign(a.x - fx), sy = Math.sign(a.y - fy);
+        if (!inBounds(a.x + sx, a.y + sy)) {
+          this.collapse(u);
+          if (this.result || !u.alive) return;
+        }
+      }
       this.tryPromote(u);
       return;
     }
@@ -289,6 +352,8 @@ export class Battle implements BoardLike {
       this.moveUnit(u, a.endX, a.endY);
     }
     let base = a.mode === 'slide' ? slideDamage(def, a.dist) : a.mode === 'cannon' ? RICH.cannonDamage : def.stepAtk;
+    // 【シークレット・サーカス】スナップ
+    if (a.snap) base *= RICH.snapRatio;
     // 【壁蹴り】折り返した突進／【圧倒】1マス以上進んでからの突進
     if (a.mode === 'slide' && a.via) base *= RICH.wallKickSlide;
     const overwhelm = u.technique === 'overwhelm' && a.mode === 'slide' && a.dist > 0;
@@ -304,18 +369,23 @@ export class Battle implements BoardLike {
     this.emit({
       type: 'attack', uid: u.uid, target: t.uid, fx, fy, ax: u.x, ay: u.y, tx, ty,
       dmg, mode: a.mode, dist: a.dist, time: this.time, armored, guard: this.guardOf(t)?.uid, via: a.via,
-      overwhelm: overwhelm || undefined,
+      overwhelm: overwhelm || undefined, snap: a.snap || undefined,
     });
-    this.setCooldown(u, def.interval + (a.mode === 'slide' ? STIFF_PER_SQUARE * a.dist : 0));
+    this.setCooldown(u, def.interval + (a.mode === 'slide' ? STIFF_PER_SQUARE * (a.dist + (a.kick?.dist ?? 0)) : 0));
     this.damage(u, t, dmg);
     if (this.result) return;
     // 【圧倒】当たった駒を突進と同じ方向へ1マス押し出す
     if (overwhelm) {
-      this.push(u, t, Math.sign(tx - u.x), Math.sign(ty - u.y));
+      const pushed = this.push(u, t, Math.sign(tx - u.x), Math.sign(ty - u.y));
       if (this.result) return;
+      // 【マキヅノ・インパクト】2マス以上進んで押し出したら崩落
+      if (pushed && a.dist >= 2 && royalTrait(u).bullfight) {
+        this.collapse(u);
+        if (this.result || !u.alive) return;
+      }
     }
-    // 【跳弾】
-    if (u.technique === 'ricochet') {
+    // 【跳弾】（【フルオート・タレット】のタレットは、持ち主が跳弾を修得していれば跳弾が起きる）
+    if (u.technique === 'ricochet' || (u.kind === 'TR' && u.summoner?.technique === 'ricochet')) {
       this.ricochet(u, t, tx, ty, raw);
       if (this.result) return;
     }
@@ -324,7 +394,17 @@ export class Battle implements BoardLike {
       this.sweep(u, 'gale', galeCells(u.x, u.y).filter(([x, y]) => this.at(x, y) !== t), galeDamage(RICH.galeBase, a.dist));
       if (this.result || !u.alive) return;
     }
-    if (a.mode === 'slide' && a.dist > 0) {
+    // 【マタタビ・アクロバット】突進攻撃での移動
+    if (a.mode === 'slide' && a.dist > 0 && royalTrait(u).gust) {
+      this.gust(u, fx, fy, u.x, u.y, a.dist);
+      if (this.result || !u.alive) return;
+    }
+    // 【シークレット・サーカス】スナップした敵を壁にして折り返す
+    if (a.kick) {
+      this.snapKick(u, a.kick, a.dist, mul);
+      if (this.result || !u.alive) return;
+    }
+    if (a.mode === 'slide' && (a.dist > 0 || a.kick)) {
       // 突進の終点が水脈・暗闇・聖域なら、攻撃の後で踏む
       this.landOn(u);
       if (this.result) return;
@@ -335,10 +415,11 @@ export class Battle implements BoardLike {
   // ---------------- 【開発】【発見】の技 ----------------
 
   /** 【圧倒】by の突進が当たった t を (dx,dy) へ1マス押し出す（先に駒がいるか盤外なら押し出さない） */
-  private push(by: Unit, t: Unit, dx: number, dy: number) {
-    if (!t.alive || t.team === by.team || !isTargetable(t) || PIECES[t.kind].immobile) return;
+  private push(by: Unit, t: Unit, dx: number, dy: number): boolean {
+    // 【クリスタル・ハイファイブ】上に駒が重なっている駒は押し出せない
+    if (!t.alive || t.team === by.team || !isTargetable(t) || PIECES[t.kind].immobile || t.percher) return false;
     const x = t.x + dx, y = t.y + dy;
-    if (!inBounds(x, y) || this.at(x, y)) return;
+    if (!inBounds(x, y) || this.at(x, y)) return false;
     const fx = t.x, fy = t.y;
     // 本人の移動ではないので、初回2マス前進などの扱いは変えない
     const moved = t.hasMoved;
@@ -347,6 +428,168 @@ export class Battle implements BoardLike {
     this.emit({ type: 'push', uid: t.uid, by: by.uid, fx, fy, tx: x, ty: y, time: this.time });
     // 押し出された先が水脈・暗闇なら踏む
     this.landOn(t);
+    return true;
+  }
+
+  // ---------------- 黒・白のナイト／ルーク／ビショップの王位覚醒 ----------------
+
+  /** 【フルオート・タレット】(x,y) にタレットを置く */
+  private deployTurret(u: Unit, x: number, y: number) {
+    const t = this.spawn(u.team, 'TR', x, y, false);
+    t.summoner = u;
+    t.cd = defOf(t).interval * 0.5;
+    t.cdTotal = t.cd;
+    this.emit({ type: 'spawn', uid: t.uid, by: u.uid, time: this.time });
+  }
+
+  /** 【マキヅノ・インパクト】崩落：ランダムなマスに落石し、そこにいる敵にダメージ */
+  private collapse(u: Unit) {
+    const all: [number, number][] = [];
+    for (let y = 0; y < BOARD_SIZE; y++) for (let x = 0; x < BOARD_SIZE; x++) all.push([x, y]);
+    this.rng.shuffle(all);
+    const cells = all.slice(0, RICH.rockCells);
+    this.emit({ type: 'rockfall', uid: u.uid, cells, time: this.time });
+    const foes = cells.map(([x, y]) => this.at(x, y)).filter((e): e is Unit => !!e && e.team !== u.team && isTargetable(e));
+    for (const e of foes) {
+      if (this.result) return;
+      if (!isTargetable(e) || e.team === u.team) continue;
+      let dmg = Math.max(1, Math.round(RICH.rockDamage * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
+      dmg = this.armorCut(e, dmg);
+      this.emit({ type: 'hurt', uid: u.uid, target: e.uid, dmg, time: this.time, guard: this.guardOf(e)?.uid });
+      this.damage(u, e, dmg);
+    }
+  }
+
+  /** 【マタタビ・アクロバット】風影：始点 (fx,fy) から、移動した向き以外の斜め3方向へ moved マスまで突風が飛ぶ */
+  private gust(u: Unit, fx: number, fy: number, tx: number, ty: number, moved: number) {
+    if (moved <= 0) return;
+    const sx = Math.sign(tx - fx), sy = Math.sign(ty - fy);
+    const paths: { cells: [number, number][]; hit?: number }[] = [];
+    const hits: { e: Unit; d: number }[] = [];
+    for (const [dx, dy] of [[1, 1], [1, -1], [-1, 1], [-1, -1]] as const) {
+      if (dx === sx && dy === sy) continue;
+      const cells: [number, number][] = [];
+      let hit: Unit | undefined;
+      for (let j = 1; j <= moved; j++) {
+        const x = fx + dx * j, y = fy + dy * j;
+        if (!inBounds(x, y)) break;
+        cells.push([x, y]);
+        const o = this.at(x, y);
+        if (!o) continue;
+        if (o !== u && o.team !== u.team && isTargetable(o)) {
+          hit = o;
+          hits.push({ e: o, d: j });
+        }
+        break;
+      }
+      if (cells.length) paths.push({ cells, hit: hit?.uid });
+    }
+    if (!paths.length) return;
+    this.emit({ type: 'gust', uid: u.uid, fx, fy, paths, time: this.time });
+    for (const { e, d } of hits) {
+      if (this.result) return;
+      if (!isTargetable(e) || e.team === u.team) continue;
+      const base = RICH.gustDamage * (1 + RICH.gustPerCell * (d - 1));
+      let dmg = Math.max(1, Math.round(base * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
+      dmg = this.armorCut(e, dmg);
+      this.emit({ type: 'hurt', uid: u.uid, target: e.uid, dmg, time: this.time, guard: this.guardOf(e)?.uid });
+      this.damage(u, e, dmg);
+    }
+  }
+
+  /** 【シークレット・サーカス】スナップした敵を壁にして折り返し、進んだ先でさらに攻撃する */
+  private snapKick(u: Unit, k: NonNullable<Extract<Action, { kind: 'attack' }>['kick']>, dist1: number, mul: number) {
+    const def = defOf(u);
+    const sx = u.x, sy = u.y;
+    if (k.dist > 0) {
+      u.traveled += k.dist;
+      this.moveUnit(u, k.x, k.y);
+    }
+    const t = k.target;
+    if (!t || !t.alive || !isTargetable(t) || t.team === u.team) {
+      if (k.dist > 0) this.emit({ type: 'move', uid: u.uid, fx: sx, fy: sy, tx: u.x, ty: u.y, time: this.time, slide: true, chain: true });
+      return;
+    }
+    let base = slideDamage(def, dist1 + k.dist) * RICH.wallKickSlide * mul;
+    if (k.snap) base *= RICH.snapRatio;
+    let dmg = Math.max(1, Math.round(base * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
+    const raw = dmg;
+    dmg = this.armorCut(t, dmg);
+    this.emit({
+      type: 'attack', uid: u.uid, target: t.uid, fx: sx, fy: sy, ax: u.x, ay: u.y, tx: t.x, ty: t.y,
+      dmg, mode: 'slide', dist: dist1 + k.dist, time: this.time, armored: dmg !== raw, guard: this.guardOf(t)?.uid,
+      snap: k.snap || undefined, chain: true,
+    });
+    this.damage(u, t, dmg);
+  }
+
+  /** 【スタミナ・デリバリー】味方に配達する */
+  private deliver(u: Unit, a: Extract<Action, { kind: 'deliver' }>) {
+    const def = defOf(u);
+    const t = a.target;
+    const fx = u.x, fy = u.y;
+    const moved = a.mode === 'slide' ? a.dist : 0;
+    if (moved > 0) {
+      u.traveled += moved;
+      this.moveUnit(u, a.endX, a.endY);
+    }
+    const amount = this.heal(t, RICH.deliveryHeal * (1 + RICH.deliveryPerCell * moved));
+    u.stats.healDone += amount;
+    t.hasteUntil = this.time + RICH.deliveryDuration;
+    this.emit({ type: 'deliver', uid: u.uid, target: t.uid, fx, fy, ax: u.x, ay: u.y, amount, mode: a.mode, time: this.time });
+    this.setCooldown(u, def.interval + STIFF_PER_SQUARE * moved);
+    if (moved > 0) {
+      this.landOn(u);
+      if (this.result || !u.alive) return;
+      this.tryPromote(u);
+    }
+  }
+
+  /** 【クリスタル・ハイファイブ】t の上に跳躍して重なる */
+  private jump(u: Unit, t: Unit) {
+    const def = defOf(u);
+    const fx = u.x, fy = u.y;
+    const old = u.perch;
+    if (old) {
+      old.percher = undefined;
+      u.perch = undefined;
+    } else {
+      this.vacate(u);
+    }
+    u.x = t.x;
+    u.y = t.y;
+    u.perch = t;
+    t.percher = u;
+    u.hasMoved = true;
+    u.traveled += cheb(fx, fy, t.x, t.y);
+    u.jumpChain = (u.jumpChain ?? 0) + 1;
+    this.emit({ type: 'perch', uid: u.uid, target: t.uid, fx, fy, tx: t.x, ty: t.y, time: this.time });
+    this.setCooldown(u, def.interval);
+    if (old) {
+      this.leavePerch(u, old);
+      if (this.result || !u.alive) return;
+    }
+    if (u.technique === 'hail') {
+      this.sweep(u, 'hail', hailCells(fx, fy, t.x, t.y), RICH.hailDamage);
+      if (this.result || !u.alive) return;
+    }
+    this.tryPromote(u);
+  }
+
+  /** 【クリスタル・ハイファイブ】重なっていた駒 p から降りた：敵ならダメージ、味方なら回復 */
+  private leavePerch(u: Unit, p: Unit) {
+    this.emit({ type: 'unperch', uid: u.uid, target: p.uid, time: this.time });
+    if (!p.alive) return;
+    if (p.team !== u.team) {
+      if (!isTargetable(p)) return;
+      const dmg = this.armorCut(p, RICH.perchDamage);
+      this.emit({ type: 'hurt', uid: u.uid, target: p.uid, dmg, time: this.time, guard: this.guardOf(p)?.uid });
+      this.damage(u, p, dmg);
+    } else {
+      const amount = this.heal(p, RICH.perchHeal);
+      u.stats.healDone += amount;
+      if (amount > 0) this.emit({ type: 'mend', uid: u.uid, target: p.uid, amount, time: this.time });
+    }
   }
 
   /** 【跳弾】(hx,hy) から桂馬跳びの位置にいる敵からランダムに1体へ、本体の一部のダメージ */
@@ -552,7 +795,7 @@ export class Battle implements BoardLike {
       if (--f.fruit.left <= 0) {
         f.alive = false;
         f.diedAt = this.time;
-        this.grid[f.y * BOARD_SIZE + f.x] = null;
+        this.vacate(f);
         this.emit({ type: 'expire', uid: f.uid, time: this.time });
       }
     }
@@ -651,7 +894,9 @@ export class Battle implements BoardLike {
     }
     t.alive = false;
     t.diedAt = this.time;
-    this.grid[t.y * BOARD_SIZE + t.x] = null;
+    this.vacate(t);
+    // 【フルオート・タレット】壊されたタレットの持ち主は、少し後に再設置できる
+    if (t.kind === 'TR' && t.summoner) t.summoner.turretReadyAt = this.time + RICH.turretCooldown;
     this.recordFall(fx, fy);
     this.emit({ type: 'death', uid: t.uid, by: by.uid, time: this.time });
     if (t.isKing) {
@@ -780,7 +1025,7 @@ export class Battle implements BoardLike {
     if (this.rule !== 'rich' || !by.promoKind || !by.alive || by.bombAt !== undefined) return false;
     const p = promotionOf(this.rule, by.promoKind);
     if (p?.trigger !== 'kills' || (by.stats.kills < RICH.headhuntKills && !by.promoForced)) return false;
-    if (t.isKing || DEATH_ABILITY_KINDS.includes(t.stats.originalKind)) return false;
+    if (t.isKing || DEATH_ABILITY_KINDS.includes(t.stats.originalKind) || t.kind === 'TR') return false;
     by.promoKind = null;
     by.stats.promotedAt = this.time;
     t.team = by.team;
@@ -1013,6 +1258,21 @@ export class Battle implements BoardLike {
       this.dolledDivine(u, aw.name);
       return;
     }
+    const TRAITS: Partial<Record<string, [keyof NonNullable<Unit['royal']>, string]>> = {
+      turret: ['turret', 'タレットを設置できるようになった'],
+      bullfight: ['bullfight', '盤の端へ突き当たると崩落を起こすようになった'],
+      masquerade: ['snap', 'ずれた位置の敵にも突進攻撃できるようになった'],
+      polarStar: ['perch', '駒の上に跳躍できるようになった'],
+      delivery: ['delivery', '味方に配達できるようになった'],
+      crossKnock: ['gust', '移動の始点で風影を起こすようになった'],
+    };
+    const tr = TRAITS[aw.id];
+    if (tr) {
+      u.awakenUsed = true;
+      u.royal = { ...u.royal, [tr[0]]: true };
+      this.announce(u, aw.name, tr[1]);
+      return;
+    }
     if (aw.id === 'nocturne' || aw.id === 'halo') {
       u.awakenUsed = true;
       u.royal = { ...u.royal, ...(aw.id === 'nocturne' ? { nocturne: true } : { halo: true }) };
@@ -1166,7 +1426,7 @@ export class Battle implements BoardLike {
   private explode(b: Unit) {
     b.alive = false;
     b.diedAt = this.time;
-    this.grid[b.y * BOARD_SIZE + b.x] = null;
+    this.vacate(b);
     const r = RICH.bombRadius;
     this.emit({ type: 'explode', uid: b.uid, x: b.x, y: b.y, radius: r, time: this.time });
     const targets = this.units.filter((e) => e.team !== b.team && isTargetable(e) && cheb(b.x, b.y, e.x, e.y) <= r);

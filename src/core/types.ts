@@ -73,6 +73,18 @@ export interface Unit {
     nocturne?: boolean;
     /** 【朝の眼差し】朝の間、盤の外周が「聖域」になる */
     halo?: boolean;
+    /** 【フルオート・タレット】タレットを設置できる */
+    turret?: boolean;
+    /** 【マキヅノ・インパクト】盤の端へ突き当たる移動・2マス以上進んだ【圧倒】で「崩落」が起きる */
+    bullfight?: boolean;
+    /** 【シークレット・サーカス】突進攻撃で「スナップ」できる */
+    snap?: boolean;
+    /** 【クリスタル・ハイファイブ】駒の上に「跳躍」して重なれる */
+    perch?: boolean;
+    /** 【スタミナ・デリバリー】味方に「配達」できる */
+    delivery?: boolean;
+    /** 【マタタビ・アクロバット】移動の始点で「風影」が起きる */
+    gust?: boolean;
   };
   /** 【献身】守っている駒（この駒が受けるダメージを代わりに受ける） */
   guarding?: Unit;
@@ -100,6 +112,16 @@ export interface Unit {
   lunar?: boolean;
   /** 【陽光】8方向の線上の味方が待機で回復できる。bank は持ち主の回復の端数 */
   sunshine?: { bank: number };
+  /** 【フルオート・タレット】次にタレットを設置できるようになる時刻 */
+  turretReadyAt?: number;
+  /** 【クリスタル・ハイファイブ】重なっている駒（この駒は盤面の管理上そのマスに居ない） */
+  perch?: Unit;
+  /** 【クリスタル・ハイファイブ】上に重なっている駒 */
+  percher?: Unit;
+  /** 【クリスタル・ハイファイブ】連続で跳躍した回数（空きマスへ移動すると 0 に戻る） */
+  jumpChain?: number;
+  /** 【スタミナ・デリバリー】この時刻まで行動ゲージが速く溜まる */
+  hasteUntil?: number;
   /** 【灯篭】攻撃の代わりに回復も選べる */
   canMend?: boolean;
   /** 実り：残りの回復回数と、次に回復する時刻 */
@@ -132,24 +154,52 @@ export type Technique = 'ricochet' | 'overwhelm' | 'wallKick' | 'hail' | 'cannon
 /** cannon＝【砲撃】（動かずに上下左右の最も近い敵を撃つ） */
 export type AttackMode = 'step' | 'extra' | 'slide' | 'cannon';
 
+/** 【シークレット・サーカス】スナップからの壁蹴り：折り返した後に進む終点と、そこでの攻撃 */
+export interface SnapKick { x: number; y: number; dist: number; target?: Unit; snap?: boolean }
+
 /** 折り返し地点（【壁蹴り】で盤の端に当たったマス） */
 export type Via = [number, number];
 
 export type Action =
   | { kind: 'wait' }
   | { kind: 'move'; x: number; y: number; dist: number; slide: boolean; via?: Via }
-  | { kind: 'attack'; mode: AttackMode; target: Unit; endX: number; endY: number; dist: number; via?: Via }
+  | {
+    kind: 'attack'; mode: AttackMode; target: Unit; endX: number; endY: number; dist: number; via?: Via;
+    /** 【シークレット・サーカス】本来のマスではなく、ずれた位置の敵を攻撃する */
+    snap?: boolean;
+    /** 【シークレット・サーカス】スナップした敵を壁にして折り返し、(x,y) まで進む（target があればさらに攻撃する） */
+    kick?: SnapKick;
+  }
+  /** 【フルオート・タレット】(x,y) にタレットを設置する */
+  | { kind: 'deploy'; x: number; y: number }
+  /** 【スタミナ・デリバリー】味方への配達（slide＝突進の要領、cannon＝砲撃の要領） */
+  | { kind: 'deliver'; mode: 'slide' | 'cannon'; target: Unit; endX: number; endY: number; dist: number }
+  /** 【クリスタル・ハイファイブ】target の上に跳躍して重なる */
+  | { kind: 'jump'; target: Unit }
   /** 【灯篭】味方の回復（移動・攻撃の代わり） */
   | { kind: 'heal'; target: Unit };
 
 export type BattleEvent =
-  | { type: 'move'; uid: number; fx: number; fy: number; tx: number; ty: number; time: number; slide: boolean; via?: Via }
+  /** chain＝直前の攻撃の着弾に続けて動く（【シークレット・サーカス】の折り返し） */
+  | { type: 'move'; uid: number; fx: number; fy: number; tx: number; ty: number; time: number; slide: boolean; via?: Via; chain?: boolean }
   | {
     type: 'attack'; uid: number; target: number; fx: number; fy: number; ax: number; ay: number; tx: number; ty: number;
     dmg: number; mode: AttackMode; dist: number; time: number; armored?: boolean; guard?: number; via?: Via;
     /** 【圧倒】でダメージが増えた */
     overwhelm?: boolean;
+    /** 【シークレット・サーカス】スナップした／直前の攻撃の着弾に続けて動いた */
+    snap?: boolean;
+    chain?: boolean;
   }
+  /** 【マキヅノ・インパクト】崩落：cells に落石 */
+  | { type: 'rockfall'; uid: number; cells: [number, number][]; time: number }
+  /** 【マタタビ・アクロバット】風影：(fx,fy) から突風が paths を飛ぶ（hit は当たった駒） */
+  | { type: 'gust'; uid: number; fx: number; fy: number; paths: { cells: [number, number][]; hit?: number }[]; time: number }
+  /** 【スタミナ・デリバリー】配達 */
+  | { type: 'deliver'; uid: number; target: number; fx: number; fy: number; ax: number; ay: number; amount: number; mode: 'slide' | 'cannon'; time: number }
+  /** 【クリスタル・ハイファイブ】target の上に跳躍した／重なりを解いた */
+  | { type: 'perch'; uid: number; target: number; fx: number; fy: number; tx: number; ty: number; time: number }
+  | { type: 'unperch'; uid: number; target: number; time: number }
   /** 【跳弾】(fx,fy) から (tx,ty) へ跳ねた（target が無ければ外れ） */
   | { type: 'ricochet'; uid: number; fx: number; fy: number; tx: number; ty: number; target?: number; dmg?: number; armored?: boolean; guard?: number; time: number }
   /** 【圧倒】uid が by に押し出された */

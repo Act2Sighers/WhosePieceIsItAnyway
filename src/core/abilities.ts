@@ -17,7 +17,8 @@ export type AwakeningId =
   | 'awakening' | 'innerBomb' | 'holyRemains' | 'goodBoy'
   | 'bonVoyage' | 'sweetsSeller' | 'wingdom' | 'onslaught'
   | 'mirror' | 'glow' | 'lion' | 'dolled' | 'unleash'
-  | 'nocturne' | 'halo';
+  | 'nocturne' | 'halo'
+  | 'turret' | 'bullfight' | 'masquerade' | 'polarStar' | 'delivery' | 'crossKnock';
 
 export interface PromotionInfo {
   id: PromotionId;
@@ -160,6 +161,26 @@ export const RICH = {
   darknessPerFall: 3,
   /** 【朝の眼差し】聖域の回復量（最大HPに対する割合） */
   sanctuaryHeal: 0.2,
+  /** 【フルオート・タレット】同時に設置できる数／壊されてから再設置できるまでの秒数（性能は pieces.ts の TR） */
+  turretMax: 2,
+  turretCooldown: 3,
+  /** 【マキヅノ・インパクト】崩落で落石が起きるマスの数・落石のダメージ */
+  rockCells: 3,
+  rockDamage: 30,
+  /** 【シークレット・サーカス】スナップで当てたときのダメージ倍率（壁蹴りの倍率は wallKickSlide） */
+  snapRatio: 1.0,
+  /** 【クリスタル・ハイファイブ】重なりを解いたときに敵へ与えるダメージ／味方を回復する量／連続で跳躍できる回数 */
+  perchDamage: 20,
+  perchHeal: 20,
+  perchChain: 3,
+  /** 【スタミナ・デリバリー】配達の回復量（突進の要領なら1マスごとに増える割合）・行動ゲージの倍率と秒数 */
+  deliveryHeal: 15,
+  deliveryPerCell: 0.15,
+  deliveryHaste: 1.6,
+  deliveryDuration: 3,
+  /** 【マタタビ・アクロバット】突風のダメージ（突風が1マス進むごとに増える割合） */
+  gustDamage: 10,
+  gustPerCell: 0.15,
 };
 
 /** ポーン格（【灯の導き】の判定から外す） */
@@ -296,6 +317,30 @@ const RICH_AWAKENINGS: Partial<Record<PieceId, AwakeningInfo>> = {
   WK: {
     id: 'halo', name: '朝の眼差し', en: 'HaloofHorizon', trigger: 'royal',
     desc: `王位を得るとすぐ（試合開始時を含む）発動。王位を持っている間、盤上に「朝」が訪れる（試合開始から ${RICH.phaseLength * 2}〜${RICH.phaseLength * 3} 秒、${RICH.phaseLength * 4}〜${RICH.phaseLength * 5} 秒、…。開始直後の ${RICH.phaseLength} 秒間は来ない）。朝の間、盤の外周32マスが「聖域」になる。聖域は、移動・突進でそのマスに入った味方のHPを最大HPの ${Math.round(RICH.sanctuaryHeal * 100)}% 回復する。HPが減っていない駒と、同じ朝のうちに聖域で回復した駒には反応しない。一度でも味方を回復したマスは、以後の朝には聖域にならない。`,
+  },
+  BN: {
+    id: 'turret', name: 'フルオート・タレット', en: 'ShootingTrial', trigger: 'royal',
+    desc: `王位を得るとすぐ（試合開始時を含む）発動。王位を持っている間、移動・攻撃の代わりに「タレット設置」ができる：自身から桂馬跳びの位置（前後2マス＋左右1マス／左右2マス＋前後1マス）の空きマスに「タレット」を置く。タレットはHP ${PIECES.TR.hp}・攻撃力 ${PIECES.TR.stepAtk}・行動間隔 ${PIECES.TR.interval} 秒で、移動せず、桂馬跳びの位置にいる敵からランダムに1体を攻撃する（いなければ待機）。駒の数には数えないが、攻撃でき、壊すと撃破に数える。同時に置けるのは ${RICH.turretMax} 体まで。自分のタレットが壊されてから ${RICH.turretCooldown} 秒経つと再設置できる。「跳弾」を修得していれば、タレットの攻撃でも跳弾が起きる。`,
+  },
+  BR: {
+    id: 'bullfight', name: 'マキヅノ・インパクト', en: 'BullFighting', trigger: 'royal',
+    desc: `王位を得るとすぐ（試合開始時を含む）発動。王位を持っている間、一度に2マス以上移動し、その終点から移動の方向に1マス先が盤の外なら「崩落」が起きる。「圧倒」を修得していれば、2マス以上進んだ突進攻撃で相手を押し出したときにも崩落が起きる。崩落：盤上のランダムな ${RICH.rockCells} マスに落石が起き、そこにいる敵に ${RICH.rockDamage} ダメージ。`,
+  },
+  BB: {
+    id: 'masquerade', name: 'シークレット・サーカス', en: 'Masquerade', trigger: 'royal',
+    desc: '王位を得るとすぐ（試合開始時を含む）発動。王位を持っている間、1マス以上進む突進攻撃で、本来のマス（終点の斜め前）の代わりに、本来のマスと終点のどちらにも隣接する2マスにいる敵も攻撃できる（スナップ）。「壁蹴り」を修得していれば、スナップした敵を壁にして折り返せる（もう一方のずれた位置が空いているときだけ。壁蹴りは1回の移動で1回まで）。折り返した後は進み続け、先にいる敵にも突進攻撃（スナップを含む）できる。',
+  },
+  WN: {
+    id: 'polarStar', name: 'クリスタル・ハイファイブ', en: 'PolarStar', trigger: 'royal',
+    desc: `王位を得るとすぐ（試合開始時を含む）発動。王位を持っている間、移動先に駒（敵味方を問わない）がいれば、攻撃の代わりに「跳躍」してその駒に重なれる。重なっている間、自身は一切のダメージを受けず、下の駒は移動できない。次の行動では必ず、空きマスへ移動するか別の駒へ跳躍する。重なりを解くと、下の駒が敵なら ${RICH.perchDamage} ダメージ、味方なら ${RICH.perchHeal} 回復。連続で跳躍できるのは ${RICH.perchChain} 回まで。「氷雨」を修得していれば、跳躍でも氷雨が起きる。`,
+  },
+  WR: {
+    id: 'delivery', name: 'スタミナ・デリバリー', en: 'TastyPackage', trigger: 'royal',
+    desc: `王位を得るとすぐ（試合開始時を含む）発動。王位を持っている間、敵への攻撃と同じ方法で味方に「配達」できる。配達された味方はHPが ${RICH.deliveryHeal} 回復し（突進の要領なら1マス進むごとに ${Math.round(RICH.deliveryPerCell * 100)}% 増える）、${RICH.deliveryDuration} 秒間、行動ゲージが ×${RICH.deliveryHaste} で溜まる。「砲撃」を修得していれば、砲撃の要領でも配達できる（距離による増加は無い）。`,
+  },
+  WB: {
+    id: 'crossKnock', name: 'マタタビ・アクロバット', en: 'CrossKnock', trigger: 'royal',
+    desc: `王位を得るとすぐ（試合開始時を含む）発動。王位を持っている間、移動（突進攻撃での移動を含む）すると、移動の始点で「風影」が起きる：斜め4方向のうち移動した向き以外の3方向へ、移動したのと同じ距離だけ突風が飛ぶ。突風は最初に当たった駒で止まり、それが敵なら ${RICH.gustDamage} ダメージ（突風自体が1マス進むごとに ${Math.round(RICH.gustPerCell * 100)}% 増える）。`,
   },
   GI: {
     id: 'mirror', name: '鏡の使命', en: "Mirror'sMission", trigger: 'teamDamage',

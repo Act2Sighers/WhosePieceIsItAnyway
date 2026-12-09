@@ -15,6 +15,8 @@ interface Visual {
   promoteT?: number;
   /** 撃破された駒が消え始める時刻（攻撃の着弾に合わせる） */
   deathT?: number;
+  /** タレットの砲身の向き（ラジアン） */
+  aim?: number;
 }
 
 /** 攻撃演出。座標はキャンバス上のピクセル */
@@ -52,7 +54,11 @@ type Fx =
   /** 【夜の足音】暗闇から立ち上る影 */
   | { kind: 'shade'; x: number; y: number; t0: number; seed: number }
   /** 【陽光】白のキングから味方へ届く細い光 */
-  | { kind: 'ray'; ax: number; ay: number; tx: number; ty: number; t0: number };
+  | { kind: 'ray'; ax: number; ay: number; tx: number; ty: number; t0: number }
+  /** 【マキヅノ・インパクト】落石 */
+  | { kind: 'rock'; x: number; y: number; t0: number; seed: number }
+  /** 【マタタビ・アクロバット】突風 */
+  | { kind: 'wind'; sx: number; sy: number; tx: number; ty: number; t0: number; travel: number };
 
 const FX_FADE = 0.4;
 /** 【夜の足音】暗闇の色／【朝の眼差し】聖域の色 */
@@ -60,6 +66,11 @@ const NIGHT_COLOR = '#b48cff';
 const SUN_COLOR = '#ffd75e';
 /** 朝・夜の切り替わりのフェード（秒） */
 const PHASE_FADE = 0.4;
+/** 【スタミナ・デリバリー】【クリスタル・ハイファイブ】の色 */
+const DELIVERY_COLOR = '#ff9ec7';
+const CRYSTAL_COLOR = '#9fe8ff';
+/** 落石が地面に着くまでの秒数 */
+const ROCK_FALL = 0.45;
 /** 【手管】主人と歯車の色 */
 const COG_COLOR = '#9b5cff';
 
@@ -90,6 +101,42 @@ const ease = (t: number) => 1 - (1 - t) * (1 - t);
 
 export interface LogEntry { time: number; text: string; cls: string }
 
+/** 【フルオート・タレット】タレット（台座と、標的へ向く砲身） */
+function drawTurret(ctx: CanvasRenderingContext2D, cx: number, cy: number, team: 0 | 1, aim: number, scale: number, tint?: { color: string; alpha: number }) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = '#2b2d33';
+  ctx.strokeStyle = TEAM_COLOR[team];
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+    const px = Math.cos(a) * 20, py = Math.sin(a) * 20;
+    if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.rotate(aim);
+  ctx.fillStyle = '#5b5f6b';
+  ctx.fillRect(0, -4, 24, 8);
+  ctx.strokeStyle = '#111';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(0, -4, 24, 8);
+  ctx.beginPath();
+  ctx.arc(0, 0, 10, 0, Math.PI * 2);
+  ctx.fillStyle = TEAM_COLOR[team];
+  ctx.fill();
+  ctx.stroke();
+  if (tint) {
+    ctx.globalAlpha = tint.alpha;
+    ctx.fillStyle = tint.color;
+    ctx.beginPath(); ctx.arc(0, 0, 20, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
+
 /** 戦闘イベントを受け取り、アニメーション付きで盤面を描く */
 export class BattleView {
   private vis = new Map<number, Visual>();
@@ -105,7 +152,15 @@ export class BattleView {
   private cogLostAt: { uid: number; time: number; at: number } | null = null;
   /** 直近の【氷雨】【鎌鼬】（被弾の表示を演出に合わせる） */
   private sweepAt: { uid: number; time: number; at: number } | null = null;
+  /** 【マキヅノ・インパクト】【マタタビ・アクロバット】駒ごとの被弾の表示時刻（落石・突風の到着に合わせる） */
+  private hitAt = new Map<number, { time: number; at: number }>();
   hoverUid: number | null = null;
+
+  /** 駒の上に出す文字の位置 */
+  private at(u: Unit): { x: number; y: number } {
+    const [x, y] = cellCenter(u.x, u.y);
+    return { x, y: y - 30 };
+  }
 
   constructor(private battle: Battle, private onLog: (e: LogEntry) => void) {}
 
@@ -146,20 +201,76 @@ export class BattleView {
         case 'move': {
           const dist = e.via ? pathLen(e.fx, e.fy, e.tx, e.ty, e.via) : Math.max(Math.abs(e.tx - e.fx), Math.abs(e.ty - e.fy));
           const dur = e.slide ? 0.07 + 0.035 * dist : 0.16;
-          this.v(e.uid).slide = { fx: e.fx, fy: e.fy, tx: e.tx, ty: e.ty, t0: e.time, dur, via: e.via };
-          this.lastArrive = { uid: e.uid, time: e.time, at: e.time + dur };
+          const t0 = e.chain ? Math.max(e.time, this.lastImpact) : e.time;
+          this.v(e.uid).slide = { fx: e.fx, fy: e.fy, tx: e.tx, ty: e.ty, t0, dur, via: e.via };
+          this.lastArrive = { uid: e.uid, time: e.time, at: t0 + dur };
           break;
         }
+        case 'rockfall': {
+          // 【マキヅノ・インパクト】崩落：影が広がってから岩が落ちる
+          const u = this.unit(e.uid);
+          for (const [x, y] of e.cells) {
+            const [px, py] = cellCenter(x, y);
+            this.fx.push({ kind: 'rock', x: px, y: py, t0: e.time, seed: x * 9 + y });
+            const o = this.battle.at(x, y);
+            if (o) this.hitAt.set(o.uid, { time: e.time, at: e.time + ROCK_FALL });
+          }
+          this.popups.push({ ...this.at(u), text: '崩落', color: '#d9b38c', t0: e.time, small: true });
+          this.onLog({ time: e.time, text: `${this.label(u)} の突進で崩落が起きた`, cls: u.team === 0 ? 'l' : 'r' });
+          break;
+        }
+        case 'gust': {
+          // 【マタタビ・アクロバット】風影：始点から斜めに突風が飛ぶ
+          const [sx, sy] = cellCenter(e.fx, e.fy);
+          for (const p of e.paths) {
+            const [lx, ly] = p.cells[p.cells.length - 1];
+            const [tx, ty] = cellCenter(lx, ly);
+            const travel = 0.05 + 0.05 * p.cells.length;
+            this.fx.push({ kind: 'wind', sx, sy, tx, ty, t0: e.time, travel });
+            if (p.hit !== undefined) this.hitAt.set(p.hit, { time: e.time, at: e.time + travel });
+          }
+          break;
+        }
+        case 'deliver': {
+          // 【スタミナ・デリバリー】（突進の要領なら動いてから）包みを投げる
+          let delay = 0;
+          if (e.ax !== e.fx || e.ay !== e.fy) {
+            delay = 0.07 + 0.035 * Math.max(Math.abs(e.ax - e.fx), Math.abs(e.ay - e.fy));
+            this.v(e.uid).slide = { fx: e.fx, fy: e.fy, tx: e.ax, ty: e.ay, t0: e.time, dur: delay };
+          }
+          const t = this.unit(e.target);
+          const [ax, ay] = cellCenter(e.ax, e.ay);
+          const [px, py] = cellCenter(t.x, t.y);
+          const travel = 0.12 + 0.03 * Math.max(Math.abs(t.x - e.ax), Math.abs(t.y - e.ay));
+          this.fx.push({ kind: 'arc', ax, ay, tx: px, ty: py, color: DELIVERY_COLOR, t0: e.time + delay, travel });
+          this.fx.push({ kind: 'ring', x: px, y: py, color: DELIVERY_COLOR, t0: e.time + delay + travel });
+          if (e.amount > 0) this.popups.push({ x: px, y: py - 10, text: `+${e.amount}`, color: '#7dffa0', t0: e.time + delay + travel, big: true });
+          this.popups.push({ x: px + 18, y: py + 6, text: '配達', color: DELIVERY_COLOR, t0: e.time + delay + travel, small: true });
+          break;
+        }
+        case 'perch': {
+          // 【クリスタル・ハイファイブ】駒の上へ跳躍する
+          this.v(e.uid).slide = { fx: e.fx, fy: e.fy, tx: e.tx, ty: e.ty, t0: e.time, dur: 0.22 };
+          const [px, py] = cellCenter(e.tx, e.ty);
+          this.fx.push({ kind: 'ring', x: px, y: py - 14, color: CRYSTAL_COLOR, t0: e.time + 0.22 });
+          this.popups.push({ x: px, y: py - 34, text: '跳躍', color: CRYSTAL_COLOR, t0: e.time + 0.15, small: true });
+          this.lastArrive = { uid: e.uid, time: e.time, at: e.time + 0.22 };
+          break;
+        }
+        case 'unperch':
+          break;
         case 'attack': {
+          // 【シークレット・サーカス】折り返した後の攻撃は、直前の着弾に続けて動く
+          const t0 = e.chain ? Math.max(e.time, this.lastImpact) : e.time;
           let delay = 0;
           if (e.ax !== e.fx || e.ay !== e.fy) {
             const dist = e.via ? pathLen(e.fx, e.fy, e.ax, e.ay, e.via) : Math.max(Math.abs(e.ax - e.fx), Math.abs(e.ay - e.fy));
             delay = 0.07 + 0.035 * dist;
-            this.v(e.uid).slide = { fx: e.fx, fy: e.fy, tx: e.ax, ty: e.ay, t0: e.time, dur: delay, via: e.via };
+            this.v(e.uid).slide = { fx: e.fx, fy: e.fy, tx: e.ax, ty: e.ay, t0: t0, dur: delay, via: e.via };
           }
-          this.lastArrive = { uid: e.uid, time: e.time, at: e.time + delay };
+          this.lastArrive = { uid: e.uid, time: t0, at: t0 + delay };
           const dx = Math.sign(e.tx - e.ax), dy = Math.sign(e.ty - e.ay);
-          this.v(e.uid).bump = { dx, dy, t0: e.time + delay };
+          this.v(e.uid).bump = { dx, dy, t0: t0 + delay };
           const color = TEAM_COLOR[this.unit(e.uid).team];
           const [sx, sy] = cellCenter(e.fx, e.fy);
           const [ax, ay] = cellCenter(e.ax, e.ay);
@@ -167,24 +278,24 @@ export class BattleView {
           const reach = Math.max(Math.abs(e.tx - e.ax), Math.abs(e.ty - e.ay));
           let impact: number;
           if (e.mode === 'slide') {
-            impact = e.time + delay + 0.06;
+            impact = t0 + delay + 0.06;
             const [vx, vy] = e.via ? cellCenter(e.via[0], e.via[1]) : [undefined, undefined];
-            this.fx.push({ kind: 'streak', sx, sy, ax, ay, tx: px, ty: py, color, t0: e.time, travel: delay, vx, vy });
+            this.fx.push({ kind: 'streak', sx, sy, ax, ay, tx: px, ty: py, color, t0: t0, travel: delay, vx, vy });
           } else if (e.mode === 'cannon') {
             // 【砲撃】その場から弾を撃つ
             const travel = 0.08 + 0.03 * reach;
-            impact = e.time + travel;
-            this.fx.push({ kind: 'shot', ax, ay, tx: px, ty: py, color, t0: e.time, travel });
+            impact = t0 + travel;
+            this.fx.push({ kind: 'shot', ax, ay, tx: px, ty: py, color, t0: t0, travel });
           } else if (reach >= 2) {
             // 桂馬・ナイト・ガジャなど離れたマスへの攻撃は弧を描いて飛ぶ
             const travel = 0.12 + 0.05 * reach;
-            impact = e.time + travel;
-            this.fx.push({ kind: 'arc', ax, ay, tx: px, ty: py, color, t0: e.time, travel });
+            impact = t0 + travel;
+            this.fx.push({ kind: 'arc', ax, ay, tx: px, ty: py, color, t0: t0, travel });
           } else {
-            impact = e.time + 0.06;
-            this.fx.push({ kind: 'jab', ax, ay, tx: px, ty: py, color, t0: e.time });
+            impact = t0 + 0.06;
+            this.fx.push({ kind: 'jab', ax, ay, tx: px, ty: py, color, t0: t0 });
           }
-          this.fx.push({ kind: 'glow', x: ax, y: ay, color, t0: e.time + delay });
+          this.fx.push({ kind: 'glow', x: ax, y: ay, color, t0: t0 + delay });
           this.fx.push({ kind: 'ring', x: px, y: py, color, t0: impact });
           const big = e.mode === 'slide' && e.dist >= 3;
           this.hit(e.target, e.guard, px, py, impact, String(e.dmg), big ? '#ffd34d' : '#fff', big);
@@ -192,6 +303,10 @@ export class BattleView {
           if (e.armored) this.popups.push({ x: px + 18, y: py + 4, text: '装甲', color: '#cfe8ff', t0: impact, small: true });
           // 【圧倒】
           if (e.overwhelm) this.popups.push({ x: px - 18, y: py + 4, text: '圧倒', color: '#ffb36b', t0: impact, small: true });
+          // 【シークレット・サーカス】
+          if (e.snap) this.popups.push({ x: px - 18, y: py + 4, text: 'スナップ', color: '#e2a6ff', t0: impact, small: true });
+          // タレットの砲身を標的へ向ける
+          if (this.unit(e.uid).kind === 'TR') this.v(e.uid).aim = Math.atan2(py - ay, px - ax);
           this.lastImpact = impact;
           break;
         }
@@ -277,6 +392,8 @@ export class BattleView {
           let impact = e.time + 0.08;
           const sw = this.sweepAt;
           if (sw && sw.uid === e.uid && sw.time === e.time) impact = sw.at;
+          const ha = this.hitAt.get(e.target);
+          if (ha && ha.time === e.time) impact = ha.at;
           const cl = this.cogLostAt;
           if (cl && cl.uid === e.uid && cl.time === e.time) impact = cl.at;
           const r = this.roar;
@@ -318,6 +435,10 @@ export class BattleView {
           const [px, py] = cellCenter(u.x, u.y);
           if (u.kind === 'FR') {
             this.fx.push({ kind: 'ring', x: px, y: py, color: '#8be06a', t0: e.time + 0.1 });
+          } else if (u.kind === 'TR') {
+            this.fx.push({ kind: 'ring', x: px, y: py, color: TEAM_COLOR[u.team], t0: e.time + 0.05 });
+            this.popups.push({ x: px, y: py - 26, text: 'タレット設置', color: '#e8f1ff', t0: e.time + 0.1, small: true });
+            this.v(e.uid).aim = u.team === 0 ? 0 : Math.PI;
           } else {
             this.fx.push({ kind: 'pillar', x: px, y: py, color: '#f2f7ff', t0: e.time });
             this.fx.push({ kind: 'feathers', x: px, y: py, t0: e.time, seed: e.uid });
@@ -495,6 +616,8 @@ export class BattleView {
       case 'feathers': return f.t0 + 1.2;
       case 'shade': return f.t0 + 0.9;
       case 'ray': return f.t0 + 0.5;
+      case 'rock': return f.t0 + ROCK_FALL + 0.45;
+      case 'wind': return f.t0 + f.travel + 0.3;
       case 'shot': return f.t0 + f.travel + 0.3;
       case 'hail': return f.t0 + 0.6;
       case 'gale': return f.t0 + 0.45;
@@ -754,6 +877,69 @@ export class BattleView {
             ctx.beginPath();
             ctx.moveTo(f.x, f.y + CELL * 0.2);
             ctx.quadraticCurveTo(f.x + Math.cos(a + 0.6) * len * 0.5, f.y + Math.sin(a + 0.6) * len * 0.5, f.x + Math.cos(a) * len, f.y + Math.sin(a) * len);
+            ctx.stroke();
+          }
+          ctx.restore();
+          break;
+        }
+        case 'rock': {
+          // 影が広がり、岩が落ちて砕ける
+          const age = t - f.t0;
+          ctx.save();
+          if (age < ROCK_FALL) {
+            const p = age / ROCK_FALL;
+            ctx.fillStyle = `rgba(0,0,0,${0.15 + 0.3 * p})`;
+            ctx.beginPath();
+            ctx.ellipse(f.x, f.y + 10, CELL * 0.18 * (0.4 + 0.6 * p), CELL * 0.08 * (0.4 + 0.6 * p), 0, 0, Math.PI * 2);
+            ctx.fill();
+            const ry = f.y + 6 - (1 - p * p) * CELL * 1.6;
+            ctx.fillStyle = '#7b6a58';
+            ctx.strokeStyle = '#3d3229';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            for (let i = 0; i < 7; i++) {
+              const a = (i / 7) * Math.PI * 2 + f.seed;
+              const r = CELL * (0.17 + 0.04 * Math.sin(f.seed * 3 + i * 2));
+              const px = f.x + Math.cos(a) * r, py = ry + Math.sin(a) * r * 0.85;
+              if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+            }
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+          } else {
+            const p = (age - ROCK_FALL) / 0.45;
+            ctx.globalAlpha = 1 - p;
+            ctx.fillStyle = '#8a7763';
+            for (let i = 0; i < 6; i++) {
+              const a = -Math.PI * (0.1 + 0.8 * (i / 5));
+              const d = CELL * 0.45 * p;
+              ctx.fillRect(f.x + Math.cos(a) * d - 3, f.y + 8 + Math.sin(a) * d * 0.7 + p * p * 20, 6, 6);
+            }
+            ctx.strokeStyle = 'rgba(220,200,170,0.7)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.ellipse(f.x, f.y + 10, CELL * 0.45 * p, CELL * 0.18 * p, 0, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.restore();
+          break;
+        }
+        case 'wind': {
+          // 先頭の渦と、尾を引く風の線
+          const p = clamp01((t - f.t0) / f.travel);
+          const fade = t - f.t0 > f.travel ? 1 - (t - f.t0 - f.travel) / 0.3 : 1;
+          const hx = f.sx + (f.tx - f.sx) * p, hy = f.sy + (f.ty - f.sy) * p;
+          const tail = Math.max(0, p - 0.5);
+          const lx = f.sx + (f.tx - f.sx) * tail, ly = f.sy + (f.ty - f.sy) * tail;
+          stroke2('#9ff0c0', fade, 7, () => { ctx.moveTo(lx, ly); ctx.lineTo(hx, hy); });
+          ctx.save();
+          ctx.globalAlpha = fade;
+          ctx.strokeStyle = '#e8fff0';
+          ctx.lineWidth = 2;
+          for (let i = 0; i < 2; i++) {
+            const a0 = t * 14 + i * Math.PI;
+            ctx.beginPath();
+            ctx.arc(hx, hy, 8 + 4 * i, a0, a0 + Math.PI * 1.2);
             ctx.stroke();
           }
           ctx.restore();
@@ -1082,7 +1268,7 @@ export class BattleView {
     }
 
     // 生存駒を後に描いて、倒れた駒の残像が下になるようにする
-    const order = [...b.units].sort((a, c) => Number(a.alive) - Number(c.alive));
+    const order = [...b.units].sort((a, c) => Number(a.alive) - Number(c.alive) || Number(!!a.perch) - Number(!!c.perch));
     for (const u of order) {
       let alpha = 1;
       const v = this.vis.get(u.uid);
@@ -1093,10 +1279,20 @@ export class BattleView {
         alpha = since < 0 ? 1 : 1 - since / DEATH_FADE;
       }
       const [x, y] = this.position(u, t);
-      const [cx, cy] = cellCenter(x, y);
+      let [cx, cy] = cellCenter(x, y);
+      // 【クリスタル・ハイファイブ】重なっている駒は、下の駒の上に少し小さく描く
+      const perched = u.alive && !!u.perch && !(v?.slide && t < v.slide.t0 + v.slide.dur);
+      if (perched) cy -= CELL * 0.26;
 
       ctx.save();
       ctx.globalAlpha = alpha;
+      if (perched) {
+        const g = ctx.createRadialGradient(cx, cy + 8, 4, cx, cy + 8, CELL * 0.45);
+        g.addColorStop(0, 'rgba(200,245,255,0.55)');
+        g.addColorStop(1, 'rgba(159,232,255,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(cx, cy + 8, CELL * 0.45, 0, Math.PI * 2); ctx.fill();
+      }
       if (u.uid === this.hoverUid) {
         ctx.fillStyle = 'rgba(255,255,255,0.25)';
         ctx.fillRect(cx - CELL / 2, cy - CELL / 2, CELL, CELL);
@@ -1123,12 +1319,32 @@ export class BattleView {
       const tint = hit ? { color: '#ff3c28', alpha: 0.6 }
         : bombing ? { color: '#ff3c28', alpha: 0.25 + 0.35 * (0.5 + 0.5 * Math.sin(t * (10 + 20 * Math.max(0, 1 - (u.bombAt! - t))))) }
         : undefined;
-      drawPiece(ctx, u.kind, u.team, cx, cy - 5, size * scale, {
-        original: u.stats.originalKind,
-        promoted: u.stats.promotedAt !== null,
-        skin: u.skin,
-        tint,
-      });
+      if (u.kind === 'TR') drawTurret(ctx, cx, cy - 2, u.team, v?.aim ?? (u.team === 0 ? 0 : Math.PI), scale, tint);
+      else {
+        drawPiece(ctx, u.kind, u.team, cx, cy - 5, size * scale * (perched ? 0.82 : 1), {
+          original: u.stats.originalKind,
+          promoted: u.stats.promotedAt !== null,
+          skin: u.skin,
+          tint,
+        });
+      }
+      // 【スタミナ・デリバリー】行動ゲージが速く溜まっている間の印
+      if (u.alive && u.hasteUntil !== undefined && t < u.hasteUntil) {
+        ctx.save();
+        ctx.strokeStyle = DELIVERY_COLOR;
+        ctx.lineWidth = 2.5;
+        const ox = cx - CELL * 0.4, oy = cy + 4;
+        for (let i = 0; i < 2; i++) {
+          const k = ((t * 3 + i * 0.5) % 1);
+          ctx.globalAlpha = 1 - k;
+          ctx.beginPath();
+          ctx.moveTo(ox + 6 - k * 6, oy - 8 + i * 10);
+          ctx.lineTo(ox - k * 6, oy - 3 + i * 10);
+          ctx.lineTo(ox + 6 - k * 6, oy + 2 + i * 10);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
       if (u.isKing) drawCrown(ctx, cx - CELL * 0.33, cy - CELL * 0.36, 16);
       if (u.alive) {
         // 【手管】歯車の印／主人は生きている歯車の数
@@ -1175,7 +1391,8 @@ export class BattleView {
         ctx.restore();
       }
 
-      if (u.alive && isCounted(u)) {
+      if (u.alive && (isCounted(u) || u.kind === 'TR')) {
+        if (perched) cy += CELL * 0.26 - 10;
         // 成りゲージ（リッチルールで成りが残っている駒だけ）
         const promo = b.rule === 'rich' && u.promoKind ? promotionOf(b.rule, u.promoKind) : null;
         const bw = CELL * 0.78, bx = cx - bw / 2, by = cy + CELL / 2 - (promo ? 13 : 10);

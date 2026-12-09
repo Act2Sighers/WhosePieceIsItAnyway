@@ -21,7 +21,9 @@ export type PieceId =
   // リッチルールの成り先（海霊・山霊）
   | 'HL' | 'HK'
   // リッチルールの王位覚醒で現れる駒（実り・鷹・燕）
-  | 'FR' | 'TK' | 'TB';
+  | 'FR' | 'TK' | 'TB'
+  // 【フルオート・タレット】のタレット
+  | 'TR';
 
 export type Family = 'shogi' | 'chess' | 'chaturanga';
 
@@ -110,6 +112,8 @@ const S_KAULEYAKA = { hp: 110, atk: 15, stepAtk: 17, interval: 1.2, value: 40 };
 const S_REMAINS = { hp: 900, atk: 0, stepAtk: 0, interval: 1.0, value: 60 };
 /** 羽の民（鷹・燕）：最大HPはかなり低く、攻撃力は少し高い */
 const S_WING = { hp: 50, atk: 17, stepAtk: 17, interval: 1.2, value: 20 };
+/** タレット：HPは中程度。移動せず、桂馬跳びの位置の敵をランダムに撃つ */
+const S_TURRET = { hp: 60, atk: 10, stepAtk: 10, interval: 1.4, value: 14 };
 
 const SHOGI_ZONE = 1;
 const CHESS_ZONE = 1;
@@ -204,6 +208,9 @@ const list: PieceDef[] = [
   // 羽の民：【羽の王国】で召喚される。鷹は前後左右、燕は斜めへ突進
   shogi('TK', '鷹', '鷹', { steps: none, slides: ORTHO, extraAttacks: none, special: true }, S_WING),
   shogi('TB', '燕', '燕', { steps: none, slides: DIAG, extraAttacks: none, special: true }, S_WING),
+  // タレット：【フルオート・タレット】で黒のナイトが設置する。駒の数には数えないが、攻撃でき撃破にも数える
+  { id: 'TR', name: 'タレット', glyph: '砲', family: 'chess', color: 'black', steps: none, slides: none, extraAttacks: KNIGHT,
+    ...S_TURRET, special: true, uncounted: true },
 ];
 
 export const PIECES: Record<PieceId, PieceDef> = Object.fromEntries(list.map((d) => [d.id, d])) as Record<PieceId, PieceDef>;
