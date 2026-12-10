@@ -128,6 +128,11 @@ export function galeDamage(base: number, moved: number): number {
   return base * slideMultiplier(moved);
 }
 
+/** 隣接8マスのどれかへ移動する手段（1マス型の隣接マス、または突進）を持つか */
+export function hasAdjacentMove(def: PieceDef): boolean {
+  return def.slides.length > 0 || def.steps.some((v) => Math.max(Math.abs(v[0]), Math.abs(v[1])) === 1);
+}
+
 /** 盤面上で駒 u が取りうる全行動（待機を含む） */
 export function generateActions(board: BoardLike, u: Unit): Action[] {
   const out = generateAll(board, u);
@@ -169,6 +174,13 @@ function generateAll(board: BoardLike, u: Unit): Action[] {
         if (inBounds(tx, ty) && !board.at(tx, ty)) out.push({ kind: 'move', x: tx, y: ty, dist: 0, slide: false, via: [x, y], relay: r });
       }
     }
+  }
+
+  // 隣接マスへの移動手段を持たない駒（桂馬・ナイト・アシュヴァ・ガジャなど）は、
+  // 最奥の1列手前から、最奥へ真っ直ぐ1マスだけ進める（移動のみ。リッチルール）
+  if (u.rich && def.steps.length > 0 && !hasAdjacentMove(def)) {
+    const x = u.x + forwardSign(u.team);
+    if (x === (u.team === 0 ? BOARD_SIZE - 1 : 0) && !board.at(x, u.y)) out.push({ kind: 'move', x, y: u.y, dist: 0, slide: false });
   }
 
   // 【フルオート・タレット】

@@ -233,8 +233,8 @@ const RICH_PROMOTIONS: Partial<Record<PieceId, PromotionInfo>> = {
     desc: '相手陣営の最奥1列に到達すると「海霊」になる。前・前斜め・後斜め・後へ突進する。',
   },
   KE: {
-    id: 'mastery', name: '熟達', en: 'Mastery', trigger: 'lastColumn', zone: 2, to: ['HK'],
-    desc: '相手陣営の最奥2列に到達すると「山霊」になる（桂馬は2列ずつ進むので、前列から出た桂馬は最奥1列に届かない）。前後2マス＋左右1マス、または左右2マスへ跳躍する。',
+    id: 'mastery', name: '熟達', en: 'Mastery', trigger: 'lastColumn', to: ['HK'],
+    desc: '相手陣営の最奥1列に到達すると「山霊」になる。前後2マス＋左右1マス、または左右2マスへ跳躍する。',
   },
   HI: {
     id: 'dragonize', name: '龍化', en: 'Dragonize', trigger: 'lastColumn', to: ['RY'],

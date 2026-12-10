@@ -2,7 +2,7 @@
 // 取りうる行動をすべて列挙し、「得られるもの − 危険」を点数化して最も高い行動を選ぶ。
 import { BOARD_SIZE, PIECES, ROYAL_VALUE, STIFF_PER_SQUARE, WAIT_FACTOR, type PieceDef } from './pieces';
 import {
-  KNIGHT_JUMPS, ORTHO4, aimLightning, attackMultiplier, canAct, canBeHealed, cannonTargets, chattyFactor, defOf, lightningCells, forwardSign, galeCells, galeDamage, generateActions, hailCells, inBounds,
+  KNIGHT_JUMPS, ORTHO4, aimLightning, attackMultiplier, canAct, canBeHealed, cannonTargets, chattyFactor, defOf, lightningCells, forwardSign, galeCells, galeDamage, generateActions, hailCells, hasAdjacentMove, inBounds,
   isCounted, isTargetable, onSunLine, royalTrait, slideDamage, slideLine, toWorld, type BoardLike,
 } from './rules';
 import { RICH, devotionTarget, inPromotionZone, promotionGain, promotionOf } from './abilities';
@@ -135,7 +135,9 @@ export function isForwardOnly(def: PieceDef): boolean {
 }
 
 /** (x,y) から、盤内に1つでも移動先（占有は無視）があるか */
-function hasAnyMoveFrom(def: PieceDef, team: Unit['team'], x: number, y: number): boolean {
+function hasAnyMoveFrom(def: PieceDef, team: Unit['team'], x: number, y: number, rich = false): boolean {
+  // 隣接マスへ動けない駒は、最奥の1列手前から最奥へ1マス進める（リッチルール）
+  if (rich && def.steps.length > 0 && !hasAdjacentMove(def) && x + forwardSign(team) === (team === 0 ? BOARD_SIZE - 1 : 0)) return true;
   return def.steps.concat(def.slides).some((v) => {
     const [dx, dy] = toWorld(v, team);
     return inBounds(x + dx, y + dy);
@@ -466,7 +468,7 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
       // 成りを目指して前へ
       s += (x - u.x) * fs * AI.promoPull * (helpless ? 1 : AI.promoPullCalm) * (1 + promoGain / 20);
     }
-    if (!promotes && !hasAnyMoveFrom(def, u.team, x, y)) s -= AI.deadEnd;
+    if (!promotes && !hasAnyMoveFrom(def, u.team, x, y, !!u.rich)) s -= AI.deadEnd;
     return s;
   };
 
