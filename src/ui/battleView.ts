@@ -1,5 +1,5 @@
 import type { Battle } from '../core/battle';
-import { RICH, promotionOf, promotionProgress } from '../core/abilities';
+import { RICH, SPELLS, promotionOf, promotionProgress, rulumMax } from '../core/abilities';
 import { BOARD_SIZE as BOARD_N, PIECES } from '../core/pieces';
 import { dayPhase, isCounted, isEdgeCell, lightningCells, liveCogs, onSunLine, royalTrait } from '../core/rules';
 import type { BattleEvent, Unit } from '../core/types';
@@ -69,6 +69,39 @@ const PHASE_FADE = 0.4;
 /** 【スタミナ・デリバリー】【クリスタル・ハイファイブ】の色 */
 const DELIVERY_COLOR = '#ff9ec7';
 const CRYSTAL_COLOR = '#9fe8ff';
+/** 法力のランプ・法術の色／「喚起」で速くなった味方・遅くなった敵の印の色 */
+const RULUM_COLOR = '#ffb44a';
+const EVOKE_UP = '#8be36b';
+const EVOKE_DOWN = '#7fb2ff';
+/** 法力のランプ：(right, y) を右端・中心の高さとして、菱形を max 個並べ、n 個灯す */
+function drawRulum(ctx: CanvasRenderingContext2D, right: number, y: number, n: number, max: number, t: number) {
+  const step = 8, r = 3.6;
+  const full = n >= max;
+  ctx.save();
+  for (let i = 0; i < max; i++) {
+    const x = right - r - (max - 1 - i) * step;
+    ctx.beginPath();
+    ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath();
+    if (i < n) {
+      ctx.fillStyle = RULUM_COLOR;
+      ctx.shadowColor = RULUM_COLOR;
+      ctx.shadowBlur = full ? 4 + 3 * (0.5 + 0.5 * Math.sin(t * 6)) : 3;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = '#fff2d6';
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = 'rgba(0,0,0,0.55)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,190,110,0.55)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
 /** 落石が地面に着くまでの秒数 */
 const ROCK_FALL = 0.45;
 /** 【手管】主人と歯車の色 */
@@ -530,6 +563,35 @@ export class BattleView {
         }
         case 'onslaught': {
           this.fx.push({ kind: 'cross', t0: e.time });
+          break;
+        }
+        case 'spell': {
+          // 法術
+          const u = this.unit(e.uid);
+          const [px, py] = cellCenter(u.x, u.y);
+          const name = SPELLS[e.spell].name;
+          this.fx.push({ kind: 'pillar', x: px, y: py, color: RULUM_COLOR, t0: e.time });
+          this.popups.push({ x: px, y: py - 34, text: `法術「${name}」`, color: RULUM_COLOR, t0: e.time, big: true });
+          for (const [ids, color] of [[e.allies, EVOKE_UP], [e.foes, EVOKE_DOWN]] as const) {
+            for (const id of ids) {
+              const t = this.unit(id);
+              const [tx, ty] = cellCenter(t.x, t.y);
+              this.fx.push({ kind: 'ring', x: tx, y: ty, color, t0: e.time + 0.15 });
+            }
+          }
+          this.onLog({
+            time: e.time,
+            text: `${this.label(u)} の法術「${name}」（${e.cost}R）：味方のポーン格 ${e.allies.length} 体を速く、敵のポーン格 ${e.foes.length} 体を遅くした`,
+            cls: u.team === 0 ? 'l' : 'r',
+          });
+          break;
+        }
+        case 'rulum': {
+          // 【開拓】の恩恵で一度に2得たときだけ知らせる
+          if (e.amount < 2) break;
+          const u = this.unit(e.uid);
+          const [px, py] = cellCenter(u.x, u.y);
+          this.popups.push({ x: px + 16, y: py - 22, text: `法力+${e.amount}`, color: RULUM_COLOR, t0: e.time + 0.1, small: true });
           break;
         }
         case 'heal': {
@@ -1351,6 +1413,32 @@ export class BattleView {
         }
         ctx.restore();
       }
+      // 「喚起」で行動ゲージが速く／遅く溜まっている間の印
+      if (u.alive) {
+        const up = u.evokeHasteUntil !== undefined && t < u.evokeHasteUntil;
+        const down = u.evokeSlowUntil !== undefined && t < u.evokeSlowUntil;
+        if (up || down) {
+          ctx.save();
+          ctx.lineWidth = 2.5;
+          ctx.lineJoin = 'round';
+          const ox = cx + CELL * 0.36, oy = cy - 2;
+          for (const [on, dir, color] of [[up, -1, EVOKE_UP], [down, 1, EVOKE_DOWN]] as const) {
+            if (!on) continue;
+            ctx.strokeStyle = color;
+            for (let i = 0; i < 2; i++) {
+              const k = (t * 2 + i * 0.5) % 1;
+              ctx.globalAlpha = 1 - k;
+              const y0 = oy + dir * (k * 10 - 5);
+              ctx.beginPath();
+              ctx.moveTo(ox - 5, y0 - dir * 3);
+              ctx.lineTo(ox, y0 + dir * 2);
+              ctx.lineTo(ox + 5, y0 - dir * 3);
+              ctx.stroke();
+            }
+          }
+          ctx.restore();
+        }
+      }
       if (u.isKing) drawCrown(ctx, cx - CELL * 0.33, cy - CELL * 0.36, 16);
       if (u.alive) {
         // 【手管】歯車の印／主人は生きている歯車の数
@@ -1413,6 +1501,9 @@ export class BattleView {
           ctx.fillStyle = '#e8b93c';
           ctx.fillRect(bx, by + 8, bw * promotionProgress(promo, u, b.units, b.rule), 2);
         }
+        // 法力のランプ（ゲージの上に右詰め）
+        const rmax = b.rule === 'rich' ? rulumMax(u) : 0;
+        if (rmax) drawRulum(ctx, bx + bw, by - 6, u.rulum ?? 0, rmax, t);
       }
       ctx.restore();
     }

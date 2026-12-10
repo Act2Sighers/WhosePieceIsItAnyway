@@ -1,4 +1,5 @@
 import type { PieceId } from './pieces';
+import type { SpellId } from './abilities';
 
 export type Team = 0 | 1; // 0 = 左, 1 = 右
 
@@ -120,6 +121,13 @@ export interface Unit {
   hasteUntil?: number;
   /** 【灯篭】攻撃の代わりに回復も選べる */
   canMend?: boolean;
+  /** 法力（Rulum）。上限は rulumMax で決まる */
+  rulum?: number;
+  /** 修得した法術 */
+  spells?: SpellId[];
+  /** 「喚起」この時刻まで行動ゲージが速く溜まる／遅く溜まる */
+  evokeHasteUntil?: number;
+  evokeSlowUntil?: number;
   /** 実り：残りの回復回数と、次に回復する時刻 */
   fruit?: { left: number; next: number };
   diedAt: number | null;
@@ -172,7 +180,9 @@ export type Action =
   | { kind: 'deliver'; mode: 'slide' | 'cannon'; target: Unit; endX: number; endY: number; dist: number }
   /** 【クリスタル・ハイファイブ】target の上に跳躍して重なる */
   /** 【灯篭】味方の回復（移動・攻撃の代わり） */
-  | { kind: 'heal'; target: Unit };
+  | { kind: 'heal'; target: Unit }
+  /** 法術（法力を支払って使う。移動・攻撃の代わり） */
+  | { kind: 'spell'; spell: SpellId };
 
 export type BattleEvent =
   /** chain＝直前の攻撃の着弾に続けて動く（【シークレット・サーカス】の折り返し） */
@@ -246,6 +256,10 @@ export type BattleEvent =
   | { type: 'sanctuary'; uid: number; target: number; x: number; y: number; amount: number; time: number }
   /** 【陽光】待機した target が回復し、持ち主 uid も self 回復した */
   | { type: 'sunshine'; uid: number; target: number; amount: number; self: number; time: number }
+  /** 法術を使った（allies＝効果を受けた味方、foes＝効果を受けた敵） */
+  | { type: 'spell'; uid: number; spell: SpellId; cost: number; allies: number[]; foes: number[]; time: number }
+  /** 法力を得た（amount が 2 なら【開拓】の恩恵） */
+  | { type: 'rulum'; uid: number; amount: number; time: number }
   | { type: 'wait'; uid: number; time: number }
   | { type: 'end'; winner: Team | null; reason: string; time: number };
 

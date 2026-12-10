@@ -3,6 +3,7 @@
 //
 //   成り     … 各駒が1試合に1回まで。進み具合は成りゲージで見せる
 //   王位覚醒 … 王駒になっている駒だけが1試合に1回まで。進み具合は見せない
+//   法術     … 成り・王位覚醒で修得し、法力（Rulum）を支払って何度でも使える特殊行動（チャトランガの駒）
 //
 // スタンダードルールでは従来の成り（最奥1列で promoteTo へ）だけが働き、王位覚醒は無い。
 // リッチルールで内容が決まっていない駒種は、従来の成りを「通常の成り」として使う。
@@ -36,6 +37,19 @@ export interface PromotionInfo {
   to?: PieceId[];
   /** 【開発】【発見】で得る技 */
   technique?: Technique;
+  /** 修得する法術 */
+  spell?: SpellId;
+}
+
+/** 法術（法力を支払って使う特殊行動） */
+export type SpellId = 'evoke';
+
+export interface SpellInfo {
+  id: SpellId;
+  name: string;
+  /** 支払う法力 */
+  cost: number;
+  desc: string;
 }
 
 export interface AwakeningInfo {
@@ -49,6 +63,8 @@ export interface AwakeningInfo {
    * teamDamage：味方全体の被ダメージ合計が閾値以上／wounded：傷ついた味方の割合が閾値以上
    */
   trigger: 'death' | 'royal' | 'population' | 'outnumbered' | 'teamDamage' | 'wounded';
+  /** 修得する法術 */
+  spell?: SpellId;
 }
 
 // ---------------- 数値（調整用） ----------------
@@ -73,6 +89,12 @@ export const RICH = {
   cultivateHaste: 0.08,
   /** AI：開拓地を作ることの価値 */
   cultivateValue: 18,
+  /** 【開拓】開拓地1つあたり、法力を得るときに一度に2得る確率（重なる。上限は100%） */
+  cultivateRulum: 0.15,
+  /** 「喚起」敵のポーン格の行動ゲージの倍率／味方のポーン格の倍率／持続秒数 */
+  evokeSlow: 0.9,
+  evokeHaste: 1.1,
+  evokeDuration: 6,
   /** 【海峡渡り】水脈が残る秒数と、踏んだ敵へのダメージ */
   veinDuration: 20,
   veinDamage: 45,
@@ -183,6 +205,21 @@ export const RICH = {
   gustDamage: 16,
   gustPerCell: 0.15,
 };
+
+/** 法力の上限（チャトランガの駒。カウレヤカはパダーティと同じ） */
+export const RULUM_MAX: Partial<Record<PieceId, number>> = { CP: 3, KL: 3, CA: 5, CG: 5, CR: 5, CM: 6, CK: 7 };
+
+/** 法力を持つなら、その上限（持たないなら 0） */
+export function rulumMax(u: Unit): number {
+  const m = u.rich ? RULUM_MAX[u.kind] : undefined;
+  if (!m) return 0;
+  if (u.spells?.length) return m;
+  const o = u.stats.originalKind;
+  // 【憧れ】でなった駒：王位を持っていれば、なった先の駒の成りで法術を修得できる
+  if (o === 'FU') return u.isKing && RICH_PROMOTIONS[u.kind]?.spell ? m : 0;
+  // 元からの駒：成りか王位覚醒（王位はあとから得ることもある）で法術を修得できる
+  return RICH_PROMOTIONS[o]?.spell || RICH_AWAKENINGS[o]?.spell ? m : 0;
+}
 
 /** ポーン格（【灯の導き】の判定から外す） */
 export const PAWN_CLASS: PieceId[] = ['FU', 'BP', 'WP', 'CP'];
@@ -298,7 +335,7 @@ const RICH_PROMOTIONS: Partial<Record<PieceId, PromotionInfo>> = {
   },
   CP: {
     id: 'cultivate', name: '開拓', en: 'Cultivate', trigger: 'lastColumn',
-    desc: `相手陣営の最奥1列に到達すると「開拓地」になる。開拓地は攻撃されず、駒の数にも数えない。開拓地1つにつき味方全員の行動ゲージが ${Math.round(RICH.cultivateHaste * 100)}% 速く溜まる（重なる）。`,
+    desc: `相手陣営の最奥1列に到達すると「開拓地」になる。開拓地は攻撃されず、駒の数にも数えない。開拓地1つにつき味方全員の行動ゲージが ${Math.round(RICH.cultivateHaste * 100)}% 速く溜まり、法力を持つ味方は法力を得るときに ${Math.round(RICH.cultivateRulum * 100)}% の確率で一度に2得る（どちらも重なる）。`,
   },
 };
 
@@ -384,8 +421,15 @@ const RICH_AWAKENINGS: Partial<Record<PieceId, AwakeningInfo>> = {
     desc: `倒れると、HP ${PIECES.HR.hp} の「聖骸」になる。聖骸は動かず攻撃もしないが、周囲5×5マスの味方を毎秒 ${RICH.remainsHeal} 回復し、敵の行動ゲージの溜まりを ${Math.round(RICH.remainsSlow * 100)}% に遅くする。`,
   },
   CP: {
-    id: 'goodBoy', name: '名犬', en: 'GoodBoy', trigger: 'royal',
-    desc: '王駒になるとすぐ（試合開始時を含む）、「カウレヤカ」になる。前後左右へ突進、または (2,2)(2,1)(1,2) へ跳躍する。',
+    id: 'goodBoy', name: '名犬', en: 'GoodBoy', trigger: 'royal', spell: 'evoke',
+    desc: '王駒になるとすぐ（試合開始時を含む）、「カウレヤカ」になる。前後左右へ突進、または (2,2)(2,1)(1,2) へ跳躍する。法術「喚起」を修得する。',
+  },
+};
+
+export const SPELLS: Record<SpellId, SpellInfo> = {
+  evoke: {
+    id: 'evoke', name: '喚起', cost: 3,
+    desc: `移動・攻撃の代わりに使う。敵の全てのポーン格の行動ゲージの溜まりを ${Math.round((1 - RICH.evokeSlow) * 100)}% 遅くし、自身を除く味方の全てのポーン格の行動ゲージの溜まりを ${Math.round((RICH.evokeHaste - 1) * 100)}% 速くする（${RICH.evokeDuration} 秒間。使い直すと時間が延びる）。王位を持っているポーン格は対象外。`,
   },
 };
 

@@ -4,13 +4,13 @@ import {
 } from './pieces';
 import { Rng } from './rng';
 import {
-  KNIGHT_JUMPS, aimLightning, attackMultiplier, canAct, canBeHealed, chattyFactor, dayPhase, defOf, isEdgeCell, lunarFactor, onSunLine, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
+  KNIGHT_JUMPS, aimLightning, attackMultiplier, evokeFactor, evokeTargets, canAct, canBeHealed, chattyFactor, dayPhase, defOf, isEdgeCell, lunarFactor, onSunLine, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
   lightningCells, liveCogs, royalTrait, slideDamage,
   type BoardLike,
 } from './rules';
 import { chooseAction } from './ai';
 import {
-  DEATH_ABILITY_KINDS, LONGING_POOL, PAWN_CLASS, RICH, awakeningOf, devotionTarget, inPromotionZone, longingLook, promotionOf,
+  DEATH_ABILITY_KINDS, LONGING_POOL, PAWN_CLASS, RICH, SPELLS, awakeningOf, rulumMax, devotionTarget, inPromotionZone, longingLook, promotionOf,
   type AwakeningInfo, type PromotionInfo,
 } from './abilities';
 import type { Action, BattleEvent, BattleResult, RuleSet, Team, TeamSetup, Technique, Tile, Unit } from './types';
@@ -119,11 +119,43 @@ export class Battle implements BoardLike {
     if (this.recordEvents) this.events.push(e);
   }
 
-  /** 開拓地の数による行動ゲージの速さ（チームごと） */
-  private haste(team: Team): number {
+  /** 開拓地の数（チームごと） */
+  private fields(team: Team): number {
     let n = 0;
     for (const u of this.units) if (u.alive && u.team === team && u.kind === 'CV') n++;
-    return 1 + RICH.cultivateHaste * n;
+    return n;
+  }
+
+  /** 開拓地の数による行動ゲージの速さ（チームごと） */
+  private haste(team: Team): number {
+    return 1 + RICH.cultivateHaste * this.fields(team);
+  }
+
+  /** 移動・攻撃で法力を得る（開拓地があれば、一度に2得ることがある） */
+  private gainRulum(u: Unit) {
+    const max = rulumMax(u);
+    if (!max) return;
+    const n = this.fields(u.team);
+    const amount = n > 0 && this.rng.next() < Math.min(1, RICH.cultivateRulum * n) ? 2 : 1;
+    const before = u.rulum ?? 0;
+    u.rulum = Math.min(max, before + amount);
+    if (u.rulum > before) this.emit({ type: 'rulum', uid: u.uid, amount: u.rulum - before, time: this.time });
+  }
+
+  /** 法術を使う */
+  private castSpell(u: Unit, a: Extract<Action, { kind: 'spell' }>) {
+    const sp = SPELLS[a.spell];
+    u.rulum = (u.rulum ?? 0) - sp.cost;
+    switch (a.spell) {
+      case 'evoke': {
+        const { allies, foes } = evokeTargets(this.units, u);
+        const until = this.time + RICH.evokeDuration;
+        for (const t of allies) t.evokeHasteUntil = until;
+        for (const t of foes) t.evokeSlowUntil = until;
+        this.emit({ type: 'spell', uid: u.uid, spell: a.spell, cost: sp.cost, allies: allies.map((t) => t.uid), foes: foes.map((t) => t.uid), time: this.time });
+        break;
+      }
+    }
   }
 
   /** 駒の行動ゲージが溜まる速さの倍率 */
@@ -139,7 +171,7 @@ export class Battle implements BoardLike {
     if (u.chatty) r *= chattyFactor(this, u);
     if (u.lunar) r *= lunarFactor(this.units, u);
     if (u.hasteUntil !== undefined && this.time < u.hasteUntil) r *= RICH.deliveryHaste;
-    return r;
+    return r * evokeFactor(u, this.time);
   }
 
   /** シミュレーションを dt 秒（通常は SIM_DT）進める */
@@ -179,6 +211,7 @@ export class Battle implements BoardLike {
         if (u.chatty) r *= chattyFactor(this, u);
         if (u.lunar) r *= lunarFactor(this.units, u);
         if (u.hasteUntil !== undefined && this.time < u.hasteUntil) r *= RICH.deliveryHaste;
+        if (u.evokeHasteUntil !== undefined || u.evokeSlowUntil !== undefined) r *= evokeFactor(u, this.time);
         u.cd -= dt * r;
         if (u.cd <= 0) ready.push(u);
       }
@@ -282,6 +315,15 @@ export class Battle implements BoardLike {
       this.deliver(u, a);
       return;
     }
+
+    if (a.kind === 'spell') {
+      this.castSpell(u, a);
+      this.setCooldown(u, def.interval);
+      return;
+    }
+
+    // 移動・攻撃で法力を得る
+    if (this.rule === 'rich') this.gainRulum(u);
 
     if (a.kind === 'move') {
       const fx = u.x, fy = u.y;
@@ -1245,7 +1287,8 @@ export class Battle implements BoardLike {
       u.promoKind = null;
       this.changeKind(u, 'KL');
       u.skin = { image: 'chaturanga_Padati-Chan_Kauleyaka', label: false };
-      this.announce(u, aw.name, 'カウレヤカになった');
+      if (aw.spell) u.spells = [...(u.spells ?? []), aw.spell];
+      this.announce(u, aw.name, `カウレヤカになり、法術「${SPELLS[aw.spell!].name}」を修得した`);
       this.emit({ type: 'promote', uid: u.uid, from, to: 'KL', time: this.time, name: aw.name });
     }
   }

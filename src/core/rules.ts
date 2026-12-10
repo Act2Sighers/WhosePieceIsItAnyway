@@ -1,11 +1,29 @@
 import { BOARD_SIZE, PIECES, pieceDef, slideMultiplier, type PieceDef, type Vec } from './pieces';
-import { RICH } from './abilities';
+import { PAWN_CLASS, RICH, SPELLS } from './abilities';
 import type { Action, Team, Unit, Via } from './types';
 
 export interface BoardLike {
   at(x: number, y: number): Unit | null;
   readonly units: readonly Unit[];
   readonly time: number;
+}
+
+/** 「喚起」の対象：自身を除く味方のポーン格と、敵のポーン格（どちらも王位を持っている駒は除く） */
+export function evokeTargets(units: readonly Unit[], u: Unit): { allies: Unit[]; foes: Unit[] } {
+  const allies: Unit[] = [], foes: Unit[] = [];
+  for (const a of units) {
+    if (a === u || a.isKing || !isCounted(a) || !PAWN_CLASS.includes(a.kind)) continue;
+    (a.team === u.team ? allies : foes).push(a);
+  }
+  return { allies, foes };
+}
+
+/** 「喚起」による行動ゲージの倍率 */
+export function evokeFactor(u: Unit, time: number): number {
+  let r = 1;
+  if (u.evokeHasteUntil !== undefined && time < u.evokeHasteUntil) r *= RICH.evokeHaste;
+  if (u.evokeSlowUntil !== undefined && time < u.evokeSlowUntil) r *= RICH.evokeSlow;
+  return r;
 }
 
 /** 左チームは +x、右チームは -x が前方 */
@@ -147,6 +165,8 @@ function generateAll(board: BoardLike, u: Unit): Action[] {
   /** 【灯篭】攻撃に加えて、移動先の傷ついた味方の回復も選べる */
   const mender = !!u.canMend;
   const out: Action[] = [{ kind: 'wait' }];
+  // 法術（法力が足りていれば使える）
+  if (u.spells) for (const sp of u.spells) if ((u.rulum ?? 0) >= SPELLS[sp].cost) out.push({ kind: 'spell', spell: sp });
   /** empty / ally（味方）/ enemy（攻撃できる敵）/ block（攻撃できない敵：開拓地・爆発待ち） */
   const occupantIs = (x: number, y: number) => {
     const o = board.at(x, y);

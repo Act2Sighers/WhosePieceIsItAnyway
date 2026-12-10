@@ -2,7 +2,7 @@
 // 取りうる行動をすべて列挙し、「得られるもの − 危険」を点数化して最も高い行動を選ぶ。
 import { BOARD_SIZE, PIECES, ROYAL_VALUE, STIFF_PER_SQUARE, WAIT_FACTOR, type PieceDef } from './pieces';
 import {
-  KNIGHT_JUMPS, ORTHO4, aimLightning, attackMultiplier, canAct, canBeHealed, cannonTargets, chattyFactor, defOf, lightningCells, forwardSign, galeCells, galeDamage, generateActions, hailCells, hasAdjacentMove, inBounds,
+  KNIGHT_JUMPS, ORTHO4, aimLightning, attackMultiplier, canAct, canBeHealed, cannonTargets, chattyFactor, defOf, evokeTargets, lightningCells, forwardSign, galeCells, galeDamage, generateActions, hailCells, hasAdjacentMove, inBounds,
   isCounted, isTargetable, onSunLine, royalTrait, slideDamage, slideLine, toWorld, type BoardLike,
 } from './rules';
 import { RICH, devotionTarget, inPromotionZone, promotionGain, promotionOf } from './abilities';
@@ -85,6 +85,8 @@ export const AI = {
   /** 【無縫の稲妻】溜め始めに移動するとき、稲妻の当たり具合を重視する度合い */
   unleashAim: 1,
   deliveryLine: 2,
+  /** 「喚起」ポーン格1体の行動ゲージを速める／遅くすることの価値（効果が残っている分は割り引く） */
+  evokePawn: 4,
   /** 行動選択のゆらぎ */
   noise: 1.5,
   /** この時間を過ぎると徐々に攻撃的になる */
@@ -125,6 +127,16 @@ function lightningValue(ctx: AiContext, u: Unit, x: number, y: number): number {
     if (o.team !== u.team) v += attackValue(RICH.unleashDamage, o);
     else if (isCounted(o)) v -= Math.min(RICH.unleashDamage, o.hp) / o.maxHp * unitValue(o) * (1 + AI.killBonus);
   }
+  return v;
+}
+
+/** 「喚起」を使うことの価値（対象がいなければ 0） */
+function evokeValue(ctx: AiContext, u: Unit): number {
+  const { allies, foes } = evokeTargets(ctx.units, u);
+  const fresh = (until: number | undefined) => 1 - Math.max(0, Math.min(1, ((until ?? 0) - ctx.time) / RICH.evokeDuration));
+  let v = 0;
+  for (const a of allies) v += AI.evokePawn * fresh(a.evokeHasteUntil);
+  for (const e of foes) v += AI.evokePawn * fresh(e.evokeSlowUntil);
   return v;
 }
 
@@ -527,6 +539,11 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
       s = healValue(t, RICH.deliveryHeal * (1 + RICH.deliveryPerCell * moved)) + (hasted ? 0 : AI.deliveryHaste * (t.isKing ? 0.5 : 1));
       s -= dangerCost(threat[idx(a.endX, a.endY)] * (1 + stiff * 0.5), body, selfValue, risk);
       s -= stiff * AI.stiffCost;
+    } else if (a.kind === 'spell') {
+      // 法術：その場に留まって使う。効果を受ける駒がいなければ使わない
+      const v = a.spell === 'evoke' ? evokeValue(ctx, u) : 0;
+      if (v <= 0) continue;
+      s = v - dangerCost(hereThreat, body, selfValue, risk) + (isKing ? alliesAround(u.x, u.y) * AI.kingHuddle : 0);
     } else if (a.kind === 'heal') {
       s = healValue(a.target, RICH.lamplightHeal) * aggression + 1;
       s -= dangerCost(hereThreat, body, selfValue, risk) * 0.5;

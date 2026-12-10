@@ -3,7 +3,7 @@ import { PRESETS, makePreset, migrateSetup, validateSetup, type PresetId } from 
 import { MAX_NON_KING, NATIVE_KING_IDS, PALETTE_GROUPS, PIECES, ROYAL_HP_BONUS, pieceDef, slideMultiplier, type PieceId } from './core/pieces';
 import { Rng, randomSeed } from './core/rng';
 import type { RuleSet, Team, TeamSetup } from './core/types';
-import { RICH, awakeningOf, promotionOf, promotionProgress } from './core/abilities';
+import { RICH, RULUM_MAX, SPELLS, awakeningOf, promotionOf, promotionProgress, rulumMax, type SpellId } from './core/abilities';
 import { alliesAdjacent, defOf, attackMultiplier, chattyFactor, countDeficit, dayPhase, isCounted, liveTurrets, liveCogs, lunarFactor, onSunLine, royalTrait } from './core/rules';
 import { BattleView, type LogEntry } from './ui/battleView';
 import { CANVAS_PX, CELL, PAD, drawCrown, drawPiece, hpColor, setupCanvas } from './ui/draw';
@@ -257,8 +257,11 @@ function showInfo(kind: PieceId) {
 /** リッチルールの成り・王位覚醒の説明 */
 function abilityHtml(kind: PieceId): string {
   const p = promotionOf('rich', kind), a = awakeningOf('rich', kind);
-  return `<div class="ability">成り：${p ? `<b>【${p.name}】</b>${p.desc}` : 'なし'}</div>` +
-    `<div class="ability"><span class="royal">王位覚醒</span>：${a ? `<b>【${a.name}】</b>${a.desc}` : 'なし（未実装）'}</div>`;
+  const spells = [p?.spell, a?.spell].filter((x): x is SpellId => !!x);
+  return (RULUM_MAX[kind] ? `<div class="ability">法力：上限 ${RULUM_MAX[kind]}（移動・攻撃するたびに1得る）</div>` : '') +
+    `<div class="ability">成り：${p ? `<b>【${p.name}】</b>${p.desc}` : 'なし'}</div>` +
+    `<div class="ability"><span class="royal">王位覚醒</span>：${a ? `<b>【${a.name}】</b>${a.desc}` : 'なし（未実装）'}</div>` +
+    spells.map((id) => `<div class="ability">法術：<b>「${SPELLS[id].name}」</b>（${SPELLS[id].cost}R）${SPELLS[id].desc}</div>`).join('');
 }
 
 /** 戦闘中のツールチップに出す成り・王位覚醒の状態 */
@@ -273,6 +276,10 @@ function abilityLine(u: import('./core/types').Unit): string {
     s += `　王位覚醒：${a ? `【${a.name}】${u.awakenUsed ? '発動済み' : '未発動'}` : 'なし'}`;
   }
   if (u.technique) s += `<br>技：${TECHNIQUE_NAME[u.technique]}`;
+  const rmax = rulumMax(u);
+  if (rmax) s += `<br>法力：${u.rulum ?? 0} / ${rmax}${u.spells?.length ? `　法術：${u.spells.map((id) => `「${SPELLS[id].name}」${SPELLS[id].cost}R`).join('・')}` : ''}`;
+  if (u.evokeHasteUntil !== undefined && battle.time < u.evokeHasteUntil) s += `<br>「喚起」行動ゲージ ×${RICH.evokeHaste}（残り ${(u.evokeHasteUntil - battle.time).toFixed(1)} 秒）`;
+  if (u.evokeSlowUntil !== undefined && battle.time < u.evokeSlowUntil) s += `<br>「喚起」行動ゲージ ×${RICH.evokeSlow}（残り ${(u.evokeSlowUntil - battle.time).toFixed(1)} 秒）`;
   if (u.cogs) s += `<br>【手管】主人：歯車 ${liveCogs(u)} 体（攻撃力 ×${attackMultiplier(battle, u).toFixed(2)}）${u.dolled ? '・回復中' : ''}`;
   if (u.master?.alive && u.master.team === u.team) s += `<br>【手管】${PIECES[u.master.kind].name} の歯車${u.master.dolled ? '・回復中' : ''}`;
   if (u.chatty) s += `<br>【お喋り】隣の味方 ${alliesAdjacent(battle, u, u.x, u.y)} 体：攻撃力・行動ゲージ ×${chattyFactor(battle, u).toFixed(2)}`;
