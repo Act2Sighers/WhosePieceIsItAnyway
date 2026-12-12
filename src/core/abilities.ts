@@ -512,7 +512,7 @@ const RICH_AWAKENINGS: Partial<Record<PieceId, AwakeningInfo>> = {
   },
   BP: {
     id: 'innerBomb', name: 'インナー・ボム', en: 'InnerBomb', trigger: 'death',
-    desc: `倒れると、王位を最も優秀で残りHPの多い味方に譲る。自身は少し後に爆発し、周囲5×5マスの敵全てに ${RICH.bombDamage} ダメージを与える。`,
+    desc: `倒れると、王位を最も優秀で残りHPの多い味方に譲る。自身は少し後に爆発し、周囲5×5マスの敵全てに ${RICH.bombDamage} ダメージを与える。譲った結果、王駒以外の味方が残っていなければ、その時点で負けになる。`,
   },
   WP: {
     id: 'holyRemains', name: '聖骸', en: 'HolyRemains', trigger: 'death',

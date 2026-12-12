@@ -112,6 +112,33 @@ function alongPts(pts: [number, number][], gap: number | undefined, k: number): 
   }
   return pts[pts.length - 1];
 }
+/** 灯った法力のランプ1つ（光の滲みつき）の作り置き。pad は中心から絵の端までの長さ */
+const lampCache = new Map<string, { c: HTMLCanvasElement; pad: number }>();
+function litLamp(blur: number, dev: number, r: number): { c: HTMLCanvasElement; pad: number } {
+  const key = `${blur}|${dev}`;
+  let l = lampCache.get(key);
+  if (l) return l;
+  // shadowBlur は座標の拡大縮小を受けないので、作り置きでも同じ値を使えば元の描き方と同じ見た目になる
+  const pad = r + 1 + (blur * 1.5) / dev;
+  const c = document.createElement('canvas');
+  c.width = c.height = Math.ceil(pad * 2 * dev);
+  const x = c.getContext('2d')!;
+  x.scale(c.width / (pad * 2), c.height / (pad * 2));
+  x.translate(pad, pad);
+  x.beginPath();
+  x.moveTo(0, -r); x.lineTo(r, 0); x.lineTo(0, r); x.lineTo(-r, 0); x.closePath();
+  x.fillStyle = RULUM_COLOR;
+  x.shadowColor = RULUM_COLOR;
+  x.shadowBlur = blur;
+  x.fill();
+  x.shadowBlur = 0;
+  x.strokeStyle = '#fff2d6';
+  x.lineWidth = 0.8;
+  x.stroke();
+  lampCache.set(key, (l = { c, pad }));
+  return l;
+}
+
 /** 法力のランプ：(right, y) を右端・中心の高さとして、菱形を max 個並べ、右から n 個灯す */
 function drawRulum(ctx: CanvasRenderingContext2D, right: number, y: number, n: number, max: number, t: number) {
   const step = 8, r = 3.6;
@@ -122,14 +149,11 @@ function drawRulum(ctx: CanvasRenderingContext2D, right: number, y: number, n: n
     ctx.beginPath();
     ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath();
     if (i >= max - n) {
-      ctx.fillStyle = RULUM_COLOR;
-      ctx.shadowColor = RULUM_COLOR;
-      ctx.shadowBlur = full ? 4 + 3 * (0.5 + 0.5 * Math.sin(t * 6)) : 3;
-      ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.strokeStyle = '#fff2d6';
-      ctx.lineWidth = 0.8;
-      ctx.stroke();
+      // 光の滲み（shadowBlur）は重いので、灯ったランプは作り置きの絵を貼る
+      const blur = full ? 4 + 3 * (0.5 + 0.5 * Math.sin(t * 6)) : 3;
+      const m = ctx.getTransform();
+      const lamp = litLamp(Math.round(blur * 2) / 2, Math.hypot(m.a, m.b) || 1, r);
+      ctx.drawImage(lamp.c, x - lamp.pad, y - lamp.pad, lamp.pad * 2, lamp.pad * 2);
     } else {
       ctx.fillStyle = 'rgba(0,0,0,0.55)';
       ctx.fill();

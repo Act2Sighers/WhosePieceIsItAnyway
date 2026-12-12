@@ -1221,6 +1221,8 @@ export class Battle implements BoardLike {
       const aw = awakeningOf(this.rule, t.stats.originalKind);
       if (aw?.trigger === 'death' && this.deathAwakening(t, aw, by)) {
         this.recordFall(fx, fy);
+        // 【インナー・ボム】などで王位が移り、王駒以外が残っていなければ終局
+        if (this.onlyKingLeft(t.team)) this.finish(t.team === 0 ? 1 : 0, `チェックメイト：${t.team === 0 ? '左' : '右'}チームが王駒のみ`);
         return;
       }
     }
@@ -1842,6 +1844,9 @@ export class Battle implements BoardLike {
 
   private finish(winner: Team | null, reason: string) {
     this.result = { winner, reason, time: this.time };
+    // 溜め中・予告中のもの（【無縫の稲妻】【鬼神の一撃】）は終局で取り消す（予告が盤に残らないように）
+    for (const u of this.units) u.channel = undefined;
+    this.onslaughts = [];
     this.emit({ type: 'end', winner, reason, time: this.time });
   }
 }

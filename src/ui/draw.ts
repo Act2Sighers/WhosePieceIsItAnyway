@@ -1,7 +1,7 @@
 import { BOARD_SIZE, PIECES, type PieceId } from '../core/pieces';
 import type { Team } from '../core/types';
 import { drawBoardBase, drawBoardLines } from './boardStyle';
-import { resolveSprite, shortName, tinted } from './sprites';
+import { resolveSprite, shortName, tinted, type Sprite } from './sprites';
 
 export const CELL = 72;
 export const PAD = 22;
@@ -76,6 +76,51 @@ export interface PieceDrawOpts {
   tint?: { color: string; alpha: number };
 }
 
+/** 作り置きした駒の絵（古いものから捨てる） */
+const compCache = new Map<string, HTMLCanvasElement>();
+const COMP_CACHE_MAX = 400;
+const spriteIds = new WeakMap<Sprite, number>();
+let nextSpriteId = 0;
+
+/**
+ * 駒の絵を、表示する大きさ（デバイスのピクセル単位）で1枚に描いておく。
+ * outline なら color の縁取り＋本体、そうでなければ color 一色のシルエット（被弾表現用）。
+ * 絵の範囲は縁取りの分 o だけ四方に広い。
+ */
+function composite(sp: Sprite, color: string, outline: boolean, w: number, h: number, o: number, dev: number): HTMLCanvasElement {
+  let id = spriteIds.get(sp);
+  if (id === undefined) spriteIds.set(sp, (id = nextSpriteId++));
+  const fw = w + 2 * o, fh = h + 2 * o;
+  const pw = Math.max(1, Math.round(fw * dev)), ph = Math.max(1, Math.round(fh * dev));
+  const key = `${id}|${color}|${outline ? 1 : 0}|${pw}x${ph}|${Math.round(o * dev)}`;
+  let c = compCache.get(key);
+  if (c) {
+    // よく使うものを後ろへ（捨てられにくくする）
+    compCache.delete(key);
+    compCache.set(key, c);
+    return c;
+  }
+  c = document.createElement('canvas');
+  c.width = pw;
+  c.height = ph;
+  const x = c.getContext('2d')!;
+  x.imageSmoothingEnabled = !sp.pixel;
+  x.imageSmoothingQuality = 'high';
+  x.scale(pw / fw, ph / fh);
+  const sil = tinted(sp, color);
+  if (outline) {
+    for (const [dx, dy] of [[-o, 0], [o, 0], [0, -o], [0, o], [-o, -o], [o, -o], [-o, o], [o, o]]) {
+      x.drawImage(sil, o + dx, o + dy, w, h);
+    }
+    x.drawImage(sp.src, o, o, w, h);
+  } else {
+    x.drawImage(sil, o, o, w, h);
+  }
+  compCache.set(key, c);
+  if (compCache.size > COMP_CACHE_MAX) compCache.delete(compCache.keys().next().value!);
+  return c;
+}
+
 /**
  * 駒を1つ描く。画像の選び方は resolveSprite() を参照。所属チームは縁取りの色で示す。
  * typical の将棋駒の画像は前方（左チームは右、右チームは左）へ回転させる。
@@ -101,15 +146,14 @@ export function drawPiece(
   // キャラクター画像は右（斜め手前）向きに描かれているので、右チームは左右反転して前方を向かせる
   if (!sp.pixel && team === 1) ctx.scale(-1, 1);
   const x0 = -w / 2, y0 = -h / 2;
-  const sil = tinted(sp, TEAM_COLOR[team]);
   const o = sp.pixel ? Math.max(1, scale) : Math.max(1.5, size * 0.025);
-  for (const [dx, dy] of [[-o, 0], [o, 0], [0, -o], [0, o], [-o, -o], [o, -o], [-o, o], [o, o]]) {
-    ctx.drawImage(sil, x0 + dx, y0 + dy, w, h);
-  }
-  ctx.drawImage(sp.src, x0, y0, w, h);
+  // 縁取り込みの絵は表示する大きさで作り置きし、毎フレームは1回貼るだけにする（大きな画像の縮小を毎回しない）
+  const m = ctx.getTransform();
+  const dev = Math.hypot(m.a, m.b) || 1;
+  ctx.drawImage(composite(sp, TEAM_COLOR[team], true, w, h, o, dev), x0 - o, y0 - o, w + 2 * o, h + 2 * o);
   if (opts.tint) {
     ctx.globalAlpha *= opts.tint.alpha;
-    ctx.drawImage(tinted(sp, opts.tint.color), x0, y0, w, h);
+    ctx.drawImage(composite(sp, opts.tint.color, false, w, h, o, dev), x0 - o, y0 - o, w + 2 * o, h + 2 * o);
   }
   ctx.restore();
   if (label) drawPromoLabel(ctx, label, cx, cy + size * 0.36, size);
