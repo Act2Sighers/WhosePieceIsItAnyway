@@ -253,16 +253,29 @@ export type PieceStats = Pick<PieceDef, 'hp' | 'atk' | 'stepAtk' | 'interval' | 
  */
 export const RICH_STATS: Partial<Record<PieceId, Partial<PieceStats>>> = {
   FU: { hp: 78 },
-  KY: { hp: 95, atk: 13 },
-  KE: { hp: 90 },
-  KA: { hp: 120 },
+  KY: { hp: 110, atk: 15, stepAtk: 12 },
+  KE: { hp: 100, atk: 18, stepAtk: 18 },
+  KA: { hp: 130 },
   BP: { hp: 80, atk: 11, stepAtk: 11 },
   WP: { hp: 80, atk: 11, stepAtk: 11 },
+  CP: { hp: 80 },
   BR: { hp: 130 },
-  BB: { hp: 125, interval: 1.15 },
-  WB: { interval: 1.15 },
+  BB: { hp: 135, interval: 1.15 },
+  WB: { hp: 120, interval: 1.15 },
+  BQ: { hp: 125 },
   BK: { atk: 12, stepAtk: 12 },
   WK: { atk: 12, stepAtk: 12 },
+  CA: { atk: 15, stepAtk: 15 },
+  CG: { hp: 125, atk: 18, stepAtk: 18 },
+  CK: { atk: 12, stepAtk: 12 },
+  // 特殊な駒・成り先
+  HL: { hp: 125, atk: 15, stepAtk: 15 },
+  HK: { hp: 135, atk: 19, stepAtk: 19 },
+  KL: { hp: 140, atk: 18, stepAtk: 20, interval: 1.1 },
+  SG: { atk: 16, stepAtk: 17 },
+  BH: { hp: 135 },
+  RD: { hp: 110, atk: 15, stepAtk: 15 },
+  DV: { hp: 140, atk: 19, stepAtk: 20 },
 };
 const richCache = new Map<PieceId, PieceDef>();
 /** ルールに応じた駒の定義（リッチルールなら RICH_STATS の上書きを反映） */

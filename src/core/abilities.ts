@@ -106,8 +106,8 @@ export const RICH = {
   /** 【開拓】開拓地1つあたり、法力を得るときに一度に2得る確率（重なる。上限は100%） */
   cultivateRulum: 0.15,
   /** 「喚起」敵のポーン格の行動ゲージの倍率／味方のポーン格の倍率／持続秒数 */
-  evokeSlow: 0.9,
-  evokeHaste: 1.1,
+  evokeSlow: 0.8,
+  evokeHaste: 1.2,
   evokeDuration: 6,
   /** 「閃手」移動するマス数・経路上の敵へのダメージ */
   slashDist: 3,
@@ -116,24 +116,24 @@ export const RICH = {
   strikeDist: 2,
   strikeDamage: 30,
   /** 「祭火」「劫火」着弾点・飛び火点の敵へのダメージ */
-  blazeCore: 40,
-  blazeSpark: 18,
+  blazeCore: 28,
+  blazeSpark: 12,
   /** 「劫火」残火を踏んだ敵へのダメージ */
   emberDamage: 12,
   /** 「操波」ダメージの基本値（発生点の上）と、1マス進むごとの増加分（割合） */
   torrentDamage: 15,
   torrentPerCell: 0.08,
   /** 「操海」発生点からの距離ごとのダメージ（この長さが届く距離＋1） */
-  tideDamage: [45, 34, 24, 15, 8],
+  tideDamage: [38, 29, 20, 13, 7],
   /** 「祝福」自身と最短距離1（前後左右）のマスの味方の回復量／最短距離2のマスの味方の回復量 */
-  blessLarge: 16,
-  blessMedium: 8,
+  blessLarge: 13,
+  blessMedium: 6,
   /** 「祝宴」花畑の数（それまでに消費された数だけ減る）・味方の回復量・敵へのダメージ */
   bloomCount: 24,
   flowerHeal: 10,
   flowerDamage: 15,
   /** 「神眼」のダメージ・硬直を数える移動マス数の上限 */
-  gateDamage: 30,
+  gateDamage: 18,
   gateStiffCap: 8,
   /** 「星喰い」消えるまでの秒数・巻き込まれた駒へのダメージ・王駒1体あたりの回数・縦／横それぞれの回数（両陣営で共有） */
   cutDelay: 1.5,
@@ -141,7 +141,7 @@ export const RICH = {
   cutPerKing: 2,
   cutPerAxis: 2,
   /** デーヴァ：瞬間移動した後の行動間隔の倍率 */
-  warpFactor: 2,
+  warpFactor: 1.25,
   /** 大技（閃撃・劫火・操海・祝宴・星喰い）の後の硬直（秒。行動間隔に足す） */
   bigSpellStiff: 1,
   /** 【海峡渡り】水脈が残る秒数と、踏んだ敵へのダメージ */
@@ -162,7 +162,7 @@ export const RICH = {
   onslaughtDelay: 1.5,
   /** 【鬼神の一撃】【無縫の稲妻】使える回数と、2回目以降に必要な前回からの間隔（秒） */
   comebackUses: 2,
-  comebackRearm: 12,
+  comebackRearm: 6,
   /** 【献身】共有HPに上乗せする量 */
   devotionBonus: 60,
   /** AI：【献身】で契約することの価値 */
@@ -180,24 +180,24 @@ export const RICH = {
   /** 【灯の導き】傷ついた味方（ポーン格を除く）がこの割合以上で発動 */
   glowRatio: 0.5,
   /** 【灯の導き】回復量（最大HPに対する割合） */
-  glowHeal: 0.4,
+  glowHeal: 0.33,
   /** 【調略】に必要な撃破数と、寝返った駒のHP（最大HPに対する割合） */
   headhuntKills: 1,
   headhuntHp: 0.5,
   /** 【獅子の先制】全ての敵に与えるダメージ（その駒の最大HPに対する割合） */
   lionDamage: 0.1,
   /** 【跳弾】本体の攻撃に対するダメージの割合 */
-  ricochetRatio: 0.5,
+  ricochetRatio: 0.6,
   /** 【圧倒】突進攻撃のダメージの増加分（割合） */
-  overwhelmBonus: 0.3,
+  overwhelmBonus: 0.45,
   /** 【壁蹴り】折り返した突進攻撃のダメージの倍率 */
-  wallKickSlide: 1.0,
+  wallKickSlide: 1.2,
   /** 【氷雨】1マスあたりのダメージ */
-  hailDamage: 10,
+  hailDamage: 8,
   /** 【砲撃】のダメージ（距離によらず一定） */
   cannonDamage: 18,
   /** 【鎌鼬】ダメージの基本値（突進と同じく移動距離の倍率がかかる） */
-  galeBase: 4,
+  galeBase: 5,
   /** 【開発】【発見】発動に必要な攻撃・移動の回数 */
   exploitActions: 8,
   /** AI：【開発】【発見】で技を得ることの価値 */
@@ -206,57 +206,57 @@ export const RICH = {
   wilesCogs: 2,
   dolledCogs: 4,
   /** 【手管】歯車の攻撃力の増加分（割合） */
-  cogAtk: 0.15,
+  cogAtk: 0.1,
   /** 【手管】主人の攻撃力の増加分（生きている歯車1体あたりの割合） */
-  masterAtkPerCog: 0.1,
+  masterAtkPerCog: 0.07,
   /** 【手管】歯車を失ったときに主人が受けるダメージ（主人の最大HPに対する割合） */
   cogLossDamage: 0.12,
   /** 【人形教典】主人と歯車の回復量（毎秒） */
   dolledRegen: 1,
   /** 【お喋り】隣の味方がこの数で等倍。1体増えるごとの攻撃力・行動ゲージの速さの増加分 */
   chattyBase: 2,
-  chattyPerAlly: 0.1,
+  chattyPerAlly: 0.12,
   /** 【無縫の稲妻】味方の駒の数が敵の駒の数よりこれだけ以上少なくなると発動（どちらも王駒を含む） */
-  unleashDeficit: 3,
+  unleashDeficit: 2,
   /** 【無縫の稲妻】溜めの秒数・放った後の硬直・幅（マス） */
-  unleashDelay: 4,
+  unleashDelay: 3,
   /** 【無縫の稲妻】溜め始めてからこの秒数の間は、移動と向きの変更ができる */
-  unleashFree: 2,
-  unleashStiff: 1.5,
+  unleashFree: 1.5,
+  unleashStiff: 1,
   unleashWidth: 5,
   /** 【無縫の稲妻】ダメージ（中央の3列／両端の1列ずつ） */
-  unleashDamage: 180,
-  unleashEdgeDamage: 120,
+  unleashDamage: 220,
+  unleashEdgeDamage: 150,
   /** 【月光】駒の数で負けているとき：差1つごとに掛ける倍率（上限あり） */
-  lunarGrowth: 1.15,
+  lunarGrowth: 1.25,
   lunarCap: 3,
   /** 【月光】駒の数で勝っているとき：差1つごとに下げる割合（下限あり） */
   lunarPerLead: 0.05,
   lunarFloor: 0.6,
   /** 【陽光】待機1秒あたりの回復量（最大HPに対する割合）／持ち主が受け取る割合 */
-  sunshineRate: 0.06,
+  sunshineRate: 0.03,
   sunshineShare: 0.2,
   /** 【夜の足音】【朝の眼差し】朝・夜それぞれの長さ（秒）。開始からの1区間目（0〜5秒）は朝も夜も来ない */
   phaseLength: 5,
   /** 【夜の足音】暗闇のダメージ（それまでに倒れた駒1体あたり） */
-  darknessPerFall: 3,
+  darknessPerFall: 7,
   /** 【朝の眼差し】聖域の回復量（最大HPに対する割合） */
-  sanctuaryHeal: 0.2,
+  sanctuaryHeal: 0.16,
   /** 【フルオート・タレット】同時に設置できる数／壊されてから再設置できるまでの秒数（性能は pieces.ts の TR） */
   turretMax: 2,
   turretCooldown: 3,
   /** 【マキヅノ・インパクト】崩落で落石が起きるマスの数・落石のダメージ */
   rockCells: 4,
-  rockDamage: 45,
+  rockDamage: 60,
   /** 【シークレット・サーカス】スナップで当てたときのダメージ倍率（壁蹴りの倍率は wallKickSlide） */
   snapRatio: 1.0,
   /** 【クリスタル・ハイファイブ】跳躍で中継点にした敵へ与えるダメージ／味方を回復する量 */
-  relayDamage: 14,
-  relayHeal: 14,
+  relayDamage: 8,
+  relayHeal: 8,
   /** 【スタミナ・デリバリー】配達の回復量（突進の要領なら1マスごとに増える割合）・行動ゲージの倍率と秒数 */
-  deliveryHeal: 15,
+  deliveryHeal: 11,
   deliveryPerCell: 0.15,
-  deliveryHaste: 1.6,
+  deliveryHaste: 1.4,
   deliveryDuration: 3,
   /** 【マタタビ・アクロバット】突風のダメージ（突風が1マス進むごとに増える割合） */
   gustDamage: 16,
