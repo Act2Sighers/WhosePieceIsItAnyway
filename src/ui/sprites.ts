@@ -129,14 +129,14 @@ const moveKey = (k: PieceId) => {
   return `${s(d.steps)}|${s(d.slides)}|${s(d.extraAttacks)}`;
 };
 
-/** 成り先と同じ動きをする、画像付きの成っていない駒（同じ流派・同じ色を優先） */
+/** 成り駒と同じ動きをする、画像付きの成っていない同じ流派の駒（同じ色を優先） */
 function sameMoveSprite(kind: PieceId): Sprite | undefined {
   const d = PIECES[kind], key = moveKey(kind);
   const cands = (Object.keys(PIECES) as PieceId[])
-    .filter((k) => k !== kind && !PIECES[k].promoted && moveKey(k) === key && typicalSprite(k))
+    .filter((k) => k !== kind && !PIECES[k].promoted && PIECES[k].family === d.family && moveKey(k) === key && typicalSprite(k))
     .sort((a, b) => score(b) - score(a));
   function score(k: PieceId) {
-    return (PIECES[k].family === d.family ? 2 : 0) + (PIECES[k].color === d.color ? 1 : 0);
+    return PIECES[k].color === d.color ? 1 : 0;
   }
   return cands.length ? typicalSprite(cands[0]) : undefined;
 }
@@ -144,7 +144,7 @@ function sameMoveSprite(kind: PieceId): Sprite | undefined {
 /**
  * typical 表示の画像。
  * ポーン・パダーティから成った駒は (prom) 版 → 無ければその駒の通常版。
- * 成り駒の画像が無ければ、同じ動きの駒の画像で代用する（と金 → 金将 など）。
+ * 成り駒の画像が無ければ、同じ流派で同じ動きの駒の画像で代用する（と金 → 金将 など）。
  */
 function typicalFor(kind: PieceId, promoted: boolean): Sprite | undefined {
   const f = TYPICAL[kind];
@@ -152,7 +152,9 @@ function typicalFor(kind: PieceId, promoted: boolean): Sprite | undefined {
     const p = sprites.get(`typical/${f}(prom)`);
     if (p) return p;
   }
-  return typicalSprite(kind) ?? (promoted || PIECES[kind].promoted ? sameMoveSprite(kind) : undefined);
+  // 代用は本来の成り駒（と金 → 金将 など）だけ。寵愛の変身先（ラージャダーナ・ナーガ）や召喚物（鷹・燕）は
+  // 動きが同じでも別の駒の絵にせず、画像が無ければ駒名の札で描く
+  return typicalSprite(kind) ?? (PIECES[kind].promoted ? sameMoveSprite(kind) : undefined);
 }
 
 export interface Resolved {
