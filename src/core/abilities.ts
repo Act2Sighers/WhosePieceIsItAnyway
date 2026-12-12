@@ -114,7 +114,7 @@ export const RICH = {
   slashDamage: 20,
   /** 「閃撃」移動するマス数・線上の敵へのダメージ */
   strikeDist: 2,
-  strikeDamage: 30,
+  strikeDamage: 25,
   /** 「祭火」「劫火」着弾点・飛び火点の敵へのダメージ */
   blazeCore: 28,
   blazeSpark: 12,
