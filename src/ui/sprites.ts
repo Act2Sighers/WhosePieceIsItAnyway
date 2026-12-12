@@ -176,7 +176,8 @@ export function resolveSprite(
   if (style === 'unique' && skin) {
     // 能力で見た目が変わった駒（【憧れ】の歩兵ちゃん、聖骸、開拓地、カウレヤカ、爆発待ち）
     const r = sprites.get(`rich/${skin.image}`);
-    if (r) return { sprite: r, label: skin.label ? shortName(kind) : undefined };
+    // 【憧れ】ではチェスの駒にもなるので、黒・白を省かない名前を添える
+    if (r) return { sprite: r, label: skin.label ? PIECES[kind].name : undefined };
   }
   if (style === 'unique') {
     const f = UNIQUE[original];

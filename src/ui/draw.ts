@@ -74,6 +74,8 @@ export interface PieceDrawOpts {
   skin?: { image: string; label: boolean };
   /** シルエットに重ねる色（被弾フラッシュなど） */
   tint?: { color: string; alpha: number };
+  /** 成り先の名前札を付けない（小さなアイコン用） */
+  noLabel?: boolean;
 }
 
 /** 作り置きした駒の絵（古いものから捨てる） */
@@ -156,7 +158,7 @@ export function drawPiece(
     ctx.drawImage(composite(sp, opts.tint.color, false, w, h, o, dev), x0 - o, y0 - o, w + 2 * o, h + 2 * o);
   }
   ctx.restore();
-  if (label) drawPromoLabel(ctx, label, cx, cy + size * 0.36, size);
+  if (label && !opts.noLabel) drawPromoLabel(ctx, label, cx, cy + size * 0.36, size);
 }
 
 /** unique 表示で成ったときに添える成り先の名前 */

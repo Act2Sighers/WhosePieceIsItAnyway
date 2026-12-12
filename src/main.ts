@@ -1,14 +1,16 @@
 import { Battle, SIM_DT, TECHNIQUE_NAME } from './core/battle';
 import { PRESETS, makePreset, migrateSetup, validateSetup, type PresetId } from './core/formations';
-import { MAX_NON_KING, NATIVE_KING_IDS, PALETTE_GROUPS, PIECES, ROYAL_HP_BONUS, pieceDef, slideMultiplier, type PieceId } from './core/pieces';
+import { MAX_NON_KING, NATIVE_KING_IDS, PALETTE_GROUPS, PIECES, ROYAL_HP_BONUS, pieceDef, type PieceId } from './core/pieces';
 import { Rng, randomSeed } from './core/rng';
 import type { RuleSet, Team, TeamSetup } from './core/types';
-import { RICH, RULUM_MAX, SPELLS, awakeningOf, promotionOf, promotionProgress, rulumMax, type SpellId } from './core/abilities';
+import { RICH, SPELLS, awakeningOf, promotionOf, promotionProgress, rulumMax } from './core/abilities';
 import { alliesAdjacent, defOf, attackMultiplier, chattyFactor, countDeficit, dayPhase, isCounted, liveTurrets, liveCogs, lunarFactor, onSunLine, royalTrait } from './core/rules';
 import { BattleView, type LogEntry } from './ui/battleView';
 import { BOARD_STYLES, boardStyle, setBoardStyle, type BoardStyle } from './ui/boardStyle';
-import { CANVAS_PX, CELL, PAD, drawCrown, drawPiece, hpColor, setupCanvas } from './ui/draw';
-import { Editor, drawMoveDiagram, type Tool } from './ui/editor';
+import { CodexView, kindCard } from './ui/codexView';
+import { CANVAS_PX, CELL, PAD, drawCrown, drawPiece, setupCanvas } from './ui/draw';
+import { Editor, type Tool } from './ui/editor';
+import { RosterView } from './ui/roster';
 import { TITLE_URL, loadSprites, pieceStyle, setPieceStyle } from './ui/sprites';
 
 await loadSprites();
@@ -73,9 +75,26 @@ function cellOf(px: number, py: number): { x: number; y: number } | null {
 }
 
 canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
+
+// タッチ：2本指（拡大・縮小）の間は編成の操作をしない。1本指のタップは指を離したときに確定する
+const touches = new Set<number>();
+let pendingTap: { x: number; y: number } | null = null;
+
 canvas.addEventListener('pointerdown', (ev) => {
-  if (mode !== 'editor') return;
+  if (ev.pointerType === 'touch') {
+    touches.add(ev.pointerId);
+    if (touches.size > 1) {
+      editor.drag = null;
+      pendingTap = null;
+      return;
+    }
+  }
   const [px, py] = canvasPoint(ev);
+  if (mode === 'battle') {
+    // タッチでは、タップした駒の情報を出す（もう一度何もない所をタップすると消える）
+    if (ev.pointerType !== 'mouse') showUnitTip(ev, px, py);
+    return;
+  }
   const c = cellOf(px, py);
   if (!c) return;
   if (ev.button === 2) {
@@ -83,53 +102,84 @@ canvas.addEventListener('pointerdown', (ev) => {
     return;
   }
   const hit = editor.pieceAt(c.x, c.y);
-  if (hit) editor.drag = { team: hit.team, x: c.x, y: c.y, px, py, moved: false };
+  if (hit) {
+    editor.drag = { team: hit.team, x: c.x, y: c.y, px, py, moved: false };
+    showInfo(hit.p.kind);
+  } else if (ev.pointerType === 'touch') pendingTap = c;
   else editor.applyTool(c.x, c.y);
+});
+const releaseTouch = (ev: PointerEvent) => {
+  if (ev.pointerType === 'touch') touches.delete(ev.pointerId);
+};
+window.addEventListener('pointercancel', (ev) => {
+  releaseTouch(ev);
+  editor.drag = null;
+  pendingTap = null;
 });
 window.addEventListener('pointermove', (ev) => {
   const [px, py] = canvasPoint(ev);
   const c = cellOf(px, py);
   if (mode === 'editor') {
-    editor.hover = c;
+    if (ev.pointerType !== 'touch') editor.hover = c;
     const d = editor.drag;
     if (d) {
       if (!c || c.x !== d.x || c.y !== d.y) d.moved = true;
       d.px = px;
       d.py = py;
     }
-    const hit = c && editor.pieceAt(c.x, c.y);
+    if (pendingTap && (!c || c.x !== pendingTap.x || c.y !== pendingTap.y)) pendingTap = null;
+    const hit = ev.pointerType === 'mouse' && c && editor.pieceAt(c.x, c.y);
     if (hit) showInfo(hit.p.kind);
-  } else if (view && battle) {
-    const inside = px >= 0 && py >= 0 && px <= CANVAS_PX && py <= CANVAS_PX;
-    const u = inside ? view.unitAtPixel(px, py, viewClock) : null;
-    view.hoverUid = u?.uid ?? null;
-    if (u) {
-      const d = defOf(u);
-      tooltip.innerHTML =
-        `<b style="color:${u.team === 0 ? '#79a6f0' : '#f08181'}">${u.team === 0 ? '左' : '右'}の${d.name}</b>` +
-        (u.isKing ? '<b style="color:#ffd34d">［王駒］</b>' : '') +
-        (u.stats.originalKind !== u.kind ? `（元：${PIECES[u.stats.originalKind].name}）` : '') +
-        (u.bombAt !== undefined ? '<br>爆発待ち' : d.uncounted && u.kind !== 'TR' ? '' :
-          `<br>HP ${u.hp} / ${u.maxHp}　攻撃 ${d.slides.length ? d.atk : d.stepAtk}　間隔 ${d.interval}s` +
-          (battle.rule === 'rich' && battle.actionRate(u) !== 1 ? `（行動ゲージ ×${battle.actionRate(u).toFixed(2)}）` : '')) +
-        abilityLine(u) + (u.kind === 'TR' ? '<br>駒の数には数えない。桂馬跳びの位置の敵をランダムに撃つ' : '') +
-        `<br>与ダメージ ${u.stats.damageDealt}　撃破 ${u.stats.kills}`;
-      tooltip.classList.remove('hidden');
-      const r = canvas.getBoundingClientRect();
-      tooltip.style.left = `${ev.clientX - r.left + 14}px`;
-      tooltip.style.top = `${ev.clientY - r.top + 14}px`;
-    } else tooltip.classList.add('hidden');
-  }
+  } else if (ev.pointerType === 'mouse') showUnitTip(ev, px, py);
 });
 window.addEventListener('pointerup', (ev) => {
-  const d = editor.drag;
-  if (mode !== 'editor' || !d) return;
-  editor.drag = null;
+  releaseTouch(ev);
+  if (mode !== 'editor') return;
   const [px, py] = canvasPoint(ev);
   const c = cellOf(px, py);
+  if (pendingTap) {
+    const t = pendingTap;
+    pendingTap = null;
+    if (c && c.x === t.x && c.y === t.y) editor.applyTool(t.x, t.y);
+    return;
+  }
+  const d = editor.drag;
+  if (!d) return;
+  editor.drag = null;
   if (!d.moved) editor.applyTool(d.x, d.y);
   else if (c) editor.moveOrSwap(d.x, d.y, c.x, c.y);
 });
+
+/** 戦闘中、(px, py) にいる駒の情報をツールチップに出す */
+function showUnitTip(ev: PointerEvent, px: number, py: number) {
+  if (!view || !battle) return;
+  const inside = px >= 0 && py >= 0 && px <= CANVAS_PX && py <= CANVAS_PX;
+  const u = inside ? view.unitAtPixel(px, py, viewClock) : null;
+  view.hoverUid = u?.uid ?? null;
+  if (!u) {
+    tooltip.classList.add('hidden');
+    return;
+  }
+  const d = defOf(u);
+  tooltip.innerHTML =
+    `<b style="color:${u.team === 0 ? 'var(--left-text)' : 'var(--right-text)'}">${u.team === 0 ? '左' : '右'}の${d.name}</b>` +
+    (u.isKing ? '<b style="color:var(--gold)">［王駒］</b>' : '') +
+    (u.stats.originalKind !== u.kind ? `（元：${PIECES[u.stats.originalKind].name}）` : '') +
+    (u.bombAt !== undefined ? '<br>爆発待ち' : d.uncounted && u.kind !== 'TR' ? '' :
+      `<br>HP ${u.hp} / ${u.maxHp}　攻撃 ${d.slides.length ? d.atk : d.stepAtk}　間隔 ${d.interval}s` +
+      (battle.rule === 'rich' && battle.actionRate(u) !== 1 ? `（行動ゲージ ×${battle.actionRate(u).toFixed(2)}）` : '')) +
+    abilityLine(u) + (u.kind === 'TR' ? '<br>駒の数には数えない。桂馬跳びの位置の敵をランダムに撃つ' : '') +
+    `<br>与ダメージ ${u.stats.damageDealt}　撃破 ${u.stats.kills}`;
+  tooltip.classList.remove('hidden');
+  // 盤面の枠からはみ出さないように置く
+  const r = canvas.getBoundingClientRect();
+  const w = tooltip.offsetWidth, h = tooltip.offsetHeight;
+  let x = ev.clientX - r.left + 14, y = ev.clientY - r.top + 14;
+  if (x + w > r.width) x = Math.max(4, ev.clientX - r.left - w - 14);
+  if (y + h > r.height) y = Math.max(4, ev.clientY - r.top - h - 14);
+  tooltip.style.left = `${x}px`;
+  tooltip.style.top = `${y}px`;
+}
 
 // ---------------- 左右パネル ----------------
 const panels = [0, 1].map((t) => $<HTMLElement>(`.team-panel[data-team="${t}"]`));
@@ -153,9 +203,9 @@ function refreshPanels() {
     const k = editor.kingOf(team);
     const hint = rule === 'rich' ? 'パレットの「王冠」で別の駒に変更' : 'スタンダードルールでは玉将・キング・ラージャのみ';
     $<HTMLElement>('.king-info', panel).innerHTML = k
-      ? `王駒：<b>${PIECES[k.kind].name}</b>（HP ${pieceDef(k.kind, rule === 'rich').hp}＋${ROYAL_HP_BONUS}）<small>${hint}</small>`
+      ? `王駒：<b>${PIECES[k.kind].name}</b><span class="nw">（HP ${pieceDef(k.kind, rule === 'rich').hp}＋${ROYAL_HP_BONUS}）</span><small>${hint}</small>`
       : '王駒：<b>未指定</b><small>パレットの「王冠」で駒を王駒に指定</small>';
-    $<HTMLElement>('.count', panel).textContent = `王駒以外：${editor.nonKingCount(team)} / ${MAX_NON_KING}`;
+    $<HTMLElement>('.count', panel).textContent = `王駒以外 ${editor.nonKingCount(team)} / ${MAX_NON_KING}`;
     $<HTMLElement>('.error', panel).textContent = validateSetup(team, editor.setups[team], rule) ?? '';
   });
 }
@@ -181,9 +231,13 @@ for (const g of PALETTE_GROUPS) {
   const row = document.createElement('div');
   row.className = 'group';
   row.innerHTML = `<span class="group-label">${g.label}</span>`;
+  const buttons = document.createElement('div');
+  buttons.className = 'group-buttons';
+  row.append(buttons);
   for (const id of g.ids) {
     const b = document.createElement('button');
     b.className = 'piece';
+    b.type = 'button';
     const c = document.createElement('canvas');
     paletteIcons.push([setupCanvas(c, 32, 32), id]);
     b.append(c, document.createTextNode(PIECES[id].name.replace(/^(黒|白)の/, '')));
@@ -191,27 +245,34 @@ for (const g of PALETTE_GROUPS) {
     b.addEventListener('click', () => selectTool(id));
     b.addEventListener('mouseenter', () => showInfo(id));
     toolButtons.set(id, b);
-    row.append(b);
+    buttons.append(b);
   }
   palette.append(row);
 }
 {
   const row = document.createElement('div');
   row.className = 'group';
-  row.innerHTML = '<span class="group-label">その他</span>';
+  row.innerHTML = '<span class="group-label">道具</span>';
+  const buttons = document.createElement('div');
+  buttons.className = 'group-buttons';
+  row.append(buttons);
   const b = document.createElement('button');
+  b.className = 'tool';
   b.textContent = '消しゴム';
   b.addEventListener('click', () => selectTool('erase'));
   toolButtons.set('erase', b);
   const cb = document.createElement('button');
   cb.className = 'piece';
+  cb.type = 'button';
+  b.type = 'button';
   const cc = document.createElement('canvas');
   drawCrown(setupCanvas(cc, 32, 32), 5, 8, 22);
   cb.append(cc, document.createTextNode('王冠（王駒に指定）'));
+  cb.style.gridColumn = 'span 2';
   cb.title = 'クリックした駒をそのチームの王駒にします';
   cb.addEventListener('click', () => selectTool('crown'));
   toolButtons.set('crown', cb);
-  row.append(b, cb);
+  buttons.append(b, cb);
   palette.append(row);
 }
 
@@ -242,35 +303,14 @@ drawPaletteIcons();
 
 const info = $<HTMLDivElement>('#piece-info');
 let infoKind: PieceId | null = null;
+const codex = new CodexView($<HTMLElement>('#codex'));
+$<HTMLButtonElement>('#open-codex').addEventListener('click', () => codex.open());
+$<HTMLButtonElement>('#info-codex').addEventListener('click', () => codex.open(infoKind ? { kind: infoKind } : undefined));
 function showInfo(kind: PieceId) {
   if (infoKind === kind) return;
   infoKind = kind;
-  const d = pieceDef(kind, rule === 'rich');
-  const c = document.createElement('canvas');
-  drawMoveDiagram(setupCanvas(c, 130, 130), kind, 130);
-  const promo = d.promoteTo ? d.promoteTo.map((p) => PIECES[p].name.replace(/^(黒|白)の/, '')).join('／') : '—';
-  const atk = d.slides.length
-    ? `${d.atk}（突進1マス）〜${Math.round(d.atk * slideMultiplier(8))}（8マス）`
-    : String(d.stepAtk);
-  const t = document.createElement('div');
-  t.innerHTML = `<b>${d.name}</b><table>
-    <tr><td>HP</td><td>${d.hp}（王駒なら ${d.hp + ROYAL_HP_BONUS}）</td></tr>
-    <tr><td>攻撃力</td><td>${atk}</td></tr>
-    <tr><td>行動間隔</td><td>${d.interval}秒</td></tr>
-    ${rule === 'standard' ? `<tr><td>成り</td><td>${promo}</td></tr>` : ''}</table>
-    ${rule === 'rich' ? abilityHtml(kind) : ''}
-    <div class="legend">右が前方／●1マス移動 ○初回のみ<br>→突進 ×攻撃のみ</div>`;
-  info.replaceChildren(c, t);
-}
-
-/** リッチルールの成り・王位覚醒の説明 */
-function abilityHtml(kind: PieceId): string {
-  const p = promotionOf('rich', kind), a = awakeningOf('rich', kind);
-  const spells = [...new Set([p?.spell, a?.spell, a?.bigSpell].filter((x): x is SpellId => !!x))];
-  return (RULUM_MAX[kind] ? `<div class="ability">法力：上限 ${RULUM_MAX[kind]}（移動・攻撃するたびに1得る）</div>` : '') +
-    `<div class="ability">成り：${p ? `<b>【${p.name}】</b>${p.desc}` : 'なし'}</div>` +
-    `<div class="ability"><span class="royal">王位覚醒</span>：${a ? `<b>【${a.name}】</b>${a.desc}` : 'なし（未実装）'}</div>` +
-    spells.map((id) => `<div class="ability">法術：<b>「${SPELLS[id].name}」</b>（${SPELLS[id].cost}R${SPELLS[id].big ? '・大技' : ''}）${SPELLS[id].desc}</div>`).join('');
+  info.replaceChildren(kindCard(kind, { rule, onRef: (ref) => codex.open({ ref }) }));
+  info.scrollTop = 0;
 }
 
 /** 戦闘中のツールチップに出す成り・王位覚醒の状態 */
@@ -361,6 +401,7 @@ function startBattle(setups: [TeamSetup, TeamSetup]) {
   running = true;
   $<HTMLButtonElement>('#pause').textContent = '一時停止';
   setMode('battle');
+  rosters = ([0, 1] as const).map((t) => new RosterView($<HTMLElement>(`.roster-panel[data-team="${t}"] .roster`), t, battle!));
   renderRosters();
 }
 
@@ -393,28 +434,10 @@ document.querySelectorAll<HTMLButtonElement>('.speed button').forEach((b) =>
   }),
 );
 
+let rosters: RosterView[] = [];
 function renderRosters() {
   if (!battle) return;
-  panels.forEach((panel, i) => {
-    const roster = $<HTMLElement>('.roster', panel);
-    const units = battle!.units.filter((u) => u.team === i);
-    if (roster.children.length !== units.length) {
-      roster.replaceChildren(...units.map(() => {
-        const row = document.createElement('div');
-        row.innerHTML = '<span class="name"></span><div class="bar"><div></div></div>';
-        return row;
-      }));
-    }
-    units.forEach((u, k) => {
-      const row = roster.children[k] as HTMLElement;
-      row.className = `unit${u.alive ? '' : ' dead'}${u.isKing ? ' king' : ''}`;
-      (row.children[0] as HTMLElement).textContent = (u.isKing ? '王：' : '') + PIECES[u.kind].name;
-      const bar = row.children[1].firstElementChild as HTMLElement;
-      const r = u.hp / u.maxHp;
-      bar.style.width = `${r * 100}%`;
-      bar.style.background = hpColor(r);
-    });
-  });
+  for (const r of rosters) r.render(battle);
   const st = $<HTMLElement>('#status');
   st.textContent = `${battle.time.toFixed(1)}秒　残り 左${battle.alive(0).length}／右${battle.alive(1).length}${phaseText(battle)}`;
 }

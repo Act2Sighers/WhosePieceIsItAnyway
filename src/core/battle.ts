@@ -19,7 +19,7 @@ import type { Action, BattleEvent, BattleResult, CutAxis, RuleSet, Team, TeamSet
 export const SIM_DT = 1 / 60;
 
 /** 寵愛で置き換わった駒の画像（piece(rich rule)。無ければ元の駒の画像に駒名を添える） */
-const SAGE_SKIN: Partial<Record<PieceId, string>> = {
+export const SAGE_SKIN: Partial<Record<PieceId, string>> = {
   SG: 'chaturanga_Ashva-Chan_Srgara', BH: 'chaturanga_Gaja-Chan_Bhalluka', RD: 'chaturanga_Ratha-Chan_Rajadhana',
   NA: 'chaturanga_Mantri-Chan_Naga', DV: 'chaturanga_Raja-Chan_Deva',
 };

@@ -7,37 +7,47 @@
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <header>
-      <img id="logo" alt="" hidden />
-      <h1>Whose Piece Is It, Anyway?</h1>
-      <span class="subtitle">将棋 vs チェス リアルタイム観戦シミュレータ（試作版）</span>
-      <label class="style-toggle">盤面
-        <select id="board-style"></select>
-      </label>
-      <label class="style-toggle">駒の表示
-        <select id="piece-style">
-          <option value="unique">キャラクター（unique）</option>
-          <option value="typical">原作駒（typical）</option>
-        </select>
-      </label>
+    <header class="topbar">
+      <div class="brand">
+        <img id="logo" alt="" hidden />
+        <h1>Whose Piece Is It, Anyway?</h1>
+        <span class="subtitle">将棋 vs チェス リアルタイム観戦シミュレータ（試作版）</span>
+      </div>
+      <div class="top-actions">
+        <button id="open-codex" class="codex-button" type="button">駒図鑑</button>
+        <label class="setting"><span class="setting-label">盤面</span>
+          <select id="board-style" aria-label="盤面"></select>
+        </label>
+        <label class="setting"><span class="setting-label">駒の表示</span>
+          <select id="piece-style" aria-label="駒の表示">
+            <option value="unique">キャラクター</option>
+            <option value="typical">原作駒</option>
+          </select>
+        </label>
+      </div>
     </header>
 
-    <main>
-      <aside class="team-panel" data-team="0">
-        <h2 class="team-title left">左チーム</h2>
-        <div class="editor-only">
+    <main class="layout">
+      <!-- 左の列：編成では「左チーム＋パレット」、戦闘では「左チームの駒リスト」 -->
+      <section class="side side-left">
+        <div class="panel team-panel editor-only" data-team="0">
+          <h2 class="team-title left">左チーム<span class="count"></span></h2>
           <div class="king-info"></div>
-          <label>プリセット
-            <span class="row">
-              <select class="preset-select"></select>
-              <button class="preset-apply">適用</button>
-            </span>
-          </label>
-          <div class="count"></div>
+          <div class="preset-row">
+            <select class="preset-select" aria-label="左チームのプリセット"></select>
+            <button class="preset-apply" type="button">適用</button>
+          </div>
           <div class="error"></div>
         </div>
-        <div class="battle-only roster"></div>
-      </aside>
+        <div class="panel palette-panel editor-only">
+          <h3>パレット</h3>
+          <div id="palette"></div>
+        </div>
+        <div class="panel roster-panel battle-only" data-team="0">
+          <h2 class="team-title left">左チーム<span class="roster-head"></span></h2>
+          <div class="roster"></div>
+        </div>
+      </section>
 
       <section class="center">
         <div class="canvas-wrap">
@@ -45,7 +55,7 @@
           <div id="tooltip" class="tooltip hidden"></div>
         </div>
         <div class="controls editor-only">
-          <button id="start" class="primary">戦闘開始</button>
+          <button id="start" class="primary" type="button">戦闘開始</button>
           <label class="rule-select">ルール
             <select id="rule">
               <option value="standard">スタンダード</option>
@@ -53,55 +63,56 @@
             </select>
           </label>
           <span id="start-error" class="error"></span>
-          <span class="hint">パレットで駒を選んでマスをクリックして配置／ドラッグで移動・入れ替え／右クリックで削除／「王冠」で王駒を指定</span>
         </div>
+        <p class="hint editor-only">
+          <span class="hint-mouse">パレットで駒を選んでマスをクリックで配置／ドラッグで移動・入れ替え／右クリックで削除／「王冠」で王駒を指定</span>
+          <span class="hint-touch">パレットで駒を選んでマスをタップで配置／ドラッグで移動・入れ替え／「消しゴム」で削除／「王冠」で王駒を指定／2本指で拡大・縮小</span>
+        </p>
         <div class="controls battle-only">
-          <button id="pause">一時停止</button>
-          <span class="speed">
-            速度
-            <button data-speed="0.5">×0.5</button>
-            <button data-speed="1" class="active">×1</button>
-            <button data-speed="2">×2</button>
-            <button data-speed="4">×4</button>
-            <button data-speed="8">×8</button>
+          <button id="pause" type="button">一時停止</button>
+          <span class="speed" role="group" aria-label="速度">
+            <span class="speed-label">速度</span>
+            <button data-speed="0.5" type="button">×0.5</button>
+            <button data-speed="1" class="active" type="button">×1</button>
+            <button data-speed="2" type="button">×2</button>
+            <button data-speed="4" type="button">×4</button>
+            <button data-speed="8" type="button">×8</button>
           </span>
-          <button id="rematch">同じ配置で再戦</button>
-          <button id="back">編成に戻る</button>
-          <span id="status" class="status"></span>
+          <span class="battle-buttons">
+            <button id="rematch" type="button">同じ配置で再戦</button>
+            <button id="back" type="button">編成に戻る</button>
+          </span>
+        </div>
+        <div id="status" class="status battle-only"></div>
+        <div class="panel log-panel battle-only">
+          <h3>戦闘ログ</h3>
+          <ol id="log"></ol>
         </div>
       </section>
 
-      <aside class="team-panel" data-team="1">
-        <h2 class="team-title right">右チーム</h2>
-        <div class="editor-only">
+      <!-- 右の列：編成では「右チーム＋駒の情報」、戦闘では「右チームの駒リスト」 -->
+      <section class="side side-right">
+        <div class="panel team-panel editor-only" data-team="1">
+          <h2 class="team-title right">右チーム<span class="count"></span></h2>
           <div class="king-info"></div>
-          <label>プリセット
-            <span class="row">
-              <select class="preset-select"></select>
-              <button class="preset-apply">適用</button>
-            </span>
-          </label>
-          <div class="count"></div>
+          <div class="preset-row">
+            <select class="preset-select" aria-label="右チームのプリセット"></select>
+            <button class="preset-apply" type="button">適用</button>
+          </div>
           <div class="error"></div>
         </div>
-        <div class="battle-only roster"></div>
-      </aside>
+        <div class="panel info-panel editor-only">
+          <h3>駒の情報<button id="info-codex" class="link-button" type="button">図鑑で開く</button></h3>
+          <div id="piece-info"></div>
+        </div>
+        <div class="panel roster-panel battle-only" data-team="1">
+          <h2 class="team-title right">右チーム<span class="roster-head"></span></h2>
+          <div class="roster"></div>
+        </div>
+      </section>
     </main>
 
-    <section class="bottom">
-      <div class="palette-wrap editor-only">
-        <h3>パレット</h3>
-        <div id="palette"></div>
-      </div>
-      <div class="info-wrap editor-only">
-        <h3>駒の情報</h3>
-        <div id="piece-info"></div>
-      </div>
-      <div class="log-wrap battle-only">
-        <h3>戦闘ログ</h3>
-        <ol id="log"></ol>
-      </div>
-    </section>
+    <div id="codex" class="codex-overlay hidden"></div>
 
     <script type="module" src="/src/main.ts"></script>
   </body>
