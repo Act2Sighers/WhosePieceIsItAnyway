@@ -2,10 +2,10 @@
 // 取りうる行動をすべて列挙し、「得られるもの − 危険」を点数化して最も高い行動を選ぶ。
 import { BOARD_SIZE, PIECES, ROYAL_VALUE, STIFF_PER_SQUARE, WAIT_FACTOR, type PieceDef } from './pieces';
 import {
-  KNIGHT_JUMPS, ORTHO4, aimLightning, attackMultiplier, canAct, canBeHealed, cannonTargets, chattyFactor, defOf, evokeTargets, lightningCells, forwardSign, galeCells, galeDamage, generateActions, hailCells, hasAdjacentMove, inBounds,
+  KNIGHT_JUMPS, ORTHO4, aimLightning, attackMultiplier, canAct, canBeHealed, cannonTargets, blazeCells, chattyFactor, dashPath, defOf, evokeTargets, foesOn, lightningCells, strikeLine, waveDamage, waveStreams, forwardSign, galeCells, galeDamage, generateActions, hailCells, hasAdjacentMove, inBounds,
   isCounted, isTargetable, onSunLine, royalTrait, slideDamage, slideLine, toWorld, type BoardLike,
 } from './rules';
-import { RICH, devotionTarget, inPromotionZone, promotionGain, promotionOf } from './abilities';
+import { RICH, SPELLS, devotionTarget, inPromotionZone, promotionGain, promotionOf } from './abilities';
 import type { Rng } from './rng';
 import type { Action, RuleSet, Team, Tile, Unit } from './types';
 
@@ -87,6 +87,11 @@ export const AI = {
   deliveryLine: 2,
   /** 「喚起」ポーン格1体の行動ゲージを速める／遅くすることの価値（効果が残っている分は割り引く） */
   evokePawn: 4,
+  /** 法術で法力を1支払うことのコスト（大技を修得している駒が小技に使う場合は rulumSave 倍） */
+  rulumPerR: 2.5,
+  rulumSave: 1.6,
+  /** 「劫火」残火を1マス作ることの価値 */
+  emberCell: 1.5,
   /** 行動選択のゆらぎ */
   noise: 1.5,
   /** この時間を過ぎると徐々に攻撃的になる */
@@ -262,6 +267,11 @@ function threatMap(ctx: AiContext, mover: Unit): Float32Array {
   for (const q of ctx.units) {
     if (!q.channel || !q.alive || q === mover) continue;
     for (const [x, y] of lightningCells(q.x, q.y, q.channel.dir, RICH.unleashWidth)) map[idx(x, y)] += RICH.unleashDamage;
+  }
+  // 「劫火」敵の残火（入るたびに傷つくので、今いるマスは除く）
+  for (const f of ctx.tiles) {
+    if (f.kind !== 'ember' || f.team === mover.team || (f.x === mover.x && f.y === mover.y)) continue;
+    map[idx(f.x, f.y)] += RICH.emberDamage;
   }
   // 【夜の足音】夜の暗闇（入ったときだけ傷つくので、今いるマスは除く）
   const night = ctx.rule === 'rich' ? ctx.nightOwner(mover.team) : null;
@@ -540,10 +550,43 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
       s -= dangerCost(threat[idx(a.endX, a.endY)] * (1 + stiff * 0.5), body, selfValue, risk);
       s -= stiff * AI.stiffCost;
     } else if (a.kind === 'spell') {
-      // 法術：その場に留まって使う。効果を受ける駒がいなければ使わない
-      const v = a.spell === 'evoke' ? evokeValue(ctx, u) : 0;
-      if (v <= 0) continue;
-      s = v - dangerCost(hereThreat, body, selfValue, risk) + (isKing ? alliesAround(u.x, u.y) * AI.kingHuddle : 0);
+      const sp = SPELLS[a.spell];
+      if (a.spell === 'evoke') {
+        // 喚起：その場に留まって使う。効果を受ける駒がいなければ使わない
+        const v = evokeValue(ctx, u);
+        if (v <= 0) continue;
+        s = v - dangerCost(hereThreat, body, selfValue, risk) + (isKing ? alliesAround(u.x, u.y) * AI.kingHuddle : 0);
+      } else {
+        // 支払う法力のコスト（大技を修得していれば、小技に使うのは控えめに）
+        const saving = !sp.big && u.spells!.some((x) => SPELLS[x].big);
+        const spend = sp.cost * AI.rulumPerR * (saving ? AI.rulumSave : 1);
+        const stiff = (sp.big ? RICH.bigSpellStiff : 0) + (a.spell === 'slash' ? STIFF_PER_SQUARE * RICH.slashDist : a.spell === 'strike' ? STIFF_PER_SQUARE * RICH.strikeDist : 0);
+        let hit = 0;
+        if (a.spell === 'slash' || a.spell === 'strike') {
+          const n = a.spell === 'slash' ? RICH.slashDist : RICH.strikeDist;
+          const cells = a.spell === 'slash' ? dashPath(u.x, u.y, a.dir!, n) : strikeLine(u.x, u.y, a.dir!, n);
+          const d = a.spell === 'slash' ? RICH.slashDamage : RICH.strikeDamage;
+          for (const e of foesOn(ctx, u, cells)) hit += attackValue(d, e);
+          // 閃手は移動手段としても使えるが、閃撃は当たる敵がいなければ使わない
+          if (a.spell === 'strike' && hit <= 0) continue;
+          s = positional(a.x!, a.y!, stiff) + hit * aggression - spend + 2;
+        } else {
+          if (a.spell === 'blaze' || a.spell === 'inferno') {
+            const { core, sparks } = blazeCells(u.x, u.y, a.dir!, a.spell === 'inferno');
+            for (const e of foesOn(ctx, u, [core])) hit += attackValue(RICH.blazeCore, e);
+            for (const e of foesOn(ctx, u, sparks)) hit += attackValue(RICH.blazeSpark, e);
+            if (a.spell === 'inferno' && hit > 0) {
+              for (const [x, y] of [core, ...sparks]) if (!ctx.tiles.some((f) => f.kind === 'ember' && f.x === x && f.y === y)) hit += AI.emberCell;
+            }
+          } else {
+            for (const w of waveStreams(ctx, u, a.spell as 'torrent' | 'tide', a.dir!)) if (w.hit) hit += attackValue(waveDamage(a.spell as 'torrent' | 'tide', w.dist), w.hit);
+          }
+          // その場から動かずに使う。当たる敵がいなければ使わない
+          if (hit <= 0) continue;
+          s = hit * aggression - spend - stiff * AI.stiffCost
+            - dangerCost(hereThreat * (1 + stiff * 0.5), body, selfValue, risk) + (isKing ? alliesAround(u.x, u.y) * AI.kingHuddle : 0) + 2;
+        }
+      }
     } else if (a.kind === 'heal') {
       s = healValue(a.target, RICH.lamplightHeal) * aggression + 1;
       s -= dangerCost(hereThreat, body, selfValue, risk) * 0.5;

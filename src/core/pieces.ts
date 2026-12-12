@@ -16,8 +16,8 @@ export type PieceId =
   | 'WP' | 'WN' | 'WR' | 'WB' | 'WQ' | 'WK'
   // チャトランガ
   | 'CP' | 'CA' | 'CG' | 'CR' | 'CM' | 'CK'
-  // リッチルールの特殊な駒（カウレヤカ・聖骸・開拓地）
-  | 'KL' | 'HR' | 'CV'
+  // リッチルールの特殊な駒（カウレヤカ・シュリガーラ・バッルーカ・ラージャダーナ・聖骸・開拓地）
+  | 'KL' | 'SG' | 'BH' | 'RD' | 'HR' | 'CV'
   // リッチルールの成り先（海霊・山霊）
   | 'HL' | 'HK'
   // リッチルールの王位覚醒で現れる駒（実り・鷹・燕）
@@ -108,6 +108,10 @@ const S_MANTRI = { hp: 105, atk: 15, stepAtk: 15, interval: 1.0, value: 20 };
 const S_HEXA_LANCE = { hp: 100, atk: 14, stepAtk: 14, interval: 1.25, value: 38 };
 const S_HEXA_KNIGHT = { hp: 90, atk: 16, stepAtk: 16, interval: 1.1, value: 26 };
 const S_KAULEYAKA = { hp: 110, atk: 15, stepAtk: 17, interval: 1.2, value: 40 };
+/** シュリガーラ（狐）・バッルーカ（熊）・ラージャダーナ（城）：王駒のアシュヴァ・ガジャ・ラタだけがなるので、王位補正込みで調整する */
+const S_SRGARA = { hp: 100, atk: 17, stepAtk: 18, interval: 1.1, value: 36 };
+const S_BHALLUKA = { hp: 150, atk: 20, stepAtk: 21, interval: 1.15, value: 38 };
+const S_RAJADHANA = { hp: 130, atk: 16, stepAtk: 16, interval: 1.3, value: 48 };
 /** 聖骸の HP は王位補正を足さずにこの値そのものになる */
 const S_REMAINS = { hp: 900, atk: 0, stepAtk: 0, interval: 1.0, value: 60 };
 /** 羽の民（鷹・燕）：最大HPはかなり低く、攻撃力は少し高い */
@@ -196,6 +200,12 @@ const list: PieceDef[] = [
   shogi('HK', '山霊', '山', { steps: [[2, 1], [2, -1], [-2, 1], [-2, -1], [0, 2], [0, -2]], slides: none, extraAttacks: none, promoted: true, special: true }, S_HEXA_KNIGHT),
   // カウレヤカ：前後左右へ突進、または (2,2)(2,1)(1,2) へ跳躍。王駒のパダーティだけがなるので、王位補正込みで調整する
   chaturanga('KL', 'カウレヤカ', '犬', { steps: [...ELEPHANT, ...KNIGHT], slides: ORTHO, extraAttacks: none, special: true }, S_KAULEYAKA),
+  // シュリガーラ：桂馬跳び8方向、または前後左右1マス
+  chaturanga('SG', 'シュリガーラ', '狐', { steps: [...KNIGHT, ...ORTHO], slides: none, extraAttacks: none, special: true }, S_SRGARA),
+  // バッルーカ：8方向ちょうど2マス先へ跳躍、または斜め1マス
+  chaturanga('BH', 'バッルーカ', '熊', { steps: [...GAJA, ...DIAG], slides: none, extraAttacks: none, special: true }, S_BHALLUKA),
+  // ラージャダーナ：8方向へ突進（クイーンと同じ）
+  chaturanga('RD', 'ラージャダーナ', '城', { steps: none, slides: ALL8, extraAttacks: none, special: true }, S_RAJADHANA),
   // 聖骸：白のポーン（王駒）が倒れると置き換わる。動かず攻撃もしないが、HPが膨大
   { id: 'HR', name: '聖骸', glyph: '骸', family: 'chess', color: 'white', steps: none, slides: none, extraAttacks: none,
     ...S_REMAINS, special: true, immobile: true },

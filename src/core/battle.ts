@@ -4,18 +4,23 @@ import {
 } from './pieces';
 import { Rng } from './rng';
 import {
-  KNIGHT_JUMPS, aimLightning, attackMultiplier, evokeFactor, evokeTargets, canAct, canBeHealed, chattyFactor, dayPhase, defOf, isEdgeCell, lunarFactor, onSunLine, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
+  KNIGHT_JUMPS, aimLightning, attackMultiplier, blazeCells, dashPath, evokeFactor, evokeTargets, foesOn, strikeLine, waveDamage, waveStreams, canAct, canBeHealed, chattyFactor, dayPhase, defOf, isEdgeCell, lunarFactor, onSunLine, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
   lightningCells, liveCogs, royalTrait, slideDamage,
   type BoardLike,
 } from './rules';
 import { chooseAction } from './ai';
 import {
   DEATH_ABILITY_KINDS, LONGING_POOL, PAWN_CLASS, RICH, SPELLS, awakeningOf, rulumMax, devotionTarget, inPromotionZone, longingLook, promotionOf,
-  type AwakeningInfo, type PromotionInfo,
+  type AwakeningInfo, type PromotionInfo, type SpellId,
 } from './abilities';
 import type { Action, BattleEvent, BattleResult, RuleSet, Team, TeamSetup, Technique, Tile, Unit } from './types';
 
 export const SIM_DT = 1 / 60;
+
+/** 寵愛で置き換わった駒の画像（piece(rich rule)。無ければ元の駒の画像に駒名を添える） */
+const SAGE_SKIN: Partial<Record<PieceId, string>> = {
+  SG: 'chaturanga_Ashva-Chan_Srgara', BH: 'chaturanga_Gaja-Chan_Bhalluka', RD: 'chaturanga_Ratha-Chan_Rajadhana',
+};
 
 /** 【開発】【発見】の技の名前 */
 export const TECHNIQUE_NAME: Record<Technique, string> = {
@@ -142,20 +147,112 @@ export class Battle implements BoardLike {
     if (u.rulum > before) this.emit({ type: 'rulum', uid: u.uid, amount: u.rulum - before, time: this.time });
   }
 
-  /** 法術を使う */
+  /** 法術を使う（行動ゲージのリセットもここで行う） */
   private castSpell(u: Unit, a: Extract<Action, { kind: 'spell' }>) {
     const sp = SPELLS[a.spell];
+    const def = defOf(u);
     u.rulum = (u.rulum ?? 0) - sp.cost;
+    const dash = a.spell === 'slash' ? RICH.slashDist : a.spell === 'strike' ? RICH.strikeDist : 0;
+    this.setCooldown(u, def.interval + STIFF_PER_SQUARE * dash + (sp.big ? RICH.bigSpellStiff : 0));
+    const base = { type: 'spell' as const, uid: u.uid, spell: a.spell, cost: sp.cost, time: this.time };
     switch (a.spell) {
       case 'evoke': {
         const { allies, foes } = evokeTargets(this.units, u);
         const until = this.time + RICH.evokeDuration;
         for (const t of allies) t.evokeHasteUntil = until;
         for (const t of foes) t.evokeSlowUntil = until;
-        this.emit({ type: 'spell', uid: u.uid, spell: a.spell, cost: sp.cost, allies: allies.map((t) => t.uid), foes: foes.map((t) => t.uid), time: this.time });
-        break;
+        this.emit({ ...base, allies: allies.map((t) => t.uid), foes: foes.map((t) => t.uid) });
+        return;
+      }
+      case 'slash':
+      case 'strike': {
+        // 移動してから、経路（閃撃は線上）の敵にダメージ
+        const dir = a.dir!, fx = u.x, fy = u.y;
+        const cells = a.spell === 'slash' ? dashPath(fx, fy, dir, dash) : strikeLine(fx, fy, dir, dash);
+        const foes = foesOn(this, u, cells);
+        u.traveled += dash;
+        this.moveUnit(u, a.x!, a.y!);
+        this.emit({ ...base, fx, fy, tx: u.x, ty: u.y, cells });
+        const dmg = a.spell === 'slash' ? RICH.slashDamage : RICH.strikeDamage;
+        for (const e of foes) {
+          this.spellHit(u, e, dmg);
+          if (this.result) return;
+        }
+        if (!u.alive) return;
+        this.landOn(u);
+        if (this.result) return;
+        this.tryPromote(u);
+        return;
+      }
+      case 'blaze':
+      case 'inferno': {
+        const inferno = a.spell === 'inferno';
+        const { core, sparks } = blazeCells(u.x, u.y, a.dir!, inferno);
+        this.emit({ ...base, core, cells: sparks });
+        const hits: [Unit, number][] = foesOn(this, u, [core]).map((e) => [e, RICH.blazeCore]);
+        for (const e of foesOn(this, u, sparks)) hits.push([e, RICH.blazeSpark]);
+        for (const [e, d] of hits) {
+          this.spellHit(u, e, d);
+          if (this.result) return;
+        }
+        if (inferno) for (const [x, y] of [core, ...sparks]) this.makeEmber(u, x, y);
+        return;
+      }
+      case 'torrent':
+      case 'tide': {
+        const streams = waveStreams(this, u, a.spell, a.dir!);
+        this.emit({ ...base, streams: streams.map((w) => ({ cells: w.cells, hit: w.hit?.uid })) });
+        for (const w of streams) {
+          if (!w.hit) continue;
+          this.spellHit(u, w.hit, waveDamage(a.spell, w.dist));
+          if (this.result) return;
+        }
+        return;
       }
     }
+  }
+
+  /** 法術による敵へのダメージ */
+  private spellHit(u: Unit, e: Unit, base: number) {
+    if (!isTargetable(e) || e.team === u.team) return;
+    let dmg = Math.max(1, Math.round(base * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
+    dmg = this.armorCut(e, dmg);
+    this.emit({ type: 'hurt', uid: u.uid, target: e.uid, dmg, time: this.time, guard: this.guardOf(e)?.uid });
+    this.damage(u, e, dmg);
+  }
+
+  /** 法術を修得する（修得済みなら何もしない） */
+  private learnSpell(u: Unit, sp: SpellId): boolean {
+    if (u.spells?.includes(sp)) return false;
+    u.spells = [...(u.spells ?? []), sp];
+    return true;
+  }
+
+  // ---------------- 「劫火」の残火 ----------------
+
+  /** (x,y) の残火（無ければ undefined） */
+  emberAt(x: number, y: number): Tile | undefined {
+    return this.tiles.find((f) => f.kind === 'ember' && f.x === x && f.y === y);
+  }
+
+  /** (x,y) に残火を作る。すでに残火があれば何もしない。水脈は上書きする */
+  private makeEmber(u: Unit, x: number, y: number) {
+    if (this.emberAt(x, y)) return;
+    this.tiles = this.tiles.filter((f) => f.x !== x || f.y !== y);
+    const id = this.nextTileId++;
+    this.tiles.push({ id, kind: 'ember', team: u.team, x, y, until: Infinity, src: u });
+    this.emit({ type: 'ember', id, x, y, team: u.team, time: this.time });
+  }
+
+  /** 敵の残火のマスに入った駒がダメージを受ける */
+  private stepOnEmber(u: Unit) {
+    if (!u.alive || !isTargetable(u)) return;
+    const f = this.emberAt(u.x, u.y);
+    if (!f || f.team === u.team) return;
+    let dmg = Math.max(1, Math.round(RICH.emberDamage * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
+    dmg = this.armorCut(u, dmg);
+    this.emit({ type: 'emberBurn', id: f.id, uid: f.src.uid, target: u.uid, dmg, time: this.time, guard: this.guardOf(u)?.uid });
+    this.damage(f.src, u, dmg);
   }
 
   /** 駒の行動ゲージが溜まる速さの倍率 */
@@ -318,7 +415,6 @@ export class Battle implements BoardLike {
 
     if (a.kind === 'spell') {
       this.castSpell(u, a);
-      this.setCooldown(u, def.interval);
       return;
     }
 
@@ -649,7 +745,8 @@ export class Battle implements BoardLike {
     for (let k = 1; k < dist; k++) {
       const x = fx + dx * k, y = fy + dy * k;
       const o = this.at(x, y);
-      if (!o || o.team !== u.team) continue;
+      // 残火のマスには水脈ができない
+      if (!o || o.team !== u.team || this.emberAt(x, y)) continue;
       const until = this.time + RICH.veinDuration;
       const old = this.tiles.find((f) => f.kind === 'vein' && f.x === x && f.y === y && f.team === u.team);
       if (old) {
@@ -667,6 +764,8 @@ export class Battle implements BoardLike {
   private landOn(u: Unit) {
     this.stepOnVein(u);
     if (this.result || this.rule !== 'rich') return;
+    this.stepOnEmber(u);
+    if (this.result) return;
     this.stepInDark(u);
     if (this.result) return;
     this.stepInSanctuary(u);
@@ -684,7 +783,8 @@ export class Battle implements BoardLike {
   /** 【夜の足音】暗闇の持ち主 owner にとって、まだ暗闇になるマス（夜かどうかは問わない） */
   darkCells(owner: Team): number[] {
     const spent = this.darkSpent[owner];
-    return [...this.fallCells].filter((i) => !spent.has(i));
+    // 残火のマスは暗闇にならない
+    return [...this.fallCells].filter((i) => !spent.has(i) && !this.emberAt(i % BOARD_SIZE, Math.floor(i / BOARD_SIZE)));
   }
 
   /** 【夜の足音】暗闇のダメージ（倒れた駒の総数に比例） */
@@ -701,7 +801,7 @@ export class Battle implements BoardLike {
 
   /** 【朝の眼差し】team にとって (x,y) がまだ聖域になるマスか（朝かどうかは問わない） */
   sanctuaryAt(team: Team, x: number, y: number): boolean {
-    return isEdgeCell(x, y) && !this.sanctSpent[team].has(y * BOARD_SIZE + x);
+    return isEdgeCell(x, y) && !this.sanctSpent[team].has(y * BOARD_SIZE + x) && !this.emberAt(x, y);
   }
 
   /** 【朝の眼差し】u が今の朝のうちに、まだ聖域で回復していないか */
@@ -721,7 +821,7 @@ export class Battle implements BoardLike {
     const k = this.nightOwner(u.team);
     if (!k) return;
     const i = u.y * BOARD_SIZE + u.x;
-    if (!this.fallCells.has(i) || this.darkSpent[k.team].has(i)) return;
+    if (!this.fallCells.has(i) || this.darkSpent[k.team].has(i) || this.emberAt(u.x, u.y)) return;
     this.darkSpent[k.team].add(i);
     const raw = this.darknessDamage();
     const dmg = this.armorCut(u, raw);
@@ -1074,6 +1174,17 @@ export class Battle implements BoardLike {
         this.emit({ type: 'ability', uid: u.uid, name: p.name, royal: false, text: `${TECHNIQUE_NAME[p.technique!]}を得た`, time: this.time });
         break;
       }
+      case 'oracle': {
+        u.promoKind = null;
+        u.stats.promotedAt = this.time;
+        this.learnSpell(u, p.spell!);
+        let text = `法術「${SPELLS[p.spell!].name}」を修得した`;
+        // 王位覚醒（寵愛）を発動済みなら、大技もあわせて修得する
+        const aw = u.isKing && u.awakenUsed ? awakeningOf(this.rule, u.stats.originalKind) : null;
+        if (aw?.bigSpell && this.learnSpell(u, aw.bigSpell)) text += `。あわせて「${SPELLS[aw.bigSpell].name}」も修得した`;
+        this.emit({ type: 'ability', uid: u.uid, name: p.name, royal: false, text, time: this.time });
+        break;
+      }
       case 'cultivate': {
         // 自身と王駒しか残っていないときに開拓すると王駒のみになるので、発動しない
         if (!this.units.some((a) => a !== u && a.team === u.team && isCounted(a) && !a.isKing)) return;
@@ -1278,6 +1389,19 @@ export class Battle implements BoardLike {
       u.awakenUsed = true;
       u.royal = { ...u.royal, ...(aw.id === 'nocturne' ? { nocturne: true } : { halo: true }) };
       this.announce(u, aw.name, aw.id === 'nocturne' ? '盤上に夜が訪れるようになった' : '盤上に朝が訪れるようになった');
+      return;
+    }
+    if (aw.becomes) {
+      // 【牙の寵愛】【爪の寵愛】【釘の寵愛】特殊な駒になる（【神託】はそのまま使える）
+      u.awakenUsed = true;
+      const from = u.kind;
+      this.changeKind(u, aw.becomes);
+      u.skin = { image: SAGE_SKIN[aw.becomes]!, label: false };
+      let text = `${PIECES[aw.becomes].name}になった`;
+      const small = promotionOf(this.rule, u.stats.originalKind)?.spell;
+      if (aw.bigSpell && small && u.spells?.includes(small) && this.learnSpell(u, aw.bigSpell)) text += `。法術「${SPELLS[aw.bigSpell].name}」を修得した`;
+      this.announce(u, aw.name, text);
+      this.emit({ type: 'promote', uid: u.uid, from, to: aw.becomes, time: this.time, name: aw.name });
       return;
     }
     if (aw.id === 'goodBoy') {

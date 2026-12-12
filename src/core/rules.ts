@@ -1,5 +1,5 @@
 import { BOARD_SIZE, PIECES, pieceDef, slideMultiplier, type PieceDef, type Vec } from './pieces';
-import { PAWN_CLASS, RICH, SPELLS } from './abilities';
+import { PAWN_CLASS, RICH, SPELLS, type SpellId } from './abilities';
 import type { Action, Team, Unit, Via } from './types';
 
 export interface BoardLike {
@@ -24,6 +24,118 @@ export function evokeFactor(u: Unit, time: number): number {
   if (u.evokeHasteUntil !== undefined && time < u.evokeHasteUntil) r *= RICH.evokeHaste;
   if (u.evokeSlowUntil !== undefined && time < u.evokeSlowUntil) r *= RICH.evokeSlow;
   return r;
+}
+
+// ---------------- 法術の範囲 ----------------
+
+/** 前後・左右・斜めの8方向 */
+export const DIRS8: readonly [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+
+/** 法術 sp として選べる行動（向き・移動先ごと） */
+export function spellActions(board: BoardLike, u: Unit, sp: SpellId): Action[] {
+  const out: Action[] = [];
+  switch (sp) {
+    case 'evoke':
+      out.push({ kind: 'spell', spell: sp });
+      break;
+    case 'slash':
+    case 'strike': {
+      const n = sp === 'slash' ? RICH.slashDist : RICH.strikeDist;
+      for (const d of DIRS8) {
+        const x = u.x + d[0] * n, y = u.y + d[1] * n;
+        if (inBounds(x, y) && !board.at(x, y)) out.push({ kind: 'spell', spell: sp, dir: [d[0], d[1]], x, y });
+      }
+      break;
+    }
+    case 'blaze':
+    case 'inferno':
+      for (const d of DIRS8) if (inBounds(u.x + d[0] * 2, u.y + d[1] * 2)) out.push({ kind: 'spell', spell: sp, dir: [d[0], d[1]] });
+      break;
+    case 'torrent':
+    case 'tide':
+      for (const d of ORTHO4) out.push({ kind: 'spell', spell: sp, dir: [d[0], d[1]] });
+      break;
+  }
+  return out;
+}
+
+/** 「閃手」(x,y) から dir へ n マス進むときの途中のマス */
+export function dashPath(x: number, y: number, dir: readonly [number, number], n: number): [number, number][] {
+  const out: [number, number][] = [];
+  for (let k = 1; k < n; k++) out.push([x + dir[0] * k, y + dir[1] * k]);
+  return out;
+}
+
+/** 「閃撃」(x,y) から dir へ n マス進むとき、移動の線を盤の端から端まで伸ばしたマス（終点を除く） */
+export function strikeLine(x: number, y: number, dir: readonly [number, number], n: number): [number, number][] {
+  const out: [number, number][] = [];
+  for (let k = -BOARD_SIZE; k <= BOARD_SIZE; k++) {
+    const cx = x + dir[0] * k, cy = y + dir[1] * k;
+    if (k !== n && inBounds(cx, cy)) out.push([cx, cy]);
+  }
+  return out;
+}
+
+/** 「祭火」「劫火」の着弾点（2マス先）と飛び火点（祭火は着弾点の斜め、劫火は前後左右） */
+export function blazeCells(x: number, y: number, dir: readonly [number, number], inferno: boolean): { core: [number, number]; sparks: [number, number][] } {
+  const core: [number, number] = [x + dir[0] * 2, y + dir[1] * 2];
+  const around = inferno ? ORTHO4 : DIAG4;
+  const sparks = around.map(([dx, dy]) => [core[0] + dx, core[1] + dy] as [number, number]).filter(([cx, cy]) => inBounds(cx, cy));
+  return { core, sparks };
+}
+
+/** 「操波」「操海」の波：通ったマス（止まったマスを含む）と、当たった敵・発生点からの距離 */
+export interface Stream { cells: [number, number][]; hit?: Unit; dist: number }
+
+/**
+ * 「操波」「操海」の波。dir は波の進む向き。
+ *   操波：自身の両脇（dir に垂直な隣の2マス）から、盤の端まで
+ *   操海：dir の反対側の盤の端9マスから、RICH.tideDamage の長さ（距離 0〜4）まで
+ * 波は最初に当たった駒で止まる（敵なら当たり、味方・自身・攻撃できない駒なら消える）
+ */
+export function waveStreams(board: BoardLike, u: Unit, sp: 'torrent' | 'tide', dir: readonly [number, number]): Stream[] {
+  const gens: [number, number][] = [];
+  if (sp === 'torrent') {
+    const px = Math.abs(dir[1]), py = Math.abs(dir[0]);
+    gens.push([u.x + px, u.y + py], [u.x - px, u.y - py]);
+  } else {
+    for (let i = 0; i < BOARD_SIZE; i++) {
+      if (dir[0] !== 0) gens.push([dir[0] > 0 ? 0 : BOARD_SIZE - 1, i]);
+      else gens.push([i, dir[1] > 0 ? 0 : BOARD_SIZE - 1]);
+    }
+  }
+  const reach = sp === 'tide' ? RICH.tideDamage.length : BOARD_SIZE;
+  const out: Stream[] = [];
+  for (const [gx, gy] of gens) {
+    if (!inBounds(gx, gy)) continue;
+    const s: Stream = { cells: [], dist: 0 };
+    for (let k = 0; k < reach; k++) {
+      const x = gx + dir[0] * k, y = gy + dir[1] * k;
+      if (!inBounds(x, y)) break;
+      s.cells.push([x, y]);
+      const o = board.at(x, y);
+      if (!o) continue;
+      if (o.team !== u.team && isTargetable(o)) { s.hit = o; s.dist = k; }
+      break;
+    }
+    out.push(s);
+  }
+  return out;
+}
+
+/** 「操波」「操海」の波が発生点から dist マス進んで当てたときのダメージ */
+export function waveDamage(sp: 'torrent' | 'tide', dist: number): number {
+  return sp === 'torrent' ? RICH.torrentDamage * (1 + RICH.torrentPerCell * dist) : RICH.tideDamage[dist] ?? 0;
+}
+
+/** cells にいる、u が攻撃できる敵 */
+export function foesOn(board: BoardLike, u: Unit, cells: readonly [number, number][]): Unit[] {
+  const out: Unit[] = [];
+  for (const [x, y] of cells) {
+    const o = board.at(x, y);
+    if (o && o !== u && o.team !== u.team && isTargetable(o) && !out.includes(o)) out.push(o);
+  }
+  return out;
 }
 
 /** 左チームは +x、右チームは -x が前方 */
@@ -101,6 +213,7 @@ export function canBeHealed(u: Unit): boolean {
 export const KNIGHT_JUMPS: readonly [number, number][] = [[2, 1], [2, -1], [-2, 1], [-2, -1], [1, 2], [1, -2], [-1, 2], [-1, -2]];
 /** 上下左右 */
 export const ORTHO4: readonly [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+export const DIAG4: readonly [number, number][] = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
 
 /**
  * (x,y) から (dx,dy) 方向へ突進するときに通るマス（盤の端まで）。
@@ -166,7 +279,7 @@ function generateAll(board: BoardLike, u: Unit): Action[] {
   const mender = !!u.canMend;
   const out: Action[] = [{ kind: 'wait' }];
   // 法術（法力が足りていれば使える）
-  if (u.spells) for (const sp of u.spells) if ((u.rulum ?? 0) >= SPELLS[sp].cost) out.push({ kind: 'spell', spell: sp });
+  if (u.spells) for (const sp of u.spells) if ((u.rulum ?? 0) >= SPELLS[sp].cost) out.push(...spellActions(board, u, sp));
   /** empty / ally（味方）/ enemy（攻撃できる敵）/ block（攻撃できない敵：開拓地・爆発待ち） */
   const occupantIs = (x: number, y: number) => {
     const o = board.at(x, y);

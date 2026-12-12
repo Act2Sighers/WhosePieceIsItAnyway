@@ -4,7 +4,7 @@ import { BOARD_SIZE as BOARD_N, PIECES } from '../core/pieces';
 import { dayPhase, isCounted, isEdgeCell, lightningCells, liveCogs, onSunLine, royalTrait } from '../core/rules';
 import type { BattleEvent, Unit } from '../core/types';
 import { CANVAS_PX, CELL, PAD, TEAM_COLOR, TEAM_PLATE, cellCenter, drawBoard, drawCrown, drawPiece, hpColor } from './draw';
-import { shortName } from './sprites';
+import { resolveSprite, shortName } from './sprites';
 
 /** 駒の移動アニメーション（via があればそこで折り返す：【壁蹴り】。hop なら等速で2回跳ぶ：【クリスタル・ハイファイブ】） */
 interface Slide { fx: number; fy: number; tx: number; ty: number; t0: number; dur: number; via?: [number, number]; hop?: boolean }
@@ -58,7 +58,11 @@ type Fx =
   /** 【マキヅノ・インパクト】落石 */
   | { kind: 'rock'; x: number; y: number; t0: number; seed: number }
   /** 【マタタビ・アクロバット】突風 */
-  | { kind: 'wind'; sx: number; sy: number; tx: number; ty: number; t0: number; travel: number };
+  | { kind: 'wind'; sx: number; sy: number; tx: number; ty: number; t0: number; travel: number; color?: string; accent?: string }
+  /** 「閃手」「閃撃」A から T への閃き（線上の斬撃） */
+  | { kind: 'flash'; ax: number; ay: number; tx: number; ty: number; t0: number; width: number }
+  /** 「祭火」「劫火」の炎（big なら着弾点） */
+  | { kind: 'fire'; x: number; y: number; t0: number; big: boolean; seed: number };
 
 const FX_FADE = 0.4;
 /** 【夜の足音】暗闇の色／【朝の眼差し】聖域の色 */
@@ -73,6 +77,10 @@ const CRYSTAL_COLOR = '#9fe8ff';
 const RULUM_COLOR = '#ffb44a';
 const EVOKE_UP = '#8be36b';
 const EVOKE_DOWN = '#7fb2ff';
+/** 「閃手」「閃撃」／「祭火」「劫火」・残火／「操波」「操海」の色 */
+const SLASH_COLOR = '#ffe7a8';
+const FIRE_COLOR = '#ff7a2e';
+const WAVE_COLOR = '#5cc8ff';
 /** 法力のランプ：(right, y) を右端・中心の高さとして、菱形を max 個並べ、n 個灯す */
 function drawRulum(ctx: CanvasRenderingContext2D, right: number, y: number, n: number, max: number, t: number) {
   const step = 8, r = 3.6;
@@ -566,24 +574,79 @@ export class BattleView {
           break;
         }
         case 'spell': {
-          // 法術
+          // 法術（始点で光の柱。閃手・閃撃は移動前のマス）
           const u = this.unit(e.uid);
-          const [px, py] = cellCenter(u.x, u.y);
+          const [px, py] = cellCenter(e.fx ?? u.x, e.fy ?? u.y);
           const name = SPELLS[e.spell].name;
           this.fx.push({ kind: 'pillar', x: px, y: py, color: RULUM_COLOR, t0: e.time });
           this.popups.push({ x: px, y: py - 34, text: `法術「${name}」`, color: RULUM_COLOR, t0: e.time, big: true });
-          for (const [ids, color] of [[e.allies, EVOKE_UP], [e.foes, EVOKE_DOWN]] as const) {
-            for (const id of ids) {
-              const t = this.unit(id);
-              const [tx, ty] = cellCenter(t.x, t.y);
-              this.fx.push({ kind: 'ring', x: tx, y: ty, color, t0: e.time + 0.15 });
+          const cls = u.team === 0 ? 'l' : 'r';
+          const hitCells = (cells: readonly [number, number][], at: number) => {
+            for (const [x, y] of cells) {
+              const o = this.battle.at(x, y);
+              if (o && o.team !== u.team) this.hitAt.set(o.uid, { time: e.time, at });
             }
+          };
+          if (e.spell === 'evoke') {
+            const allies = e.allies ?? [], foes = e.foes ?? [];
+            for (const [ids, color] of [[allies, EVOKE_UP], [foes, EVOKE_DOWN]] as const) {
+              for (const id of ids) {
+                const t = this.unit(id);
+                const [tx, ty] = cellCenter(t.x, t.y);
+                this.fx.push({ kind: 'ring', x: tx, y: ty, color, t0: e.time + 0.15 });
+              }
+            }
+            this.onLog({ time: e.time, text: `${this.label(u)} の法術「${name}」（${e.cost}R）：味方のポーン格 ${allies.length} 体を速く、敵のポーン格 ${foes.length} 体を遅くした`, cls });
+          } else if (e.spell === 'slash' || e.spell === 'strike') {
+            // 素早く移動し、閃きが経路（閃撃は盤の端から端まで）を走る
+            const dur = 0.14;
+            this.v(e.uid).slide = { fx: e.fx!, fy: e.fy!, tx: e.tx!, ty: e.ty!, t0: e.time, dur };
+            const cells = e.cells ?? [];
+            const ends = e.spell === 'slash' ? [[e.fx!, e.fy!], [e.tx!, e.ty!]] : [cells[0], cells[cells.length - 1]];
+            const [ax, ay] = cellCenter(ends[0][0], ends[0][1]);
+            const [tx, ty] = cellCenter(ends[1][0], ends[1][1]);
+            this.fx.push({ kind: 'flash', ax, ay, tx, ty, t0: e.time + dur * 0.5, width: e.spell === 'slash' ? 8 : 12 });
+            hitCells(cells, e.time + dur);
+            this.onLog({ time: e.time, text: `${this.label(u)} の法術「${name}」（${e.cost}R）`, cls });
+          } else if (e.spell === 'blaze' || e.spell === 'inferno') {
+            // 火の玉が着弾点へ飛び、飛び火点にも燃え広がる
+            const [cx, cy] = cellCenter(e.core![0], e.core![1]);
+            const travel = 0.22;
+            this.fx.push({ kind: 'arc', ax: px, ay: py, tx: cx, ty: cy, color: FIRE_COLOR, t0: e.time, travel });
+            this.fx.push({ kind: 'fire', x: cx, y: cy, t0: e.time + travel, big: true, seed: e.uid });
+            for (const [x, y] of e.cells ?? []) {
+              const [sx, sy] = cellCenter(x, y);
+              this.fx.push({ kind: 'fire', x: sx, y: sy, t0: e.time + travel + 0.08, big: false, seed: x * 9 + y });
+            }
+            hitCells([e.core!], e.time + travel);
+            hitCells(e.cells ?? [], e.time + travel + 0.08);
+            this.onLog({ time: e.time, text: `${this.label(u)} の法術「${name}」（${e.cost}R）`, cls });
+          } else {
+            // 操波・操海：発生点から波が走る
+            for (const w of e.streams ?? []) {
+              const [x0, y0] = w.cells[0];
+              const [x1, y1] = w.cells[w.cells.length - 1];
+              const [sx, sy] = cellCenter(x0, y0);
+              const [tx, ty] = cellCenter(x1, y1);
+              const travel = 0.08 + 0.05 * w.cells.length;
+              this.fx.push({ kind: 'wind', sx, sy, tx, ty, t0: e.time + 0.1, travel, color: WAVE_COLOR, accent: '#e6f8ff' });
+              if (w.hit !== undefined) this.hitAt.set(w.hit, { time: e.time, at: e.time + 0.1 + travel });
+            }
+            this.onLog({ time: e.time, text: `${this.label(u)} の法術「${name}」（${e.cost}R）`, cls });
           }
-          this.onLog({
-            time: e.time,
-            text: `${this.label(u)} の法術「${name}」（${e.cost}R）：味方のポーン格 ${e.allies.length} 体を速く、敵のポーン格 ${e.foes.length} 体を遅くした`,
-            cls: u.team === 0 ? 'l' : 'r',
-          });
+          break;
+        }
+        case 'ember': {
+          const [px, py] = cellCenter(e.x, e.y);
+          this.fx.push({ kind: 'ring', x: px, y: py, color: FIRE_COLOR, t0: e.time + 0.35 });
+          break;
+        }
+        case 'emberBurn': {
+          const t = this.unit(e.target);
+          const [px, py] = cellCenter(t.x, t.y);
+          this.fx.push({ kind: 'fire', x: px, y: py, t0: e.time, big: false, seed: e.id });
+          this.hit(e.target, e.guard, px, py, e.time + 0.12, String(e.dmg), '#ffb36b', true);
+          this.onLog({ time: e.time, text: `${this.label(t)} が残火を踏んだ（${e.dmg}ダメージ）`, cls: t.team === 0 ? 'r' : 'l' });
           break;
         }
         case 'rulum': {
@@ -687,6 +750,8 @@ export class BattleView {
       case 'ray': return f.t0 + 0.5;
       case 'rock': return f.t0 + ROCK_FALL + 0.45;
       case 'wind': return f.t0 + f.travel + 0.3;
+      case 'flash': return f.t0 + 0.45;
+      case 'fire': return f.t0 + 0.7;
       case 'shot': return f.t0 + f.travel + 0.3;
       case 'hail': return f.t0 + 0.6;
       case 'gale': return f.t0 + 0.45;
@@ -1000,16 +1065,47 @@ export class BattleView {
           const hx = f.sx + (f.tx - f.sx) * p, hy = f.sy + (f.ty - f.sy) * p;
           const tail = Math.max(0, p - 0.5);
           const lx = f.sx + (f.tx - f.sx) * tail, ly = f.sy + (f.ty - f.sy) * tail;
-          stroke2('#9ff0c0', fade, 7, () => { ctx.moveTo(lx, ly); ctx.lineTo(hx, hy); });
+          stroke2(f.color ?? '#9ff0c0', fade, 7, () => { ctx.moveTo(lx, ly); ctx.lineTo(hx, hy); });
           ctx.save();
           ctx.globalAlpha = fade;
-          ctx.strokeStyle = '#e8fff0';
+          ctx.strokeStyle = f.accent ?? '#e8fff0';
           ctx.lineWidth = 2;
           for (let i = 0; i < 2; i++) {
             const a0 = t * 14 + i * Math.PI;
             ctx.beginPath();
             ctx.arc(hx, hy, 8 + 4 * i, a0, a0 + Math.PI * 1.2);
             ctx.stroke();
+          }
+          ctx.restore();
+          break;
+        }
+        case 'flash': {
+          // 細く鋭い閃きが走り抜け、すぐに消える
+          const p = clamp01((t - f.t0) / 0.12);
+          const fade = 1 - clamp01((t - f.t0 - 0.12) / 0.33);
+          const hx = f.ax + (f.tx - f.ax) * p, hy = f.ay + (f.ty - f.ay) * p;
+          stroke2(SLASH_COLOR, fade, f.width, () => { ctx.moveTo(f.ax, f.ay); ctx.lineTo(hx, hy); });
+          break;
+        }
+        case 'fire': {
+          // 炎：広がる火の玉と、立ち上る火の粉
+          const p = clamp01((t - f.t0) / 0.7);
+          const r = CELL * (f.big ? 0.5 : 0.34) * (0.5 + 0.5 * Math.sqrt(p));
+          ctx.save();
+          ctx.globalAlpha = 1 - p;
+          const g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, r);
+          g.addColorStop(0, '#fff4c2');
+          g.addColorStop(0.45, FIRE_COLOR);
+          g.addColorStop(1, 'rgba(180,30,10,0)');
+          ctx.fillStyle = g;
+          ctx.beginPath(); ctx.arc(f.x, f.y, r, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#ffd27a';
+          for (let i = 0; i < (f.big ? 7 : 4); i++) {
+            const a = (f.seed * 1.7 + i * 2.39) % (Math.PI * 2);
+            const d = r * (0.4 + 0.5 * ((i * 0.37) % 1));
+            ctx.beginPath();
+            ctx.arc(f.x + Math.cos(a) * d, f.y + Math.sin(a) * d * 0.6 - p * CELL * 0.35, 2.2, 0, Math.PI * 2);
+            ctx.fill();
           }
           ctx.restore();
           break;
@@ -1281,6 +1377,38 @@ export class BattleView {
       ctx.restore();
     }
 
+    // 「劫火」残火：くすぶる炭火とゆらめく炎
+    for (const f of b.tiles) {
+      if (f.kind !== 'ember') continue;
+      const [ex, ey] = cellCenter(f.x, f.y);
+      const r = CELL * 0.44;
+      ctx.save();
+      const flick = 0.75 + 0.25 * Math.sin(t * 7 + f.id * 1.3);
+      const g = ctx.createRadialGradient(ex, ey + 6, 2, ex, ey, r);
+      g.addColorStop(0, `rgba(255,150,60,${0.75 * flick})`);
+      g.addColorStop(0.6, `rgba(190,50,20,${0.5 * flick})`);
+      g.addColorStop(1, 'rgba(90,20,10,0.12)');
+      ctx.fillStyle = g;
+      ctx.fillRect(ex - CELL / 2 + 1, ey - CELL / 2 + 1, CELL - 2, CELL - 2);
+      ctx.strokeStyle = TEAM_COLOR[f.team];
+      ctx.globalAlpha = 0.8;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 4]);
+      ctx.strokeRect(ex - CELL / 2 + 3, ey - CELL / 2 + 3, CELL - 6, CELL - 6);
+      ctx.setLineDash([]);
+      // 小さな炎
+      for (let i = 0; i < 3; i++) {
+        const q = (t * 0.9 + i / 3 + f.id * 0.17) % 1;
+        const fx2 = ex + (i - 1) * CELL * 0.22, fy2 = ey + CELL * 0.25 - q * CELL * 0.45;
+        ctx.globalAlpha = 0.85 * (1 - q);
+        ctx.fillStyle = q < 0.5 ? '#ffd27a' : FIRE_COLOR;
+        ctx.beginPath();
+        ctx.ellipse(fx2, fy2, 3.5 * (1 - q * 0.5), 6 * (1 - q * 0.5), 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     // 【海峡渡り】水脈
     for (const f of b.tiles) {
       if (f.kind !== 'vein' || t >= f.until) continue;
@@ -1503,7 +1631,11 @@ export class BattleView {
         }
         // 法力のランプ（ゲージの上に右詰め）
         const rmax = b.rule === 'rich' ? rulumMax(u) : 0;
-        if (rmax) drawRulum(ctx, bx + bw, by - 6, u.rulum ?? 0, rmax, t);
+        if (rmax) {
+          // 駒名の札（画像の無い駒・成った駒）があれば、その上に出す
+          const tag = resolveSprite(u.kind, u.stats.originalKind, u.stats.promotedAt !== null, u.skin).label;
+          drawRulum(ctx, bx + bw, tag ? cy + 4 : by - 6, u.rulum ?? 0, rmax, t);
+        }
       }
       ctx.restore();
     }

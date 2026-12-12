@@ -137,8 +137,8 @@ export interface Unit {
 /** マスに付く地形効果（駒とは別に持ち、駒と同じマスに重なれる） */
 export interface Tile {
   id: number;
-  /** vein＝【海峡渡り】の水脈 */
-  kind: 'vein';
+  /** vein＝【海峡渡り】の水脈／ember＝「劫火」の残火 */
+  kind: 'vein' | 'ember';
   team: Team;
   x: number;
   y: number;
@@ -181,8 +181,11 @@ export type Action =
   /** 【クリスタル・ハイファイブ】target の上に跳躍して重なる */
   /** 【灯篭】味方の回復（移動・攻撃の代わり） */
   | { kind: 'heal'; target: Unit }
-  /** 法術（法力を支払って使う。移動・攻撃の代わり） */
-  | { kind: 'spell'; spell: SpellId };
+  /**
+   * 法術（法力を支払って使う。移動・攻撃の代わり）。dir は向き（盤上の座標で）。
+   * 閃手・閃撃は (x,y) へ移動する
+   */
+  | { kind: 'spell'; spell: SpellId; dir?: [number, number]; x?: number; y?: number };
 
 export type BattleEvent =
   /** chain＝直前の攻撃の着弾に続けて動く（【シークレット・サーカス】の折り返し） */
@@ -256,8 +259,24 @@ export type BattleEvent =
   | { type: 'sanctuary'; uid: number; target: number; x: number; y: number; amount: number; time: number }
   /** 【陽光】待機した target が回復し、持ち主 uid も self 回復した */
   | { type: 'sunshine'; uid: number; target: number; amount: number; self: number; time: number }
-  /** 法術を使った（allies＝効果を受けた味方、foes＝効果を受けた敵） */
-  | { type: 'spell'; uid: number; spell: SpellId; cost: number; allies: number[]; foes: number[]; time: number }
+  /**
+   * 法術を使った。ダメージは hurt で別に届く。
+   *   喚起：allies＝効果を受けた味方、foes＝効果を受けた敵
+   *   閃手・閃撃：(fx,fy) から (tx,ty) へ移動し、cells が範囲
+   *   祭火・劫火：core が着弾点、cells が飛び火点
+   *   操波・操海：streams が波の通り道（hit は当たった敵）
+   */
+  | {
+    type: 'spell'; uid: number; spell: SpellId; cost: number; time: number;
+    allies?: number[]; foes?: number[];
+    fx?: number; fy?: number; tx?: number; ty?: number;
+    core?: [number, number]; cells?: [number, number][];
+    streams?: { cells: [number, number][]; hit?: number }[];
+  }
+  /** 「劫火」(x,y) に残火ができた（id は地形効果の番号） */
+  | { type: 'ember'; id: number; x: number; y: number; team: Team; time: number }
+  /** 残火を target が踏んだ（uid は残火を作った駒） */
+  | { type: 'emberBurn'; id: number; uid: number; target: number; dmg: number; time: number; guard?: number }
   /** 法力を得た（amount が 2 なら【開拓】の恩恵） */
   | { type: 'rulum'; uid: number; amount: number; time: number }
   | { type: 'wait'; uid: number; time: number }

@@ -13,13 +13,14 @@ import type { RuleSet, Team, Technique, Unit } from './types';
 export type PromotionId =
   | 'standard' | 'longing' | 'promotion' | 'cultivate' | 'mastery' | 'dragonize'
   | 'devotion' | 'lamplight' | 'headhunt' | 'exploit' | 'explore' | 'wiles' | 'chatty'
-  | 'lunarlight' | 'sunshine';
+  | 'lunarlight' | 'sunshine' | 'oracle';
 export type AwakeningId =
   | 'awakening' | 'innerBomb' | 'holyRemains' | 'goodBoy'
   | 'bonVoyage' | 'sweetsSeller' | 'wingdom' | 'onslaught'
   | 'mirror' | 'glow' | 'lion' | 'dolled' | 'unleash'
   | 'nocturne' | 'halo'
-  | 'turret' | 'bullfight' | 'masquerade' | 'polarStar' | 'delivery' | 'crossKnock';
+  | 'turret' | 'bullfight' | 'masquerade' | 'polarStar' | 'delivery' | 'crossKnock'
+  | 'sageFang' | 'sageClaw' | 'sageNail';
 
 export interface PromotionInfo {
   id: PromotionId;
@@ -41,14 +42,21 @@ export interface PromotionInfo {
   spell?: SpellId;
 }
 
-/** 法術（法力を支払って使う特殊行動） */
-export type SpellId = 'evoke';
+/**
+ * 法術（法力を支払って使う特殊行動）
+ *   evoke＝喚起（パダーティ）／slash＝閃手・strike＝閃撃（アシュヴァ）／
+ *   blaze＝祭火・inferno＝劫火（ガジャ）／torrent＝操波・tide＝操海（ラタ）
+ */
+export type SpellId = 'evoke' | 'slash' | 'strike' | 'blaze' | 'inferno' | 'torrent' | 'tide';
 
 export interface SpellInfo {
   id: SpellId;
   name: string;
+  en?: string;
   /** 支払う法力 */
   cost: number;
+  /** 法力を全て支払う大技（王位覚醒で修得する） */
+  big?: boolean;
   desc: string;
 }
 
@@ -65,6 +73,10 @@ export interface AwakeningInfo {
   trigger: 'death' | 'royal' | 'population' | 'outnumbered' | 'teamDamage' | 'wounded';
   /** 修得する法術 */
   spell?: SpellId;
+  /** 成り（【神託】）で法術を修得したときに、あわせて修得する法術 */
+  bigSpell?: SpellId;
+  /** 置き換わる特殊な駒 */
+  becomes?: PieceId;
 }
 
 // ---------------- 数値（調整用） ----------------
@@ -95,6 +107,24 @@ export const RICH = {
   evokeSlow: 0.9,
   evokeHaste: 1.1,
   evokeDuration: 6,
+  /** 「閃手」移動するマス数・経路上の敵へのダメージ */
+  slashDist: 3,
+  slashDamage: 20,
+  /** 「閃撃」移動するマス数・線上の敵へのダメージ */
+  strikeDist: 2,
+  strikeDamage: 30,
+  /** 「祭火」「劫火」着弾点・飛び火点の敵へのダメージ */
+  blazeCore: 40,
+  blazeSpark: 18,
+  /** 「劫火」残火を踏んだ敵へのダメージ */
+  emberDamage: 12,
+  /** 「操波」ダメージの基本値（発生点の上）と、1マス進むごとの増加分（割合） */
+  torrentDamage: 15,
+  torrentPerCell: 0.08,
+  /** 「操海」発生点からの距離ごとのダメージ（この長さが届く距離＋1） */
+  tideDamage: [45, 34, 24, 15, 8],
+  /** 大技（閃撃・劫火・操海）の後の硬直（秒。行動間隔に足す） */
+  bigSpellStiff: 1,
   /** 【海峡渡り】水脈が残る秒数と、踏んだ敵へのダメージ */
   veinDuration: 20,
   veinDamage: 45,
@@ -207,7 +237,7 @@ export const RICH = {
 };
 
 /** 法力の上限（チャトランガの駒。カウレヤカはパダーティと同じ） */
-export const RULUM_MAX: Partial<Record<PieceId, number>> = { CP: 3, KL: 3, CA: 5, CG: 5, CR: 5, CM: 6, CK: 7 };
+export const RULUM_MAX: Partial<Record<PieceId, number>> = { CP: 3, KL: 3, CA: 5, SG: 5, CG: 5, BH: 5, CR: 5, RD: 5, CM: 6, CK: 7 };
 
 /** 法力を持つなら、その上限（持たないなら 0） */
 export function rulumMax(u: Unit): number {
@@ -218,7 +248,8 @@ export function rulumMax(u: Unit): number {
   // 【憧れ】でなった駒：王位を持っていれば、なった先の駒の成りで法術を修得できる
   if (o === 'FU') return u.isKing && RICH_PROMOTIONS[u.kind]?.spell ? m : 0;
   // 元からの駒：成りか王位覚醒（王位はあとから得ることもある）で法術を修得できる
-  return RICH_PROMOTIONS[o]?.spell || RICH_AWAKENINGS[o]?.spell ? m : 0;
+  const aw = RICH_AWAKENINGS[o];
+  return RICH_PROMOTIONS[o]?.spell || aw?.spell || aw?.bigSpell ? m : 0;
 }
 
 /** ポーン格（【灯の導き】の判定から外す） */
@@ -333,6 +364,18 @@ const RICH_PROMOTIONS: Partial<Record<PieceId, PromotionInfo>> = {
     id: 'sunshine', name: '陽光', en: 'Sunshine', trigger: 'ready',
     desc: `すぐに発動（試合開始時、または【憧れ】などで白のキングになったとき）。以後、自身から見て8方向（前後・左右・斜め）の線上にいる味方は、盤の端まで（途中に駒がいても）「待機」するとHPが回復する（待機1秒あたり最大HPの ${Math.round(RICH.sunshineRate * 100)}%）。そのたびに自身も、回復した量の ${Math.round(RICH.sunshineShare * 100)}% を回復する。`,
   },
+  CA: {
+    id: 'oracle', name: '神託', en: 'Oracle', trigger: 'lastColumn', spell: 'slash',
+    desc: '相手陣営の最奥1列に到達すると、法術「閃手」を修得する。',
+  },
+  CG: {
+    id: 'oracle', name: '神託', en: 'Oracle', trigger: 'lastColumn', spell: 'blaze',
+    desc: '相手陣営の最奥1列に到達すると、法術「祭火」を修得する。',
+  },
+  CR: {
+    id: 'oracle', name: '神託', en: 'Oracle', trigger: 'lastColumn', spell: 'torrent',
+    desc: '相手陣営の最奥1列に到達すると、法術「操波」を修得する。',
+  },
   CP: {
     id: 'cultivate', name: '開拓', en: 'Cultivate', trigger: 'lastColumn',
     desc: `相手陣営の最奥1列に到達すると「開拓地」になる。開拓地は攻撃されず、駒の数にも数えない。開拓地1つにつき味方全員の行動ゲージが ${Math.round(RICH.cultivateHaste * 100)}% 速く溜まり、法力を持つ味方は法力を得るときに ${Math.round(RICH.cultivateRulum * 100)}% の確率で一度に2得る（どちらも重なる）。`,
@@ -340,6 +383,18 @@ const RICH_PROMOTIONS: Partial<Record<PieceId, PromotionInfo>> = {
 };
 
 const RICH_AWAKENINGS: Partial<Record<PieceId, AwakeningInfo>> = {
+  CA: {
+    id: 'sageFang', name: '牙の寵愛', en: 'SageofFang', trigger: 'royal', becomes: 'SG', bigSpell: 'strike',
+    desc: '王駒になるとすぐ（試合開始時を含む）、「シュリガーラ」になる。前後2マス＋左右1マス／左右2マス＋前後1マスへ跳躍、または前後左右1マス。【神託】で「閃手」を修得すると、あわせて法術「閃撃」を修得する（王位を得る前に修得していれば、王位を得たときに修得する）。',
+  },
+  CG: {
+    id: 'sageClaw', name: '爪の寵愛', en: 'SageofClaw', trigger: 'royal', becomes: 'BH', bigSpell: 'inferno',
+    desc: '王駒になるとすぐ（試合開始時を含む）、「バッルーカ」になる。前後左右・斜めのちょうど2マス先へ跳躍、または斜め1マス。【神託】で「祭火」を修得すると、あわせて法術「劫火」を修得する（王位を得る前に修得していれば、王位を得たときに修得する）。',
+  },
+  CR: {
+    id: 'sageNail', name: '釘の寵愛', en: 'SageofNail', trigger: 'royal', becomes: 'RD', bigSpell: 'tide',
+    desc: '王駒になるとすぐ（試合開始時を含む）、「ラージャダーナ」になる。前後左右・斜めへ突進（クイーンと同じ）。【神託】で「操波」を修得すると、あわせて法術「操海」を修得する（王位を得る前に修得していれば、王位を得たときに修得する）。',
+  },
   BQ: {
     id: 'dolled', name: '人形教典', en: 'DolledDivine', trigger: 'royal',
     desc: `王位を得るとすぐ（試合開始時を含む）発動。【手管】の歯車を ${RICH.dolledCogs} 体にする（【手管】を使用済みなら、生きている歯車が ${RICH.dolledCogs} 体になるまで補充する）。歯車になった駒は成り条件を無視して成りが発動する。主人と歯車は毎秒 ${RICH.dolledRegen} ずつHPが回復し続ける。`,
@@ -429,7 +484,31 @@ const RICH_AWAKENINGS: Partial<Record<PieceId, AwakeningInfo>> = {
 export const SPELLS: Record<SpellId, SpellInfo> = {
   evoke: {
     id: 'evoke', name: '喚起', cost: 3,
-    desc: `移動・攻撃の代わりに使う。敵の全てのポーン格の行動ゲージの溜まりを ${Math.round((1 - RICH.evokeSlow) * 100)}% 遅くし、自身を除く味方の全てのポーン格の行動ゲージの溜まりを ${Math.round((RICH.evokeHaste - 1) * 100)}% 速くする（${RICH.evokeDuration} 秒間。使い直すと時間が延びる）。王位を持っているポーン格は対象外。`,
+    desc: `敵の全てのポーン格の行動ゲージの溜まりを ${Math.round((1 - RICH.evokeSlow) * 100)}% 遅くし、自身を除く味方の全てのポーン格の行動ゲージの溜まりを ${Math.round((RICH.evokeHaste - 1) * 100)}% 速くする（${RICH.evokeDuration} 秒間。使い直すと時間が延びる）。王位を持っているポーン格は対象外。`,
+  },
+  slash: {
+    id: 'slash', name: '閃手', en: 'Slash', cost: 2,
+    desc: `前後・左右・斜めのいずれかへ ${RICH.slashDist} マス進んだ先が空いていれば、そこへ移動する（途中の駒は通り抜ける）。移動の経路（途中の ${RICH.slashDist - 1} マス）にいる敵全てに ${RICH.slashDamage} ダメージ。`,
+  },
+  strike: {
+    id: 'strike', name: '閃撃', en: 'LinearStrike', cost: 5, big: true,
+    desc: `前後・左右・斜めのいずれかへ ${RICH.strikeDist} マス進んだ先が空いていれば、そこへ移動する（途中の駒は通り抜ける）。移動の線を盤の端から端まで前後へ伸ばし、その線上の敵全てに ${RICH.strikeDamage} ダメージ。`,
+  },
+  blaze: {
+    id: 'blaze', name: '祭火', en: 'Blaze', cost: 4,
+    desc: `前後・左右・斜めのいずれかの2マス先を「着弾点」、その斜め4マスを「飛び火点」とする。着弾点の敵に ${RICH.blazeCore}、飛び火点の敵全てに ${RICH.blazeSpark} ダメージ。自身は動かない。`,
+  },
+  inferno: {
+    id: 'inferno', name: '劫火', en: 'InfinityFlame', cost: 5, big: true,
+    desc: `前後・左右・斜めのいずれかの2マス先を「着弾点」、その前後左右4マスを「飛び火点」とする。着弾点の敵に ${RICH.blazeCore}、飛び火点の敵全てに ${RICH.blazeSpark} ダメージ。自身は動かない。着弾点と飛び火点には試合の終わりまで「残火」が残り、敵が移動・突進・押し出しで入るたびに ${RICH.emberDamage} ダメージを与える。残火は他の地形効果（水脈・暗闇・聖域）を上書きし、他の地形効果（相手の残火を含む）には上書きされない。`,
+  },
+  torrent: {
+    id: 'torrent', name: '操波', en: 'Torrent', cost: 3,
+    desc: `前後左右のいずれかの向きを選び、自身の両脇（向きに対して垂直な隣の2マス）からその向きへ波を走らせる。波は最初に当たった駒で止まり、それが敵なら ${RICH.torrentDamage} ダメージ（波が1マス進むごとに ${Math.round(RICH.torrentPerCell * 100)}% 増える。発生点の上の敵にも当たる）。味方に当たると消える。`,
+  },
+  tide: {
+    id: 'tide', name: '操海', en: 'TidalWave', cost: 5, big: true,
+    desc: `前後左右のいずれかの向きを選び、その反対側の盤の端9マスからその向きへ波を走らせる。波は発生点から ${RICH.tideDamage.length - 1} マス先まで届き、最初に当たった駒で止まる。それが敵なら、発生点からの距離 0〜${RICH.tideDamage.length - 1} に応じて ${RICH.tideDamage.join('／')} ダメージ。味方（自身を含む）に当たると消える。`,
   },
 };
 
@@ -482,6 +561,7 @@ export function promotionGain(rule: RuleSet, kind: PieceId): number {
       return 0;
     case 'exploit':
     case 'explore':
+    case 'oracle':
       return RICH.techniqueValue;
     default:
       return avg(p.to ?? PIECES[kind].promoteTo!) - val(kind);
