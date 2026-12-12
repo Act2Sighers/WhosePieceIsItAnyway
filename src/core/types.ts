@@ -58,6 +58,11 @@ export interface Unit {
   promoKind: PieceId | null;
   /** 王位覚醒を使ったか */
   awakenUsed: boolean;
+  /** 王位覚醒を使った回数と、次に使えるようになる時刻（【鬼神の一撃】【無縫の稲妻】は2回まで） */
+  awakenUses?: number;
+  awakenReadyAt?: number;
+  /** 攻撃・移動を行った回数（【開発】【発見】） */
+  deeds?: number;
   /** 見た目の差し替え（piece(rich rule) の画像名）。label なら駒種名を添える */
   skin?: { image: string; label: boolean };
   /** インナー・ボムの爆発待ち：この時刻に爆発して消える */
@@ -259,8 +264,10 @@ export type BattleEvent =
   | { type: 'expire'; uid: number; time: number }
   /** 【獅子の先制】 */
   | { type: 'roar'; uid: number; time: number }
-  /** 【鬼神の一撃】 */
-  | { type: 'onslaught'; uid: number; time: number }
+  /** 【鬼神の一撃】予告（lines は切り裂く2本の線のマス、held は竦んで動けなくなった敵） */
+  | { type: 'onslaughtCharge'; uid: number; lines: [number, number][][]; held: number[]; fireAt: number; time: number }
+  /** 【鬼神の一撃】切り裂いた */
+  | { type: 'onslaught'; uid: number; lines: [number, number][][]; time: number }
   /** 【手管】uid（主人）が cogs を歯車にした */
   | { type: 'cogs'; uid: number; cogs: number[]; time: number }
   /** 【手管】歯車 uid を失った（主人 master がダメージを受ける） */

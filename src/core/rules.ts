@@ -662,15 +662,36 @@ export function isEdgeCell(x: number, y: number): boolean {
   return inBounds(x, y) && (x === b.x0 || y === b.y0 || x === b.x1 || y === b.y1);
 }
 
-/** 【鬼神の一撃】盤の中心を通る2本の斜めの線のマス（盤の中だけ。9×9 なら2本の対角線） */
-export function onslaughtCells(): [number, number][] {
-  const b = bounds();
-  const [cx, cy] = boardCenter();
-  const out: [number, number][] = [];
-  for (let x = b.x0; x <= b.x1; x++) {
-    for (const y of [cy + (x - cx), cy - (x - cx)]) if (inBounds(x, y)) out.push([x, y]);
+/** 【鬼神の一撃】(x,y) を通る4本の線（左右・前後・2本の斜め）。どれも盤の端から端まで（(x,y) 自身を含む） */
+export function onslaughtLines(x: number, y: number): [number, number][][] {
+  const dirs: [number, number][] = [[1, 0], [0, 1], [1, 1], [1, -1]];
+  return dirs.map(([dx, dy]) => {
+    let sx = x, sy = y;
+    while (inBounds(sx - dx, sy - dy)) { sx -= dx; sy -= dy; }
+    const out: [number, number][] = [];
+    for (let cx = sx, cy = sy; inBounds(cx, cy); cx += dx, cy += dy) out.push([cx, cy]);
+    return out;
+  });
+}
+
+/** 【鬼神の一撃】(x,y) を通る4本の線から、線上の敵が多い2本を選ぶ（同数なら rng で、無ければ先頭側） */
+export function aimOnslaught(
+  board: BoardLike, u: Unit, x: number, y: number, rng?: { pick<T>(a: readonly T[]): T },
+): [number, number][][] {
+  const lines = onslaughtLines(x, y);
+  const foes = lines.map((l) => l.filter(([cx, cy]) => {
+    const o = board.at(cx, cy);
+    return !!o && o !== u && o.team !== u.team && isTargetable(o);
+  }).length);
+  let best: [number, number][] = [];
+  let bestN = -1;
+  for (let i = 0; i < 4; i++) for (let j = i + 1; j < 4; j++) {
+    // 2本が重なるのは (x,y) だけなので、敵の数は単純に足せる（(x,y) の駒は u 自身）
+    const n = foes[i] + foes[j];
+    if (n > bestN) { best = [[i, j]]; bestN = n; } else if (n === bestN) best.push([i, j]);
   }
-  return out;
+  const [i, j] = rng && best.length > 1 ? rng.pick(best) : best[0];
+  return [lines[i], lines[j]];
 }
 
 /** 盤の中心（範囲は対称にしか縮まないので常に同じ） */
@@ -720,6 +741,12 @@ export function aimLightning(
   if (rng && lead.length > 1) return rng.pick(lead);
   if (rng && !lead.length && x === cx && y === cy && best.length > 1) return rng.pick(best);
   return lead[0] ?? best[0];
+}
+
+/** 【無縫の稲妻】(x,y) から dir へ放った稲妻が (px,py) に与えるダメージ（両端の1列は弱い） */
+export function lightningDamageAt(x: number, y: number, dir: [number, number], px: number, py: number): number {
+  const off = dir[0] === 0 ? Math.abs(px - x) : Math.abs(py - y);
+  return off >= Math.floor(RICH.unleashWidth / 2) ? RICH.unleashEdgeDamage : RICH.unleashDamage;
 }
 
 export function lightningCells(x: number, y: number, dir: [number, number], width: number): [number, number][] {

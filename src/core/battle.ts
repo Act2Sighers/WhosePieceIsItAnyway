@@ -6,7 +6,7 @@ import { Rng } from './rng';
 import { allCells, fullBounds, inBounds as inBoard, useBounds, type Bounds } from './bounds';
 import {
   KNIGHT_JUMPS, aimLightning, attackMultiplier, blazeCells, blessCells, cutCells, gatePath, dashPath, evokeFactor, evokeTargets, foesOn, strikeLine, waveDamage, waveStreams, canAct, canBeHealed, chattyFactor, dayPhase, defOf, isEdgeCell, lunarFactor, onSunLine, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
-  lightningCells, liveCogs, onslaughtCells, royalTrait, slideDamage,
+  aimOnslaught, lightningCells, lightningDamageAt, liveCogs, royalTrait, slideDamage,
   type BoardLike,
 } from './rules';
 import { chooseAction } from './ai';
@@ -66,6 +66,8 @@ export class Battle implements BoardLike {
   readonly cuts: Record<CutAxis, number> = { v: 0, h: 0 };
   /** 「星喰い」点滅中（at に消える） */
   pendingCut: { axis: CutAxis; at: number; src: Unit; cells: [number, number][] } | null = null;
+  /** 【鬼神の一撃】予告中の斬撃 */
+  onslaughts: { src: Unit; lines: [number, number][][]; at: number; held: Unit[] }[] = [];
 
   constructor(left: TeamSetup, right: TeamSetup, seed: number, rule: RuleSet = 'standard') {
     useBounds(this.bounds);
@@ -492,6 +494,16 @@ export class Battle implements BoardLike {
       if (this.result) return;
     }
 
+    // 【鬼神の一撃】予告していた線を切り裂く（予告した駒が倒れていても斬撃は起きる）
+    if (this.onslaughts.length) {
+      const due = this.onslaughts.filter((o) => this.time >= o.at);
+      this.onslaughts = this.onslaughts.filter((o) => this.time < o.at);
+      for (const o of due) {
+        this.onslaught(o.src, o.lines);
+        if (this.result) return;
+      }
+    }
+
     // 【無縫の稲妻】溜め終えたら放つ（溜め中に倒れたら取り消し）
     for (const u of this.units) {
       if (!u.channel) continue;
@@ -511,6 +523,8 @@ export class Battle implements BoardLike {
       for (const u of this.units) {
         // 【無縫の稲妻】溜め中は行動しない（溜め始めの間は移動できる）
         if (!canAct(u) || (u.channel && this.time >= u.channel.freeUntil)) continue;
+        // 【鬼神の一撃】予告された線上で竦んでいる間は行動ゲージが止まる
+        if (this.onslaughts.length && this.onslaughts.some((o) => o.held.includes(u))) continue;
         let r = haste[u.team];
         if (remains.some((h) => h.team !== u.team && cheb(h.x, h.y, u.x, u.y) <= RICH.remainsRadius)) r *= RICH.remainsSlow;
         if (u.chatty) r *= chattyFactor(this, u);
@@ -555,7 +569,11 @@ export class Battle implements BoardLike {
       if (this.result) break;
       if (!canAct(u)) continue;
       this.execute(u, chooseAction(this, u));
-      if (!this.result && this.rule === 'rich') this.checkDevotion();
+      if (!this.result && this.rule === 'rich') {
+        // 回数・法力で発動する成り（【開発】【発見】【神託】）
+        this.tryPromote(u);
+        this.checkDevotion();
+      }
     }
     if (!this.result && this.rule === 'rich') this.checkAwakenings();
     if (!this.result && this.time >= TIME_LIMIT) {
@@ -617,6 +635,8 @@ export class Battle implements BoardLike {
     }
 
     if (a.kind === 'deliver') {
+      // 配達は攻撃と同じ方法で行うので、攻撃の回数に数える
+      u.deeds = (u.deeds ?? 0) + 1;
       this.deliver(u, a);
       return;
     }
@@ -626,8 +646,9 @@ export class Battle implements BoardLike {
       return;
     }
 
-    // 移動・攻撃で法力を得る
+    // 移動・攻撃で法力を得る。回数を数える（【開発】【発見】）
     if (this.rule === 'rich') this.gainRulum(u);
+    u.deeds = (u.deeds ?? 0) + 1;
 
     if (a.kind === 'move') {
       const fx = u.x, fy = u.y;
@@ -1321,15 +1342,18 @@ export class Battle implements BoardLike {
   private fireLightning(u: Unit) {
     const { dir } = u.channel!;
     u.channel = undefined;
+    u.awakenReadyAt = this.time + RICH.comebackRearm;
     const cells = lightningCells(u.x, u.y, dir, RICH.unleashWidth);
     this.emit({ type: 'lightning', uid: u.uid, dir, cells, time: this.time });
     u.cd = RICH.unleashStiff;
     u.cdTotal = u.cd;
+    const ox = u.x, oy = u.y;
     const victims = cells.map(([x, y]) => this.at(x, y)).filter((e): e is Unit => !!e && e !== u && isTargetable(e));
+    const power = new Map(victims.map((e) => [e, lightningDamageAt(ox, oy, dir, e.x, e.y)]));
     for (const e of victims) {
       if (this.result) return;
       if (!isTargetable(e)) continue;
-      const dmg = this.armorCut(e, RICH.unleashDamage);
+      const dmg = this.armorCut(e, power.get(e)!);
       this.emit({ type: 'hurt', uid: u.uid, target: e.uid, dmg, time: this.time, guard: this.guardOf(e)?.uid });
       this.damage(u, e, dmg);
     }
@@ -1361,6 +1385,8 @@ export class Battle implements BoardLike {
     const p = promotionOf(this.rule, u.promoKind);
     if (!p) return;
     if (!force && p.trigger === 'lastColumn' && !inPromotionZone(p, u.team, u.x)) return;
+    if (!force && p.trigger === 'actions' && (u.deeds ?? 0) < RICH.exploitActions) return;
+    if (!force && p.trigger === 'rulumFull' && (!rulumMax(u) || (u.rulum ?? 0) < rulumMax(u))) return;
     if (p.trigger === 'ready' || p.trigger === 'adjacent' || p.trigger === 'kills') return;
     switch (p.id) {
       case 'mastery':
@@ -1518,9 +1544,14 @@ export class Battle implements BoardLike {
   private checkAwakenings() {
     let population = -1;
     for (const u of this.units) {
-      if (!u.isKing || u.awakenUsed || !isCounted(u)) continue;
+      if (!u.isKing || !isCounted(u)) continue;
       const aw = awakeningOf(this.rule, u.stats.originalKind);
       if (!aw) continue;
+      // 【鬼神の一撃】【無縫の稲妻】は間隔をあけて2回まで
+      if (u.awakenUsed) {
+        if (aw.trigger !== 'outnumbered' || (u.awakenUses ?? 1) >= RICH.comebackUses) continue;
+        if (u.awakenReadyAt === undefined || this.time < u.awakenReadyAt || u.channel) continue;
+      }
       if (aw.trigger === 'population') {
         if (population < 0) population = this.units.filter(isCounted).length;
         if (population > RICH.wingdomPopulation) continue;
@@ -1532,13 +1563,24 @@ export class Battle implements BoardLike {
         for (const a of this.units) if (isCounted(a)) diff += a.team === u.team ? -1 : 1;
         if (diff < (aw.id === 'unleash' ? RICH.unleashDeficit : RICH.onslaughtDeficit)) continue;
         u.awakenUsed = true;
+        u.awakenUses = (u.awakenUses ?? 0) + 1;
+        // 次に使えるのは、放った（切り裂いた）ときに決まる
+        u.awakenReadyAt = undefined;
         if (aw.id === 'unleash') {
           this.unleash(u, aw.name);
           continue;
         }
-        this.announce(u, aw.name, '盤面を十字に切り裂いた');
-        this.onslaught(u);
-        if (this.result) return;
+        const lines = aimOnslaught(this, u, u.x, u.y, this.rng);
+        const at = this.time + RICH.onslaughtDelay;
+        // 線上にいた敵は竦み、斬撃まで動けない
+        const held: Unit[] = [];
+        for (const line of lines) for (const [x, y] of line) {
+          const e = this.at(x, y);
+          if (e && e.team !== u.team && isTargetable(e) && !held.includes(e)) held.push(e);
+        }
+        this.onslaughts.push({ src: u, lines, at, held });
+        this.announce(u, aw.name, `2本の線を見定めた（${RICH.onslaughtDelay}秒後に切り裂く）`);
+        this.emit({ type: 'onslaughtCharge', uid: u.uid, lines, held: held.map((e) => e.uid), fireAt: at, time: this.time });
       } else if (aw.trigger === 'teamDamage') {
         if (this.teamDamage[u.team] < RICH.mirrorDamage) continue;
         u.awakenUsed = true;
@@ -1673,15 +1715,14 @@ export class Battle implements BoardLike {
     }
   }
 
-  /** 【鬼神の一撃】盤の中心を通る2本の斜めの線（盤が縮んでいれば、縮んだ盤の中だけ）上の敵全てにダメージ */
-  private onslaught(u: Unit) {
-    this.emit({ type: 'onslaught', uid: u.uid, time: this.time });
+  /** 【鬼神の一撃】予告していた2本の線上の敵全てにダメージ */
+  private onslaught(u: Unit, lines: [number, number][][]) {
+    u.awakenReadyAt = this.time + RICH.comebackRearm;
+    this.emit({ type: 'onslaught', uid: u.uid, lines, time: this.time });
     const targets: Unit[] = [];
-    for (const [x, y] of onslaughtCells()) {
-      {
-        const e = this.at(x, y);
-        if (e && e.team !== u.team && isTargetable(e) && !targets.includes(e)) targets.push(e);
-      }
+    for (const line of lines) for (const [x, y] of line) {
+      const e = this.at(x, y);
+      if (e && e.team !== u.team && isTargetable(e) && !targets.includes(e)) targets.push(e);
     }
     for (const e of targets) {
       if (this.result) return;

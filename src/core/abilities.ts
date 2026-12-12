@@ -2,7 +2,7 @@
 // 効果そのものの処理は battle.ts にある。
 //
 //   成り     … 各駒が1試合に1回まで。進み具合は成りゲージで見せる
-//   王位覚醒 … 王駒になっている駒だけが1試合に1回まで。進み具合は見せない
+//   王位覚醒 … 王駒になっている駒だけが1試合に1回まで（【鬼神の一撃】【無縫の稲妻】は2回まで）。進み具合は見せない
 //   法術     … 成り・王位覚醒で修得し、法力（Rulum）を支払って何度でも使える特殊行動（チャトランガの駒）
 //
 // スタンダードルールでは従来の成り（最奥1列で promoteTo へ）だけが働き、王位覚醒は無い。
@@ -30,9 +30,9 @@ export interface PromotionInfo {
   desc: string;
   /**
    * 発動条件：lastColumn＝相手陣営の最奥1列に到達／ready＝使えるようになったらすぐ（試合開始時、またはその駒種になったとき）／
-   * adjacent＝対象の隣に到達／kills＝撃破数が閾値以上
+   * adjacent＝対象の隣に到達／kills＝撃破数が閾値以上／actions＝攻撃または移動を規定の回数行う／rulumFull＝法力が初めて上限に達する
    */
-  trigger: 'lastColumn' | 'ready' | 'adjacent' | 'kills';
+  trigger: 'lastColumn' | 'ready' | 'adjacent' | 'kills' | 'actions' | 'rulumFull';
   /** lastColumn の範囲（最奥から何列か。省略時は1列） */
   zone?: number;
   /** 成り先（決まっている場合） */
@@ -155,10 +155,14 @@ export const RICH = {
   wingdomPopulation: 20,
   /** 【羽の王国】召喚する羽の民の数 */
   wingCount: 5,
-  /** 【鬼神の一撃】発動する残りHPの割合と、対角線上の敵へのダメージ */
   /** 【鬼神の一撃】味方の駒の数が敵の駒の数よりこれだけ以上少なくなると発動（どちらも王駒を含む） */
   onslaughtDeficit: 3,
+  /** 【鬼神の一撃】線上の敵へのダメージ・予告から斬撃までの秒数 */
   onslaughtDamage: 100,
+  onslaughtDelay: 1.5,
+  /** 【鬼神の一撃】【無縫の稲妻】使える回数と、2回目以降に必要な前回からの間隔（秒） */
+  comebackUses: 2,
+  comebackRearm: 12,
   /** 【献身】共有HPに上乗せする量 */
   devotionBonus: 60,
   /** AI：【献身】で契約することの価値 */
@@ -178,7 +182,7 @@ export const RICH = {
   /** 【灯の導き】回復量（最大HPに対する割合） */
   glowHeal: 0.4,
   /** 【調略】に必要な撃破数と、寝返った駒のHP（最大HPに対する割合） */
-  headhuntKills: 2,
+  headhuntKills: 1,
   headhuntHp: 0.5,
   /** 【獅子の先制】全ての敵に与えるダメージ（その駒の最大HPに対する割合） */
   lionDamage: 0.1,
@@ -194,6 +198,8 @@ export const RICH = {
   cannonDamage: 18,
   /** 【鎌鼬】ダメージの基本値（突進と同じく移動距離の倍率がかかる） */
   galeBase: 4,
+  /** 【開発】【発見】発動に必要な攻撃・移動の回数 */
+  exploitActions: 8,
   /** AI：【開発】【発見】で技を得ることの価値 */
   techniqueValue: 12,
   /** 【手管】【人形教典】歯車にする数 */
@@ -212,13 +218,15 @@ export const RICH = {
   chattyPerAlly: 0.1,
   /** 【無縫の稲妻】味方の駒の数が敵の駒の数よりこれだけ以上少なくなると発動（どちらも王駒を含む） */
   unleashDeficit: 3,
-  /** 【無縫の稲妻】溜めの秒数・放った後の硬直・幅（マス）・ダメージ */
-  unleashDelay: 5,
+  /** 【無縫の稲妻】溜めの秒数・放った後の硬直・幅（マス） */
+  unleashDelay: 4,
   /** 【無縫の稲妻】溜め始めてからこの秒数の間は、移動と向きの変更ができる */
   unleashFree: 2,
-  unleashStiff: 2,
+  unleashStiff: 1.5,
   unleashWidth: 5,
-  unleashDamage: 270,
+  /** 【無縫の稲妻】ダメージ（中央の3列／両端の1列ずつ） */
+  unleashDamage: 180,
+  unleashEdgeDamage: 120,
   /** 【月光】駒の数で負けているとき：差1つごとに掛ける倍率（上限あり） */
   lunarGrowth: 1.15,
   lunarCap: 3,
@@ -341,31 +349,31 @@ const RICH_PROMOTIONS: Partial<Record<PieceId, PromotionInfo>> = {
   },
   OU: {
     id: 'headhunt', name: '調略', en: 'Headhunt', trigger: 'kills',
-    desc: `敵を合計 ${RICH.headhuntKills} 体倒すと発動。そのとき倒した敵を、自陣営の駒としてHP ${Math.round(RICH.headhuntHp * 100)}% でその場に復活させる（成りの使用状況は引き継ぐ）。王駒と、倒れたときに発動する能力を持つ駒（歩兵・黒のポーン・白のポーン）は対象外で、その場合は次に倒した対象にできる駒で発動する。`,
+    desc: `${RICH.headhuntKills > 1 ? `敵を合計 ${RICH.headhuntKills} 体倒すと` : '敵を倒すと'}発動。そのとき倒した敵を、自陣営の駒としてHP ${Math.round(RICH.headhuntHp * 100)}% でその場に復活させる（成りの使用状況は引き継ぐ）。王駒と、倒れたときに発動する能力を持つ駒（歩兵・黒のポーン・白のポーン）は対象外で、その場合は次に倒した対象にできる駒で発動する。`,
   },
   BN: {
-    id: 'exploit', name: '開発', en: 'Exploit', trigger: 'lastColumn', technique: 'ricochet',
-    desc: `相手陣営の最奥1列に到達すると発動。以後、攻撃が当たると「跳弾」が起きる：当たったマスから桂馬跳び（前後2マス＋左右1マス／左右2マス＋前後1マス）の位置にいる敵からランダムに1体を選び、本体の攻撃の ${Math.round(RICH.ricochetRatio * 100)}% のダメージを与える。`,
+    id: 'exploit', name: '開発', en: 'Exploit', trigger: 'actions', technique: 'ricochet',
+    desc: `攻撃または移動を合計 ${RICH.exploitActions} 回行うと発動。以後、攻撃が当たると「跳弾」が起きる：当たったマスから桂馬跳び（前後2マス＋左右1マス／左右2マス＋前後1マス）の位置にいる敵からランダムに1体を選び、本体の攻撃の ${Math.round(RICH.ricochetRatio * 100)}% のダメージを与える。`,
   },
   BR: {
-    id: 'exploit', name: '開発', en: 'Exploit', trigger: 'lastColumn', technique: 'overwhelm',
-    desc: `相手陣営の最奥1列に到達すると発動。以後、1マス以上進んでから当てる突進攻撃で「圧倒」が起きる：ダメージが ${Math.round(RICH.overwhelmBonus * 100)}% 増え、当たった駒を突進と同じ方向へ1マス押し出す（押し出す先に駒がいるか盤の外なら押し出さない）。`,
+    id: 'exploit', name: '開発', en: 'Exploit', trigger: 'actions', technique: 'overwhelm',
+    desc: `攻撃または移動を合計 ${RICH.exploitActions} 回行うと発動。以後、1マス以上進んでから当てる突進攻撃で「圧倒」が起きる：ダメージが ${Math.round(RICH.overwhelmBonus * 100)}% 増え、当たった駒を突進と同じ方向へ1マス押し出す（押し出す先に駒がいるか盤の外なら押し出さない）。`,
   },
   BB: {
-    id: 'exploit', name: '開発', en: 'Exploit', trigger: 'lastColumn', technique: 'wallKick',
-    desc: '相手陣営の最奥1列に到達すると発動。以後、移動と突進攻撃で「壁蹴り」ができる：盤の端のマスで1回だけ、くの字に折り返して進める。',
+    id: 'exploit', name: '開発', en: 'Exploit', trigger: 'actions', technique: 'wallKick',
+    desc: `攻撃または移動を合計 ${RICH.exploitActions} 回行うと発動。以後、移動と突進攻撃で「壁蹴り」ができる：盤の端のマスで1回だけ、くの字に折り返して進める。`,
   },
   WN: {
-    id: 'explore', name: '発見', en: 'Explore', trigger: 'lastColumn', technique: 'hail',
-    desc: `相手陣営の最奥1列に到達すると発動。以後、移動すると「氷雨」が起きる：移動前のマスから移動後のマスへ向かうS字の角にあたる2マスにいる敵全てに ${RICH.hailDamage} ダメージを与える。`,
+    id: 'explore', name: '発見', en: 'Explore', trigger: 'actions', technique: 'hail',
+    desc: `攻撃または移動を合計 ${RICH.exploitActions} 回行うと発動。以後、移動すると「氷雨」が起きる：移動前のマスから移動後のマスへ向かうS字の角にあたる2マスにいる敵全てに ${RICH.hailDamage} ダメージを与える。`,
   },
   WR: {
-    id: 'explore', name: '発見', en: 'Explore', trigger: 'lastColumn', technique: 'cannon',
-    desc: `相手陣営の最奥1列に到達すると発動。以後、「砲撃」も選べる：その場から動かずに、上下左右それぞれで最も近くにいる駒が敵なら、その駒に ${RICH.cannonDamage} ダメージを与える（距離によらず一定。手前の駒を越えては撃てない）。`,
+    id: 'explore', name: '発見', en: 'Explore', trigger: 'actions', technique: 'cannon',
+    desc: `攻撃または移動を合計 ${RICH.exploitActions} 回行うと発動。以後、「砲撃」も選べる：その場から動かずに、上下左右それぞれで最も近くにいる駒が敵なら、その駒に ${RICH.cannonDamage} ダメージを与える（距離によらず一定。手前の駒を越えては撃てない）。`,
   },
   WB: {
-    id: 'explore', name: '発見', en: 'Explore', trigger: 'lastColumn', technique: 'gale',
-    desc: `相手陣営の最奥1列に到達すると発動。以後、移動（突進攻撃での移動を含む）すると「鎌鼬」が起きる：移動の終点の上下左右4マスにいる敵全てに小さなダメージ（基本 ${RICH.galeBase}、突進と同じく移動距離に応じて増える）を与える。`,
+    id: 'explore', name: '発見', en: 'Explore', trigger: 'actions', technique: 'gale',
+    desc: `攻撃または移動を合計 ${RICH.exploitActions} 回行うと発動。以後、移動（突進攻撃での移動を含む）すると「鎌鼬」が起きる：移動の終点の上下左右4マスにいる敵全てに小さなダメージ（基本 ${RICH.galeBase}、突進と同じく移動距離に応じて増える）を与える。`,
   },
   BQ: {
     id: 'wiles', name: '手管', en: 'Wiles', trigger: 'ready',
@@ -384,16 +392,16 @@ const RICH_PROMOTIONS: Partial<Record<PieceId, PromotionInfo>> = {
     desc: `すぐに発動（試合開始時、または【憧れ】などで白のキングになったとき）。以後、自身から見て8方向（前後・左右・斜め）の線上にいる味方は、盤の端まで（途中に駒がいても）「待機」するとHPが回復する（待機1秒あたり最大HPの ${Math.round(RICH.sunshineRate * 100)}%）。そのたびに自身も、回復した量の ${Math.round(RICH.sunshineShare * 100)}% を回復する。`,
   },
   CA: {
-    id: 'oracle', name: '神託', en: 'Oracle', trigger: 'lastColumn', spell: 'slash',
-    desc: '相手陣営の最奥1列に到達すると、法術「閃手」を修得する。',
+    id: 'oracle', name: '神託', en: 'Oracle', trigger: 'rulumFull', spell: 'slash',
+    desc: '法力が初めて上限に達すると、法術「閃手」を修得する。',
   },
   CG: {
-    id: 'oracle', name: '神託', en: 'Oracle', trigger: 'lastColumn', spell: 'blaze',
-    desc: '相手陣営の最奥1列に到達すると、法術「祭火」を修得する。',
+    id: 'oracle', name: '神託', en: 'Oracle', trigger: 'rulumFull', spell: 'blaze',
+    desc: '法力が初めて上限に達すると、法術「祭火」を修得する。',
   },
   CR: {
-    id: 'oracle', name: '神託', en: 'Oracle', trigger: 'lastColumn', spell: 'torrent',
-    desc: '相手陣営の最奥1列に到達すると、法術「操波」を修得する。',
+    id: 'oracle', name: '神託', en: 'Oracle', trigger: 'rulumFull', spell: 'torrent',
+    desc: '法力が初めて上限に達すると、法術「操波」を修得する。',
   },
   CM: {
     id: 'revelation', name: '天啓', en: 'Revelation', trigger: 'ready', spell: 'bless',
@@ -436,7 +444,7 @@ const RICH_AWAKENINGS: Partial<Record<PieceId, AwakeningInfo>> = {
   },
   WQ: {
     id: 'unleash', name: '無縫の稲妻', en: 'UnveiledUnleash', trigger: 'outnumbered',
-    desc: `味方の駒の数が敵の駒の数より ${RICH.unleashDeficit} 以上少なくなると発動（どちらも王駒を含む）。${RICH.unleashDelay} 秒間溜めてから、上下左右のうち範囲内の敵が最も多い向き（同数なら味方が少ない向き、それも同じなら盤面の中央側）へ、幅 ${RICH.unleashWidth} マスの「稲妻」を盤の端まで放つ。溜め始めてから ${RICH.unleashFree} 秒間は移動でき、向きもそのつど選び直す。残りの時間はその場で溜め、向きは変わらない。範囲内の全ての駒（敵味方を問わない）に ${RICH.unleashDamage} ダメージ。放った後 ${RICH.unleashStiff} 秒間は動けない。`,
+    desc: `味方の駒の数が敵の駒の数より ${RICH.unleashDeficit} 以上少なくなると発動（どちらも王駒を含む）。${RICH.unleashDelay} 秒間溜めてから、上下左右のうち範囲内の敵が最も多い向き（同数なら味方が少ない向き、それも同じなら盤面の中央側）へ、幅 ${RICH.unleashWidth} マスの「稲妻」を盤の端まで放つ。溜め始めてから ${RICH.unleashFree} 秒間は移動でき、向きもそのつど選び直す。残りの時間はその場で溜め、向きは変わらない。範囲内の全ての駒（敵味方を問わない）に、中央の3列は ${RICH.unleashDamage}、両端の1列ずつは ${RICH.unleashEdgeDamage} のダメージ。放った後 ${RICH.unleashStiff} 秒間は動けない。1試合に ${RICH.comebackUses} 回まで使え、2回目は放ってから ${RICH.comebackRearm} 秒以上経ち、まだ条件を満たしていれば溜め始める。`,
   },
   BK: {
     id: 'nocturne', name: '夜の足音', en: 'NoiseofNocturne', trigger: 'royal',
@@ -496,7 +504,7 @@ const RICH_AWAKENINGS: Partial<Record<PieceId, AwakeningInfo>> = {
   },
   KA: {
     id: 'onslaught', name: '鬼神の一撃', en: "Ogre'sOnslaught", trigger: 'outnumbered',
-    desc: `味方の駒の数が敵の駒の数より ${RICH.onslaughtDeficit} 以上少なくなると発動（どちらも王駒を含む）。盤面の2本の対角線上（17マス）にいる敵全てに ${RICH.onslaughtDamage} ダメージを与える。`,
+    desc: `味方の駒の数が敵の駒の数より ${RICH.onslaughtDeficit} 以上少なくなると発動（どちらも王駒を含む）。自身のいるマスを通る4本の線（前後・左右・2本の斜め）から、線上の敵が多い2本を選んで予告し、${RICH.onslaughtDelay} 秒後にその2本を盤の端から端まで切り裂く。そのとき線上にいる敵全てに ${RICH.onslaughtDamage} ダメージ。予告した瞬間に線上にいた敵は竦み、斬撃まで行動ゲージが止まる（自身は予告の間も動ける）。1試合に ${RICH.comebackUses} 回まで使え、2回目は切り裂いてから ${RICH.comebackRearm} 秒以上経ち、まだ条件を満たしていれば発動する。`,
   },
   FU: {
     id: 'awakening', name: '目覚め', en: 'Awakening', trigger: 'death',
@@ -631,6 +639,11 @@ export function devotionTarget(_rule: RuleSet, u: Unit, units: readonly Unit[]):
 export function promotionProgress(info: PromotionInfo, u: Unit, units: readonly Unit[], rule: RuleSet): number {
   switch (info.trigger) {
     case 'kills': return Math.min(1, u.stats.kills / RICH.headhuntKills);
+    case 'actions': return Math.min(1, (u.deeds ?? 0) / RICH.exploitActions);
+    case 'rulumFull': {
+      const m = rulumMax(u);
+      return m ? Math.min(1, (u.rulum ?? 0) / m) : 0;
+    }
     case 'ready': return 1;
     case 'adjacent': {
       const t = devotionTarget(rule, u, units);

@@ -2,7 +2,7 @@
 // 取りうる行動をすべて列挙し、「得られるもの − 危険」を点数化して最も高い行動を選ぶ。
 import { BOARD_SIZE, PIECES, ROYAL_VALUE, STIFF_PER_SQUARE, WAIT_FACTOR, type PieceDef } from './pieces';
 import {
-  KNIGHT_JUMPS, ORTHO4, aimLightning, blessCells, cutCells, gatePath, attackMultiplier, canAct, canBeHealed, cannonTargets, blazeCells, chattyFactor, dashPath, defOf, evokeTargets, foesOn, lightningCells, strikeLine, waveDamage, waveStreams, forwardSign, galeCells, galeDamage, generateActions, hailCells, hasAdjacentMove, inBounds,
+  KNIGHT_JUMPS, ORTHO4, aimLightning, blessCells, cutCells, gatePath, attackMultiplier, canAct, canBeHealed, cannonTargets, blazeCells, chattyFactor, dashPath, defOf, evokeTargets, foesOn, lightningCells, lightningDamageAt, strikeLine, waveDamage, waveStreams, forwardSign, galeCells, galeDamage, generateActions, hailCells, hasAdjacentMove, inBounds,
   isCounted, isTargetable, onSunLine, royalTrait, slideDamage, slideLine, toWorld, type BoardLike,
 } from './rules';
 import { boardHeight, boardWidth, farColumn } from './bounds';
@@ -25,6 +25,8 @@ export interface AiContext extends BoardLike {
   sanctuaryFresh(u: Unit): boolean;
   /** 「星喰い」点滅中のマス */
   readonly pendingCut: { cells: [number, number][] } | null;
+  /** 【鬼神の一撃】予告中の斬撃 */
+  readonly onslaughts: readonly { src: Unit; lines: [number, number][][] }[];
 }
 
 export const AI = {
@@ -134,8 +136,9 @@ function lightningValue(ctx: AiContext, u: Unit, x: number, y: number): number {
   for (const [cx, cy] of lightningCells(x, y, dir, RICH.unleashWidth)) {
     const o = ctx.at(cx, cy);
     if (!o || o === u || !isTargetable(o)) continue;
-    if (o.team !== u.team) v += attackValue(RICH.unleashDamage, o);
-    else if (isCounted(o)) v -= Math.min(RICH.unleashDamage, o.hp) / o.maxHp * unitValue(o) * (1 + AI.killBonus);
+    const dmg = lightningDamageAt(x, y, dir, cx, cy);
+    if (o.team !== u.team) v += attackValue(dmg, o);
+    else if (isCounted(o)) v -= Math.min(dmg, o.hp) / o.maxHp * unitValue(o) * (1 + AI.killBonus);
   }
   return v;
 }
@@ -272,7 +275,12 @@ function threatMap(ctx: AiContext, mover: Unit): Float32Array {
   // 【無縫の稲妻】溜め中の稲妻の範囲（敵味方を問わない）
   for (const q of ctx.units) {
     if (!q.channel || !q.alive || q === mover) continue;
-    for (const [x, y] of lightningCells(q.x, q.y, q.channel.dir, RICH.unleashWidth)) map[idx(x, y)] += RICH.unleashDamage;
+    for (const [x, y] of lightningCells(q.x, q.y, q.channel.dir, RICH.unleashWidth)) map[idx(x, y)] += lightningDamageAt(q.x, q.y, q.channel.dir, x, y);
+  }
+  // 【鬼神の一撃】予告された線（敵の斬撃だけが当たる）
+  for (const o of ctx.onslaughts) {
+    if (o.src.team === mover.team) continue;
+    for (const line of o.lines) for (const [x, y] of line) map[idx(x, y)] += RICH.onslaughtDamage;
   }
   // 「劫火」敵の残火・「祝宴」敵の花畑（入ると傷つくので、今いるマスは除く）
   for (const f of ctx.tiles) {

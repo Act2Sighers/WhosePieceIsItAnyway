@@ -1,7 +1,7 @@
 import type { Battle } from '../core/battle';
 import { RICH, SPELLS, promotionOf, promotionProgress, rulumMax } from '../core/abilities';
 import { BOARD_SIZE as BOARD_N, PIECES } from '../core/pieces';
-import { dayPhase, isCounted, isEdgeCell, lightningCells, liveCogs, onSunLine, onslaughtCells, royalTrait } from '../core/rules';
+import { dayPhase, isCounted, isEdgeCell, lightningCells, lightningDamageAt, liveCogs, onSunLine, royalTrait } from '../core/rules';
 import type { BattleEvent, Unit } from '../core/types';
 import { CANVAS_PX, CELL, PAD, TEAM_COLOR, TEAM_PLATE, cellCenter, drawBoard, drawCrown, drawPiece, hpColor } from './draw';
 import { resolveSprite, shortName } from './sprites';
@@ -55,7 +55,7 @@ type Fx =
   /** 【獅子の先制】王駒から盤面全体へ広がる咆哮の波 */
   | { kind: 'roar'; x: number; y: number; color: string; t0: number }
   /** 【鬼神の一撃】盤面を横切る×印 */
-  | { kind: 'cross'; t0: number }
+  | { kind: 'cross'; t0: number; lines: [number, number][][] }
   /** 羽の民が舞い降りる羽 */
   | { kind: 'feathers'; x: number; y: number; t0: number; seed: number }
   /** 【夜の足音】暗闇から立ち上る影 */
@@ -620,8 +620,16 @@ export class BattleView {
           this.fx.push({ kind: 'bolt', cells: e.cells.map(([x, y]) => cellCenter(x, y)), sx, sy, dir: e.dir, t0: e.time, seed: e.uid });
           break;
         }
+        case 'onslaughtCharge':
+          // 予告の線は描画時に盤の状態（onslaughts）から描く。竦んだ敵に印を出す
+          for (const id of e.held) {
+            const h = this.unit(id);
+            const [hx, hy] = cellCenter(h.x, h.y);
+            this.popups.push({ x: hx + 16, y: hy - 18, text: '竦み', color: '#ff8a70', t0: e.time + 0.1, small: true });
+          }
+          break;
         case 'onslaught': {
-          this.fx.push({ kind: 'cross', t0: e.time });
+          this.fx.push({ kind: 'cross', t0: e.time, lines: e.lines });
           break;
         }
         case 'spell': {
@@ -1302,19 +1310,15 @@ export class BattleView {
           break;
         }
         case 'cross': {
-          // 対角線を1本ずつ切り裂き、少し残ってから消える
-          // 盤の中心を通る2本の斜めの線（「星喰い」で縮んでいれば縮んだ盤の中だけ）
-          const cells = onslaughtCells();
-          const bb = this.battle.bounds;
-          const cxm = (bb.x0 + bb.x1) / 2, cym = (bb.y0 + bb.y1) / 2;
-          const diag = (sign: number) => cells.filter(([x, y]) => y - cym === sign * (x - cxm));
+          // 予告した2本の線を1本ずつ端から端まで切り裂き、少し残ってから消える
           const m = CELL * 0.5;
           const lines: [number, number, number, number][] = [];
-          for (const sign of [1, -1]) {
-            const d = diag(sign);
+          for (const d of f.lines) {
             if (!d.length) continue;
-            const [ax0, ay0] = cellCenter(d[0][0], d[0][1]), [bx0, by0] = cellCenter(d[d.length - 1][0], d[d.length - 1][1]);
-            lines.push([ax0 - m, ay0 - sign * m, bx0 + m, by0 + sign * m]);
+            const [x0, y0] = d[0], [x1, y1] = d[d.length - 1];
+            const sx = Math.sign(x1 - x0), sy = Math.sign(y1 - y0);
+            const [ax0, ay0] = cellCenter(x0, y0), [bx0, by0] = cellCenter(x1, y1);
+            lines.push([ax0 - sx * m, ay0 - sy * m, bx0 + sx * m, by0 + sy * m]);
           }
           const age = t - f.t0;
           const alpha = age < 0.5 ? 1 : Math.max(0, 1 - (age - 0.5) / 0.6);
@@ -1437,8 +1441,43 @@ export class BattleView {
     }
   }
 
-  /** 「星喰い」消える前の点滅（地形効果より上に描く） */
+  /** 「星喰い」消える前の点滅・【鬼神の一撃】切り裂く線の予告（地形効果より上に描く） */
   private drawPendingCut(ctx: CanvasRenderingContext2D, t: number) {
+    for (const o of this.battle.onslaughts) {
+      const left = Math.max(0, o.at - t);
+      const urgency = 1 - Math.min(1, left / RICH.onslaughtDelay);
+      const blink = 0.5 + 0.5 * Math.sin(t * (8 + 26 * urgency));
+      ctx.save();
+      for (const line of o.lines) {
+        for (const [x, y] of line) {
+          const [cx, cy] = cellCenter(x, y);
+          ctx.fillStyle = `rgba(209,32,42,${0.12 + 0.22 * blink * (0.5 + 0.5 * urgency)})`;
+          ctx.fillRect(cx - CELL / 2 + 1, cy - CELL / 2 + 1, CELL - 2, CELL - 2);
+        }
+        if (line.length < 2) continue;
+        const [ax, ay] = cellCenter(line[0][0], line[0][1]);
+        const [bx, by] = cellCenter(line[line.length - 1][0], line[line.length - 1][1]);
+        ctx.strokeStyle = `rgba(255,90,60,${0.35 + 0.5 * blink})`;
+        ctx.lineWidth = 2 + 2 * urgency;
+        ctx.setLineDash([10, 7]);
+        ctx.lineDashOffset = -t * 40;
+        ctx.beginPath();
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+        ctx.stroke();
+      }
+      // 竦んで動けない敵（赤い枠が脈打つ）
+      ctx.setLineDash([]);
+      for (const h of o.held) {
+        if (!h.alive) continue;
+        const [hx, hy] = cellCenter(h.x, h.y);
+        ctx.strokeStyle = `rgba(255,70,50,${0.55 + 0.4 * blink})`;
+        ctx.lineWidth = 3;
+        const r = CELL / 2 - 4 - 2 * blink;
+        ctx.strokeRect(hx - r, hy - r, r * 2, r * 2);
+      }
+      ctx.restore();
+    }
     const c = this.battle.pendingCut;
     if (c) {
       // 消えるまでの残り時間が短いほど速く点滅する
@@ -1566,10 +1605,13 @@ export class BattleView {
       const cells = lightningCells(u.x, u.y, u.channel.dir, RICH.unleashWidth);
       if (!cells.length) continue;
       ctx.save();
-      ctx.fillStyle = `rgba(255,255,255,${0.22 + 0.4 * urgency * blink})`;
+      const glow = 0.22 + 0.4 * urgency * blink;
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (const [x, y] of cells) {
         const [cx, cy] = cellCenter(x, y);
+        // 両端の1列はダメージが小さいので淡く
+        const edge = lightningDamageAt(u.x, u.y, u.channel.dir, x, y) < RICH.unleashDamage;
+        ctx.fillStyle = `rgba(255,255,255,${edge ? glow * 0.55 : glow})`;
         ctx.fillRect(cx - CELL / 2 + 1, cy - CELL / 2 + 1, CELL - 2, CELL - 2);
         x0 = Math.min(x0, cx - CELL / 2); y0 = Math.min(y0, cy - CELL / 2);
         x1 = Math.max(x1, cx + CELL / 2); y1 = Math.max(y1, cy + CELL / 2);
