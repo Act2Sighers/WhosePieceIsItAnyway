@@ -28,7 +28,7 @@ function fromRows(team: Team, back: (PieceId | null)[], front: (PieceId | null)[
   return { pieces };
 }
 
-export type PresetId = 'empty' | 'shogi' | 'chessBlack' | 'chessWhite' | 'chaturanga' | 'random';
+export type PresetId = 'empty' | 'shogi' | 'chessBlack' | 'chessWhite' | 'chaturanga' | 'random' | 'randomFull';
 
 export const PRESETS: { id: PresetId; label: string }[] = [
   { id: 'shogi', label: '将棋風' },
@@ -36,6 +36,7 @@ export const PRESETS: { id: PresetId; label: string }[] = [
   { id: 'chessWhite', label: 'チェス風（白）' },
   { id: 'chaturanga', label: 'チャトランガ風' },
   { id: 'random', label: 'ランダム' },
+  { id: 'randomFull', label: 'ランダム×最大駒数' },
   { id: 'empty', label: '王駒のみ' },
 ];
 
@@ -66,13 +67,15 @@ export function makePreset(id: PresetId, team: Team, rng: Rng, king?: PieceId, r
           ? ['CR', 'CA', 'CG', 'CM', 'CK', null, 'CG', 'CA', 'CR']
           : ['CR', 'CA', 'CG', null, 'CK', 'CM', 'CG', 'CA', 'CR'],
         ['CP', 'CP', 'CP', 'CP', 'CP', 'CP', 'CP', 'CP', 'CP'], king);
-    case 'random': {
+    case 'random':
+    case 'randomFull': {
       const [bx, fx] = deployColumns(team);
       const cells: [number, number][] = [];
       for (let y = 0; y < BOARD_SIZE; y++) cells.push([bx, y], [fx, y]);
       rng.shuffle(cells);
       // 王駒も含めて全てランダム（どの駒が王駒になるかもランダム）
-      const n = 9 + rng.int(MAX_NON_KING - 8 + 1);
+      // 「ランダム×最大駒数」は王駒以外を上限いっぱいまで並べる
+      const n = id === 'randomFull' ? MAX_NON_KING + 1 : 9 + rng.int(MAX_NON_KING - 8 + 1);
       const pieces: Placement[] = [];
       for (let i = 0; i < n; i++) pieces.push({ kind: rng.pick(PLACEABLE_IDS), x: cells[i][0], y: cells[i][1] });
       pieces[0].king = true;

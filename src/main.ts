@@ -6,6 +6,7 @@ import type { RuleSet, Team, TeamSetup } from './core/types';
 import { RICH, RULUM_MAX, SPELLS, awakeningOf, promotionOf, promotionProgress, rulumMax, type SpellId } from './core/abilities';
 import { alliesAdjacent, defOf, attackMultiplier, chattyFactor, countDeficit, dayPhase, isCounted, liveTurrets, liveCogs, lunarFactor, onSunLine, royalTrait } from './core/rules';
 import { BattleView, type LogEntry } from './ui/battleView';
+import { BOARD_STYLES, boardStyle, setBoardStyle, type BoardStyle } from './ui/boardStyle';
 import { CANVAS_PX, CELL, PAD, drawCrown, drawPiece, hpColor, setupCanvas } from './ui/draw';
 import { Editor, drawMoveDiagram, type Tool } from './ui/editor';
 import { TITLE_URL, loadSprites, pieceStyle, setPieceStyle } from './ui/sprites';
@@ -229,6 +230,14 @@ drawPaletteIcons();
       showInfo(k);
     }
   });
+}
+
+// 盤面の見た目の切り替え
+{
+  const sel = $<HTMLSelectElement>('#board-style');
+  for (const s of BOARD_STYLES) sel.add(new Option(s.label, s.id));
+  sel.value = boardStyle();
+  sel.addEventListener('change', () => setBoardStyle(sel.value as BoardStyle));
 }
 
 const info = $<HTMLDivElement>('#piece-info');

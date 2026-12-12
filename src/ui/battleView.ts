@@ -112,7 +112,7 @@ function alongPts(pts: [number, number][], gap: number | undefined, k: number): 
   }
   return pts[pts.length - 1];
 }
-/** 法力のランプ：(right, y) を右端・中心の高さとして、菱形を max 個並べ、n 個灯す */
+/** 法力のランプ：(right, y) を右端・中心の高さとして、菱形を max 個並べ、右から n 個灯す */
 function drawRulum(ctx: CanvasRenderingContext2D, right: number, y: number, n: number, max: number, t: number) {
   const step = 8, r = 3.6;
   const full = n >= max;
@@ -121,7 +121,7 @@ function drawRulum(ctx: CanvasRenderingContext2D, right: number, y: number, n: n
     const x = right - r - (max - 1 - i) * step;
     ctx.beginPath();
     ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath();
-    if (i < n) {
+    if (i >= max - n) {
       ctx.fillStyle = RULUM_COLOR;
       ctx.shadowColor = RULUM_COLOR;
       ctx.shadowBlur = full ? 4 + 3 * (0.5 + 0.5 * Math.sin(t * 6)) : 3;

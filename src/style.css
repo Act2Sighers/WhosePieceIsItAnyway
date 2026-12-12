@@ -31,6 +31,7 @@ header { align-items: center; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 canvas { image-rendering: pixelated; }
 .subtitle { color: var(--muted); font-size: 13px; }
+.style-toggle + .style-toggle { margin-left: 14px; }
 .style-toggle { margin-left: auto; color: var(--muted); font-size: 13px; display: flex; gap: 6px; align-items: center; }
 
 main {

@@ -1,5 +1,6 @@
 import { BOARD_SIZE, PIECES, type PieceId } from '../core/pieces';
 import type { Team } from '../core/types';
+import { drawBoardBase, drawBoardLines } from './boardStyle';
 import { resolveSprite, shortName, tinted } from './sprites';
 
 export const CELL = 72;
@@ -28,8 +29,7 @@ export function setupCanvas(canvas: HTMLCanvasElement, w: number, h: number): Ca
 export function drawBoard(ctx: CanvasRenderingContext2D, opts: { zones?: boolean }) {
   ctx.fillStyle = '#1d1f24';
   ctx.fillRect(0, 0, CANVAS_PX, CANVAS_PX);
-  ctx.fillStyle = '#dcb978';
-  ctx.fillRect(PAD, PAD, BOARD_PX, BOARD_PX);
+  drawBoardBase(ctx, PAD, PAD, BOARD_PX, CELL);
 
   if (opts.zones) {
     for (const team of [0, 1] as const) {
@@ -53,20 +53,7 @@ export function drawBoard(ctx: CanvasRenderingContext2D, opts: { zones?: boolean
   }
   ctx.restore();
 
-  ctx.strokeStyle = '#6b4f22';
-  ctx.lineWidth = 1;
-  for (let i = 0; i <= BOARD_SIZE; i++) {
-    ctx.beginPath();
-    ctx.moveTo(PAD + i * CELL + 0.5, PAD);
-    ctx.lineTo(PAD + i * CELL + 0.5, PAD + BOARD_PX);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(PAD, PAD + i * CELL + 0.5);
-    ctx.lineTo(PAD + BOARD_PX, PAD + i * CELL + 0.5);
-    ctx.stroke();
-  }
-  ctx.lineWidth = 2;
-  ctx.strokeRect(PAD, PAD, BOARD_PX, BOARD_PX);
+  drawBoardLines(ctx, PAD, PAD, BOARD_PX, CELL);
 
   ctx.fillStyle = '#8b8778';
   ctx.font = '11px system-ui, sans-serif';
