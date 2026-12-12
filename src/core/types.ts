@@ -128,6 +128,10 @@ export interface Unit {
   /** 「喚起」この時刻まで行動ゲージが速く溜まる／遅く溜まる */
   evokeHasteUntil?: number;
   evokeSlowUntil?: number;
+  /** 「祝宴」自分の花畑がこれまでに消費された数 */
+  bloomSpent?: number;
+  /** 「星喰い」を使った回数 */
+  cutsUsed?: number;
   /** 実り：残りの回復回数と、次に回復する時刻 */
   fruit?: { left: number; next: number };
   diedAt: number | null;
@@ -137,8 +141,8 @@ export interface Unit {
 /** マスに付く地形効果（駒とは別に持ち、駒と同じマスに重なれる） */
 export interface Tile {
   id: number;
-  /** vein＝【海峡渡り】の水脈／ember＝「劫火」の残火 */
-  kind: 'vein' | 'ember';
+  /** vein＝【海峡渡り】の水脈／ember＝「劫火」の残火／flower＝「祝宴」の花畑 */
+  kind: 'vein' | 'ember' | 'flower';
   team: Team;
   x: number;
   y: number;
@@ -166,7 +170,13 @@ export type Via = [number, number];
 
 export type Action =
   | { kind: 'wait' }
-  | { kind: 'move'; x: number; y: number; dist: number; slide: boolean; via?: Via; relay?: Unit }
+  | {
+    kind: 'move'; x: number; y: number; dist: number; slide: boolean; via?: Via; relay?: Unit;
+    /** ナーガ：1マスずつ連続で動く経路（終点を含む） */
+    path?: [number, number][];
+    /** デーヴァ：任意の空きマスへの瞬間移動 */
+    warp?: boolean;
+  }
   | {
     kind: 'attack'; mode: AttackMode; target: Unit; endX: number; endY: number; dist: number; via?: Via;
     /** 【シークレット・サーカス】本来のマスではなく、ずれた位置の敵を攻撃する */
@@ -185,11 +195,17 @@ export type Action =
    * 法術（法力を支払って使う。移動・攻撃の代わり）。dir は向き（盤上の座標で）。
    * 閃手・閃撃は (x,y) へ移動する
    */
-  | { kind: 'spell'; spell: SpellId; dir?: [number, number]; x?: number; y?: number };
+  | { kind: 'spell'; spell: SpellId; dir?: [number, number]; x?: number; y?: number; axis?: CutAxis };
+
+/** 「星喰い」縦＝上下の端の行／横＝左右の端の列 */
+export type CutAxis = 'v' | 'h';
 
 export type BattleEvent =
   /** chain＝直前の攻撃の着弾に続けて動く（【シークレット・サーカス】の折り返し） */
-  | { type: 'move'; uid: number; fx: number; fy: number; tx: number; ty: number; time: number; slide: boolean; via?: Via; chain?: boolean }
+  | {
+    type: 'move'; uid: number; fx: number; fy: number; tx: number; ty: number; time: number; slide: boolean; via?: Via; chain?: boolean;
+    path?: [number, number][]; warp?: boolean;
+  }
   | {
     type: 'attack'; uid: number; target: number; fx: number; fy: number; ax: number; ay: number; tx: number; ty: number;
     dmg: number; mode: AttackMode; dist: number; time: number; armored?: boolean; guard?: number; via?: Via;
@@ -272,6 +288,21 @@ export type BattleEvent =
     fx?: number; fy?: number; tx?: number; ty?: number;
     core?: [number, number]; cells?: [number, number][];
     streams?: { cells: [number, number][]; hit?: number }[];
+    /** 「神眼」盤の端 wrap[0] から反対側の wrap[1] へ瞬間移動した */
+    wrap?: [[number, number], [number, number]];
+    /** 「祝宴」新しくできた花畑と、消えた前回の花畑（地形効果の番号） */
+    flowers?: { id: number; x: number; y: number }[];
+    gone?: number[];
+    /** 「星喰い」縦か横か */
+    axis?: CutAxis;
+  }
+  /** 花畑を target が踏んだ（uid は花畑を作った駒。heal なら回復、そうでなければダメージ） */
+  | { type: 'flowerStep'; id: number; uid: number; target: number; amount: number; heal: boolean; time: number; guard?: number }
+  /** 「星喰い」盤の端が消えた。bounds は新しい盤の範囲、moves は強制移動した駒 */
+  | {
+    type: 'worldCut'; uid: number; axis: CutAxis; time: number;
+    bounds: { x0: number; y0: number; x1: number; y1: number };
+    moves: { uid: number; fx: number; fy: number; tx: number; ty: number }[];
   }
   /** 「劫火」(x,y) に残火ができた（id は地形効果の番号） */
   | { type: 'ember'; id: number; x: number; y: number; team: Team; time: number }

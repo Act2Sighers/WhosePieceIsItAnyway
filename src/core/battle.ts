@@ -3,9 +3,10 @@ import {
   maxHpOf, type PieceId,
 } from './pieces';
 import { Rng } from './rng';
+import { allCells, fullBounds, inBounds as inBoard, useBounds, type Bounds } from './bounds';
 import {
-  KNIGHT_JUMPS, aimLightning, attackMultiplier, blazeCells, dashPath, evokeFactor, evokeTargets, foesOn, strikeLine, waveDamage, waveStreams, canAct, canBeHealed, chattyFactor, dayPhase, defOf, isEdgeCell, lunarFactor, onSunLine, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
-  lightningCells, liveCogs, royalTrait, slideDamage,
+  KNIGHT_JUMPS, aimLightning, attackMultiplier, blazeCells, blessCells, cutCells, gatePath, dashPath, evokeFactor, evokeTargets, foesOn, strikeLine, waveDamage, waveStreams, canAct, canBeHealed, chattyFactor, dayPhase, defOf, isEdgeCell, lunarFactor, onSunLine, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
+  lightningCells, liveCogs, onslaughtCells, royalTrait, slideDamage,
   type BoardLike,
 } from './rules';
 import { chooseAction } from './ai';
@@ -13,13 +14,14 @@ import {
   DEATH_ABILITY_KINDS, LONGING_POOL, PAWN_CLASS, RICH, SPELLS, awakeningOf, rulumMax, devotionTarget, inPromotionZone, longingLook, promotionOf,
   type AwakeningInfo, type PromotionInfo, type SpellId,
 } from './abilities';
-import type { Action, BattleEvent, BattleResult, RuleSet, Team, TeamSetup, Technique, Tile, Unit } from './types';
+import type { Action, BattleEvent, BattleResult, CutAxis, RuleSet, Team, TeamSetup, Technique, Tile, Unit } from './types';
 
 export const SIM_DT = 1 / 60;
 
 /** 寵愛で置き換わった駒の画像（piece(rich rule)。無ければ元の駒の画像に駒名を添える） */
 const SAGE_SKIN: Partial<Record<PieceId, string>> = {
   SG: 'chaturanga_Ashva-Chan_Srgara', BH: 'chaturanga_Gaja-Chan_Bhalluka', RD: 'chaturanga_Ratha-Chan_Rajadhana',
+  NA: 'chaturanga_Mantri-Chan_Naga', DV: 'chaturanga_Raja-Chan_Deva',
 };
 
 /** 【開発】【発見】の技の名前 */
@@ -58,8 +60,15 @@ export class Battle implements BoardLike {
   private sanctUsed = new Map<number, number>();
   /** イベントを記録するか（大量シミュレーション時は false） */
   recordEvents = true;
+  /** 盤の現在の範囲（「星喰い」で縮む） */
+  readonly bounds: Bounds = fullBounds();
+  /** 「星喰い」これまでに縦・横を選んだ回数（両陣営で共有） */
+  readonly cuts: Record<CutAxis, number> = { v: 0, h: 0 };
+  /** 「星喰い」点滅中（at に消える） */
+  pendingCut: { axis: CutAxis; at: number; src: Unit; cells: [number, number][] } | null = null;
 
   constructor(left: TeamSetup, right: TeamSetup, seed: number, rule: RuleSet = 'standard') {
+    useBounds(this.bounds);
     this.seed = seed;
     this.rule = rule;
     this.rng = new Rng(seed);
@@ -152,8 +161,10 @@ export class Battle implements BoardLike {
     const sp = SPELLS[a.spell];
     const def = defOf(u);
     u.rulum = (u.rulum ?? 0) - sp.cost;
+    const gate = a.spell === 'gate' ? gatePath(this, u, a.dir!) : null;
     const dash = a.spell === 'slash' ? RICH.slashDist : a.spell === 'strike' ? RICH.strikeDist : 0;
-    this.setCooldown(u, def.interval + STIFF_PER_SQUARE * dash + (sp.big ? RICH.bigSpellStiff : 0));
+    const moved = gate ? Math.min(gate.cells.length, RICH.gateStiffCap) : dash;
+    this.setCooldown(u, def.interval + STIFF_PER_SQUARE * moved + (sp.big ? RICH.bigSpellStiff : 0));
     const base = { type: 'spell' as const, uid: u.uid, spell: a.spell, cost: sp.cost, time: this.time };
     switch (a.spell) {
       case 'evoke': {
@@ -209,7 +220,166 @@ export class Battle implements BoardLike {
         }
         return;
       }
+      case 'bless': {
+        // 自身と周りの味方を回復する（最短距離1までは大きく、2は中程度）
+        const area = blessCells(u.x, u.y);
+        const healed: number[] = [];
+        const mends: [Unit, number][] = [];
+        for (const c of area) {
+          const t = this.at(c.x, c.y);
+          if (!t || t.team !== u.team || !isCounted(t)) continue;
+          const amount = this.heal(t, c.d <= 1 ? RICH.blessLarge : RICH.blessMedium);
+          u.stats.healDone += amount;
+          healed.push(t.uid);
+          if (amount > 0) mends.push([t, amount]);
+        }
+        this.emit({ ...base, cells: area.map((c) => [c.x, c.y] as [number, number]), allies: healed });
+        for (const [t, amount] of mends) this.emit({ type: 'mend', uid: u.uid, target: t.uid, amount, time: this.time });
+        return;
+      }
+      case 'bloom': {
+        // 前回の自分の花畑を消して、ランダムな空きマスに花畑を咲かせる
+        const gone = this.tiles.filter((f) => f.kind === 'flower' && f.src === u).map((f) => f.id);
+        if (gone.length) this.tiles = this.tiles.filter((f) => !gone.includes(f.id));
+        const n = Math.max(0, RICH.bloomCount - (u.bloomSpent ?? 0));
+        const cands = allCells().filter(([x, y]) => !this.at(x, y) && !this.emberAt(x, y));
+        this.rng.shuffle(cands);
+        const flowers: { id: number; x: number; y: number }[] = [];
+        for (const [x, y] of cands.slice(0, n)) {
+          // 他の地形効果（水脈・相手の花畑）は上書きする
+          this.tiles = this.tiles.filter((f) => f.x !== x || f.y !== y);
+          const id = this.nextTileId++;
+          this.tiles.push({ id, kind: 'flower', team: u.team, x, y, until: Infinity, src: u });
+          flowers.push({ id, x, y });
+        }
+        this.emit({ ...base, flowers, gone });
+        return;
+      }
+      case 'gate': {
+        // 進めるだけ進み（盤の端で1回だけ反対側へ瞬間移動）、止まったマスの先の敵を攻撃する
+        const g = gate!;
+        const fx = u.x, fy = u.y;
+        if (g.cells.length) {
+          u.traveled += g.cells.length;
+          this.moveUnit(u, g.x, g.y);
+        }
+        this.emit({ ...base, fx, fy, tx: u.x, ty: u.y, cells: g.cells, wrap: g.wrap, foes: g.target ? [g.target.uid] : [] });
+        if (g.target) {
+          this.spellHit(u, g.target, RICH.gateDamage);
+          if (this.result) return;
+        }
+        if (!u.alive || !g.cells.length) return;
+        this.landOn(u);
+        if (this.result) return;
+        this.tryPromote(u);
+        return;
+      }
+      case 'worldCut': {
+        // 盤の端が点滅し始める（RICH.cutDelay 秒後に消える）
+        const axis = a.axis!;
+        const cells = cutCells(axis);
+        this.cuts[axis]++;
+        u.cutsUsed = (u.cutsUsed ?? 0) + 1;
+        this.pendingCut = { axis, at: this.time + RICH.cutDelay, src: u, cells };
+        this.emit({ ...base, axis, cells });
+        return;
+      }
     }
+  }
+
+  /** 「星喰い」u が axis を選んで使えるか */
+  canCut(u: Unit, axis: CutAxis): boolean {
+    return !this.pendingCut && (u.cutsUsed ?? 0) < RICH.cutPerKing && this.cuts[axis] < RICH.cutPerAxis;
+  }
+
+  /** 「星喰い」点滅していた盤の端が消える */
+  private resolveCut() {
+    const c = this.pendingCut!;
+    this.pendingCut = null;
+    const b = this.bounds;
+    if (c.axis === 'v') { b.y0++; b.y1--; } else { b.x0++; b.x1--; }
+    // 消えたマスの地形効果も消える
+    this.tiles = this.tiles.filter((f) => inBoard(f.x, f.y));
+    // 巻き込まれた駒（王位を持っている駒を先に移す）
+    const caught = this.units.filter((t) => t.alive && !inBoard(t.x, t.y));
+    caught.sort((p, q) => Number(q.isKing) - Number(p.isKing));
+    const moves: { uid: number; fx: number; fy: number; tx: number; ty: number }[] = [];
+    const moved: Unit[] = [];
+    for (const t of caught) {
+      if (this.result) return;
+      if (!t.alive || inBoard(t.x, t.y)) continue;
+      // 成りが未発動のポーン格・開拓地・実りは消える（倒れた扱い）。王位を持っている駒・爆発待ちは除く
+      if (!t.isKing && t.bombAt === undefined && (PAWN_CLASS.includes(t.kind) || t.kind === 'CV' || t.kind === 'FR')) {
+        this.vanish(t, c.src);
+        continue;
+      }
+      if (!t.isKing && isTargetable(t)) {
+        let dmg = Math.max(1, Math.round(RICH.cutDamage * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
+        dmg = this.armorCut(t, dmg);
+        this.emit({ type: 'hurt', uid: c.src.uid, target: t.uid, dmg, time: this.time, guard: this.guardOf(t)?.uid });
+        this.damage(c.src, t, dmg);
+        if (this.result) return;
+        if (!t.alive || inBoard(t.x, t.y)) continue;
+      }
+      const cell = this.nearestFree(t.x, t.y);
+      if (!cell) {
+        // 新しい盤に空きマスが無ければ倒れた扱い
+        this.vanish(t, c.src);
+        continue;
+      }
+      const fx = t.x, fy = t.y;
+      const hasMoved = t.hasMoved;
+      this.moveUnit(t, cell[0], cell[1]);
+      t.hasMoved = hasMoved;
+      moves.push({ uid: t.uid, fx, fy, tx: t.x, ty: t.y });
+      moved.push(t);
+    }
+    this.emit({ type: 'worldCut', uid: c.src.uid, axis: c.axis, time: this.time, bounds: { ...b }, moves });
+    // 移された先の地形効果
+    for (const t of moved) {
+      if (!t.alive) continue;
+      this.landOn(t);
+      if (this.result) return;
+    }
+    // 新しい最奥1列にいる駒は、その場で成りが発動する
+    for (const t of [...this.units]) {
+      if (!t.alive || !t.promoKind) continue;
+      this.tryPromote(t);
+      if (this.result) return;
+    }
+  }
+
+  /** 「星喰い」で盤から消える（倒れた扱い。実りは消えるだけ） */
+  private vanish(t: Unit, by: Unit) {
+    if (t.kind === 'FR') {
+      t.alive = false;
+      t.diedAt = this.time;
+      this.vacate(t);
+      this.emit({ type: 'expire', uid: t.uid, time: this.time });
+      return;
+    }
+    if (t.kind === 'CV') {
+      t.alive = false;
+      t.diedAt = this.time;
+      t.hp = 0;
+      this.vacate(t);
+      this.emit({ type: 'death', uid: t.uid, by: by.uid, time: this.time });
+      return;
+    }
+    this.kill(t, by);
+  }
+
+  /** (x,y) から最も近い、盤上の空きマス（盤の内側へ1マス入ったマスを優先。同じ近さならランダム） */
+  private nearestFree(x: number, y: number): [number, number] | null {
+    const b = this.bounds;
+    const cx = Math.max(b.x0, Math.min(b.x1, x)), cy = Math.max(b.y0, Math.min(b.y1, y));
+    if (!this.at(cx, cy)) return [cx, cy];
+    const free = allCells().filter(([px, py]) => !this.at(px, py));
+    if (!free.length) return null;
+    this.rng.shuffle(free);
+    const key = ([px, py]: [number, number]) => cheb(px, py, cx, cy) * 100 + Math.abs(px - cx) + Math.abs(py - cy);
+    free.sort((p, q) => key(p) - key(q));
+    return free[0];
   }
 
   /** 法術による敵へのダメージ */
@@ -235,7 +405,38 @@ export class Battle implements BoardLike {
     return this.tiles.find((f) => f.kind === 'ember' && f.x === x && f.y === y);
   }
 
-  /** (x,y) に残火を作る。すでに残火があれば何もしない。水脈は上書きする */
+  /** (x,y) の花畑（無ければ undefined） */
+  flowerAt(x: number, y: number): Tile | undefined {
+    return this.tiles.find((f) => f.kind === 'flower' && f.x === x && f.y === y);
+  }
+
+  /** 残火・花畑のマス（他の地形効果：水脈・暗闇・聖域が働かない） */
+  private overlaid(x: number, y: number): boolean {
+    return !!this.emberAt(x, y) || !!this.flowerAt(x, y);
+  }
+
+  /** 花畑のマスに入った駒：味方なら回復、敵ならダメージ（どちらも花畑は消費される） */
+  private stepOnFlower(u: Unit) {
+    if (!u.alive) return;
+    const f = this.flowerAt(u.x, u.y);
+    if (!f) return;
+    const ally = u.team === f.team;
+    if (ally ? !isCounted(u) : !isTargetable(u)) return;
+    this.tiles = this.tiles.filter((t) => t !== f);
+    f.src.bloomSpent = (f.src.bloomSpent ?? 0) + 1;
+    if (ally) {
+      const amount = this.heal(u, RICH.flowerHeal);
+      f.src.stats.healDone += amount;
+      this.emit({ type: 'flowerStep', id: f.id, uid: f.src.uid, target: u.uid, amount, heal: true, time: this.time });
+      return;
+    }
+    let dmg = Math.max(1, Math.round(RICH.flowerDamage * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
+    dmg = this.armorCut(u, dmg);
+    this.emit({ type: 'flowerStep', id: f.id, uid: f.src.uid, target: u.uid, amount: dmg, heal: false, time: this.time, guard: this.guardOf(u)?.uid });
+    this.damage(f.src, u, dmg);
+  }
+
+  /** (x,y) に残火を作る。すでに残火があれば何もしない。水脈・花畑は上書きする */
   private makeEmber(u: Unit, x: number, y: number) {
     if (this.emberAt(x, y)) return;
     this.tiles = this.tiles.filter((f) => f.x !== x || f.y !== y);
@@ -274,6 +475,7 @@ export class Battle implements BoardLike {
   /** シミュレーションを dt 秒（通常は SIM_DT）進める */
   step(dt = SIM_DT) {
     if (this.result) return;
+    useBounds(this.bounds);
     this.time += dt;
 
     // 爆発待ちの駒
@@ -282,6 +484,12 @@ export class Battle implements BoardLike {
         this.explode(u);
         if (this.result) return;
       }
+    }
+
+    // 「星喰い」点滅していた盤の端が消える
+    if (this.pendingCut && this.time >= this.pendingCut.at) {
+      this.resolveCut();
+      if (this.result) return;
     }
 
     // 【無縫の稲妻】溜め終えたら放つ（溜め中に倒れたら取り消し）
@@ -427,11 +635,12 @@ export class Battle implements BoardLike {
         this.relay(u, a.relay, a.via, a.x, a.y);
         return;
       }
-      u.traveled += a.slide ? a.dist : cheb(fx, fy, a.x, a.y);
+      u.traveled += a.slide || a.path ? a.dist : cheb(fx, fy, a.x, a.y);
       if (a.slide && !a.via) this.leaveVeins(u, fx, fy, a.x, a.y, a.dist);
       this.moveUnit(u, a.x, a.y);
-      this.emit({ type: 'move', uid: u.uid, fx, fy, tx: a.x, ty: a.y, time: this.time, slide: a.slide, via: a.via });
-      this.setCooldown(u, def.interval + (a.slide ? STIFF_PER_SQUARE * a.dist : 0));
+      this.emit({ type: 'move', uid: u.uid, fx, fy, tx: a.x, ty: a.y, time: this.time, slide: a.slide, via: a.via, path: a.path, warp: a.warp });
+      // ナーガの連続移動は動いたマス数の硬直、デーヴァの瞬間移動は行動間隔が長くなる
+      this.setCooldown(u, a.warp ? def.interval * RICH.warpFactor : def.interval + (a.slide || a.path ? STIFF_PER_SQUARE * a.dist : 0));
       this.growFruit(u, fx, fy);
       this.landOn(u);
       if (this.result) return;
@@ -558,8 +767,7 @@ export class Battle implements BoardLike {
 
   /** 【マキヅノ・インパクト】崩落：ランダムなマスに落石し、そこにいる敵にダメージ */
   private collapse(u: Unit) {
-    const all: [number, number][] = [];
-    for (let y = 0; y < BOARD_SIZE; y++) for (let x = 0; x < BOARD_SIZE; x++) all.push([x, y]);
+    const all = allCells();
     this.rng.shuffle(all);
     const cells = all.slice(0, RICH.rockCells);
     this.emit({ type: 'rockfall', uid: u.uid, cells, time: this.time });
@@ -746,7 +954,7 @@ export class Battle implements BoardLike {
       const x = fx + dx * k, y = fy + dy * k;
       const o = this.at(x, y);
       // 残火のマスには水脈ができない
-      if (!o || o.team !== u.team || this.emberAt(x, y)) continue;
+      if (!o || o.team !== u.team || this.overlaid(x, y)) continue;
       const until = this.time + RICH.veinDuration;
       const old = this.tiles.find((f) => f.kind === 'vein' && f.x === x && f.y === y && f.team === u.team);
       if (old) {
@@ -766,6 +974,8 @@ export class Battle implements BoardLike {
     if (this.result || this.rule !== 'rich') return;
     this.stepOnEmber(u);
     if (this.result) return;
+    this.stepOnFlower(u);
+    if (this.result) return;
     this.stepInDark(u);
     if (this.result) return;
     this.stepInSanctuary(u);
@@ -784,7 +994,11 @@ export class Battle implements BoardLike {
   darkCells(owner: Team): number[] {
     const spent = this.darkSpent[owner];
     // 残火のマスは暗闇にならない
-    return [...this.fallCells].filter((i) => !spent.has(i) && !this.emberAt(i % BOARD_SIZE, Math.floor(i / BOARD_SIZE)));
+    // 残火のマス・「星喰い」で消えたマスは暗闇にならない
+    return [...this.fallCells].filter((i) => {
+      const x = i % BOARD_SIZE, y = Math.floor(i / BOARD_SIZE);
+      return !spent.has(i) && inBounds(x, y) && !this.overlaid(x, y);
+    });
   }
 
   /** 【夜の足音】暗闇のダメージ（倒れた駒の総数に比例） */
@@ -801,7 +1015,7 @@ export class Battle implements BoardLike {
 
   /** 【朝の眼差し】team にとって (x,y) がまだ聖域になるマスか（朝かどうかは問わない） */
   sanctuaryAt(team: Team, x: number, y: number): boolean {
-    return isEdgeCell(x, y) && !this.sanctSpent[team].has(y * BOARD_SIZE + x) && !this.emberAt(x, y);
+    return isEdgeCell(x, y) && !this.sanctSpent[team].has(y * BOARD_SIZE + x) && !this.overlaid(x, y);
   }
 
   /** 【朝の眼差し】u が今の朝のうちに、まだ聖域で回復していないか */
@@ -821,7 +1035,7 @@ export class Battle implements BoardLike {
     const k = this.nightOwner(u.team);
     if (!k) return;
     const i = u.y * BOARD_SIZE + u.x;
-    if (!this.fallCells.has(i) || this.darkSpent[k.team].has(i) || this.emberAt(u.x, u.y)) return;
+    if (!this.fallCells.has(i) || this.darkSpent[k.team].has(i) || this.overlaid(u.x, u.y)) return;
     this.darkSpent[k.team].add(i);
     const raw = this.darknessDamage();
     const dmg = this.armorCut(u, raw);
@@ -893,7 +1107,7 @@ export class Battle implements BoardLike {
       if (!f.alive || !f.fruit || this.time < f.fruit.next) continue;
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const x = f.x + dx, y = f.y + dy;
-        if (x < 0 || y < 0 || x >= BOARD_SIZE || y >= BOARD_SIZE) continue;
+        if (!inBounds(x, y)) continue;
         const a = this.at(x, y);
         if (!a || a.team !== f.team || !isCounted(a) || a.hp >= a.maxHp) continue;
         const amount = this.heal(a, RICH.fruitHeal);
@@ -1282,6 +1496,14 @@ export class Battle implements BoardLike {
         u.sunshine = { bank: 0 };
         text = '8方向の線上の味方が待機で回復できるようになった';
         break;
+      case 'revelation': {
+        this.learnSpell(u, p.spell!);
+        text = `法術「${SPELLS[p.spell!].name}」を修得した`;
+        // 王位覚醒（【棘の加護】）を発動済みなら、大技もあわせて修得する
+        const aw = u.isKing && u.awakenUsed ? awakeningOf(this.rule, u.stats.originalKind) : null;
+        if (aw?.bigSpell && this.learnSpell(u, aw.bigSpell)) text += `。あわせて「${SPELLS[aw.bigSpell].name}」も修得した`;
+        break;
+      }
     }
     this.emit({ type: 'ability', uid: u.uid, name: p.name, royal: false, text, time: this.time });
   }
@@ -1398,8 +1620,12 @@ export class Battle implements BoardLike {
       this.changeKind(u, aw.becomes);
       u.skin = { image: SAGE_SKIN[aw.becomes]!, label: false };
       let text = `${PIECES[aw.becomes].name}になった`;
-      const small = promotionOf(this.rule, u.stats.originalKind)?.spell;
-      if (aw.bigSpell && small && u.spells?.includes(small) && this.learnSpell(u, aw.bigSpell)) text += `。法術「${SPELLS[aw.bigSpell].name}」を修得した`;
+      // 【理への到達】自身で法術を修得し、大技もあわせて修得する
+      const learned: SpellId[] = [];
+      if (aw.spell && this.learnSpell(u, aw.spell)) learned.push(aw.spell);
+      const small = aw.spell ?? promotionOf(this.rule, u.stats.originalKind)?.spell;
+      if (aw.bigSpell && small && u.spells?.includes(small) && this.learnSpell(u, aw.bigSpell)) learned.push(aw.bigSpell);
+      if (learned.length) text += `。法術${learned.map((x) => `「${SPELLS[x].name}」`).join('と')}を修得した`;
       this.announce(u, aw.name, text);
       this.emit({ type: 'promote', uid: u.uid, from, to: aw.becomes, time: this.time, name: aw.name });
       return;
@@ -1419,8 +1645,7 @@ export class Battle implements BoardLike {
 
   /** 【羽の王国】盤上のランダムな空きマスに羽の民を召喚する。召喚した数を返す */
   private summonWings(u: Unit): number {
-    const empty: [number, number][] = [];
-    for (let y = 0; y < BOARD_SIZE; y++) for (let x = 0; x < BOARD_SIZE; x++) if (!this.at(x, y)) empty.push([x, y]);
+    const empty = allCells().filter(([x, y]) => !this.at(x, y));
     this.rng.shuffle(empty);
     const n = Math.min(RICH.wingCount, empty.length);
     for (let i = 0; i < n; i++) {
@@ -1448,12 +1673,12 @@ export class Battle implements BoardLike {
     }
   }
 
-  /** 【鬼神の一撃】盤面の2本の対角線上の敵全てにダメージ */
+  /** 【鬼神の一撃】盤の中心を通る2本の斜めの線（盤が縮んでいれば、縮んだ盤の中だけ）上の敵全てにダメージ */
   private onslaught(u: Unit) {
     this.emit({ type: 'onslaught', uid: u.uid, time: this.time });
     const targets: Unit[] = [];
-    for (let i = 0; i < BOARD_SIZE; i++) {
-      for (const [x, y] of [[i, i], [i, BOARD_SIZE - 1 - i]]) {
+    for (const [x, y] of onslaughtCells()) {
+      {
         const e = this.at(x, y);
         if (e && e.team !== u.team && isTargetable(e) && !targets.includes(e)) targets.push(e);
       }
@@ -1525,10 +1750,13 @@ export class Battle implements BoardLike {
 
   /** 【目覚め】の復活先：自陣の最手前中央 → 手前2列のなるべく手前・中央寄り → さらに前の列 */
   private reviveCell(team: Team): [number, number] | null {
-    const mid = (BOARD_SIZE - 1) / 2;
-    const rowOrder = [...Array(BOARD_SIZE).keys()].sort((a, b) => Math.abs(a - mid) - Math.abs(b - mid));
-    for (let depth = 0; depth < BOARD_SIZE; depth++) {
-      const x = team === 0 ? depth : BOARD_SIZE - 1 - depth;
+    const b = this.bounds;
+    const mid = (b.y0 + b.y1) / 2;
+    const rows: number[] = [];
+    for (let y = b.y0; y <= b.y1; y++) rows.push(y);
+    const rowOrder = rows.sort((p, q) => Math.abs(p - mid) - Math.abs(q - mid));
+    for (let depth = 0; depth <= b.x1 - b.x0; depth++) {
+      const x = team === 0 ? b.x0 + depth : b.x1 - depth;
       for (const y of rowOrder) if (!this.at(x, y)) return [x, y];
     }
     return null;

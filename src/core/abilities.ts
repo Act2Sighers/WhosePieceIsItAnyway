@@ -7,20 +7,21 @@
 //
 // スタンダードルールでは従来の成り（最奥1列で promoteTo へ）だけが働き、王位覚醒は無い。
 // リッチルールで内容が決まっていない駒種は、従来の成りを「通常の成り」として使う。
-import { BOARD_SIZE, PIECES, pieceDef, type PieceId } from './pieces';
+import { PIECES, pieceDef, type PieceId } from './pieces';
+import { bounds, boardWidth, farColumn, homeColumn } from './bounds';
 import type { RuleSet, Team, Technique, Unit } from './types';
 
 export type PromotionId =
   | 'standard' | 'longing' | 'promotion' | 'cultivate' | 'mastery' | 'dragonize'
   | 'devotion' | 'lamplight' | 'headhunt' | 'exploit' | 'explore' | 'wiles' | 'chatty'
-  | 'lunarlight' | 'sunshine' | 'oracle';
+  | 'lunarlight' | 'sunshine' | 'oracle' | 'revelation';
 export type AwakeningId =
   | 'awakening' | 'innerBomb' | 'holyRemains' | 'goodBoy'
   | 'bonVoyage' | 'sweetsSeller' | 'wingdom' | 'onslaught'
   | 'mirror' | 'glow' | 'lion' | 'dolled' | 'unleash'
   | 'nocturne' | 'halo'
   | 'turret' | 'bullfight' | 'masquerade' | 'polarStar' | 'delivery' | 'crossKnock'
-  | 'sageFang' | 'sageClaw' | 'sageNail';
+  | 'sageFang' | 'sageClaw' | 'sageNail' | 'thorn' | 'nirvana';
 
 export interface PromotionInfo {
   id: PromotionId;
@@ -45,9 +46,10 @@ export interface PromotionInfo {
 /**
  * 法術（法力を支払って使う特殊行動）
  *   evoke＝喚起（パダーティ）／slash＝閃手・strike＝閃撃（アシュヴァ）／
- *   blaze＝祭火・inferno＝劫火（ガジャ）／torrent＝操波・tide＝操海（ラタ）
+ *   blaze＝祭火・inferno＝劫火（ガジャ）／torrent＝操波・tide＝操海（ラタ）／
+ *   bless＝祝福・bloom＝祝宴（マントリ）／gate＝神眼・worldCut＝星喰い（ラージャ）
  */
-export type SpellId = 'evoke' | 'slash' | 'strike' | 'blaze' | 'inferno' | 'torrent' | 'tide';
+export type SpellId = 'evoke' | 'slash' | 'strike' | 'blaze' | 'inferno' | 'torrent' | 'tide' | 'bless' | 'bloom' | 'gate' | 'worldCut';
 
 export interface SpellInfo {
   id: SpellId;
@@ -123,7 +125,24 @@ export const RICH = {
   torrentPerCell: 0.08,
   /** 「操海」発生点からの距離ごとのダメージ（この長さが届く距離＋1） */
   tideDamage: [45, 34, 24, 15, 8],
-  /** 大技（閃撃・劫火・操海）の後の硬直（秒。行動間隔に足す） */
+  /** 「祝福」自身と最短距離1（前後左右）のマスの味方の回復量／最短距離2のマスの味方の回復量 */
+  blessLarge: 16,
+  blessMedium: 8,
+  /** 「祝宴」花畑の数（それまでに消費された数だけ減る）・味方の回復量・敵へのダメージ */
+  bloomCount: 24,
+  flowerHeal: 10,
+  flowerDamage: 15,
+  /** 「神眼」のダメージ・硬直を数える移動マス数の上限 */
+  gateDamage: 30,
+  gateStiffCap: 8,
+  /** 「星喰い」消えるまでの秒数・巻き込まれた駒へのダメージ・王駒1体あたりの回数・縦／横それぞれの回数（両陣営で共有） */
+  cutDelay: 1.5,
+  cutDamage: 60,
+  cutPerKing: 2,
+  cutPerAxis: 2,
+  /** デーヴァ：瞬間移動した後の行動間隔の倍率 */
+  warpFactor: 2,
+  /** 大技（閃撃・劫火・操海・祝宴・星喰い）の後の硬直（秒。行動間隔に足す） */
   bigSpellStiff: 1,
   /** 【海峡渡り】水脈が残る秒数と、踏んだ敵へのダメージ */
   veinDuration: 20,
@@ -237,7 +256,7 @@ export const RICH = {
 };
 
 /** 法力の上限（チャトランガの駒。カウレヤカはパダーティと同じ） */
-export const RULUM_MAX: Partial<Record<PieceId, number>> = { CP: 3, KL: 3, CA: 5, SG: 5, CG: 5, BH: 5, CR: 5, RD: 5, CM: 6, CK: 7 };
+export const RULUM_MAX: Partial<Record<PieceId, number>> = { CP: 3, KL: 3, CA: 5, SG: 5, CG: 5, BH: 5, CR: 5, RD: 5, CM: 6, NA: 6, CK: 7, DV: 7 };
 
 /** 法力を持つなら、その上限（持たないなら 0） */
 export function rulumMax(u: Unit): number {
@@ -376,6 +395,14 @@ const RICH_PROMOTIONS: Partial<Record<PieceId, PromotionInfo>> = {
     id: 'oracle', name: '神託', en: 'Oracle', trigger: 'lastColumn', spell: 'torrent',
     desc: '相手陣営の最奥1列に到達すると、法術「操波」を修得する。',
   },
+  CM: {
+    id: 'revelation', name: '天啓', en: 'Revelation', trigger: 'ready', spell: 'bless',
+    desc: 'すぐに発動（試合開始時、または【憧れ】などでマントリになったとき）。法術「祝福」を修得する。',
+  },
+  CK: {
+    id: 'revelation', name: '天啓', en: 'Revelation', trigger: 'ready', spell: 'gate',
+    desc: 'すぐに発動（試合開始時、または【憧れ】などでラージャになったとき）。法術「神眼」を修得する。',
+  },
   CP: {
     id: 'cultivate', name: '開拓', en: 'Cultivate', trigger: 'lastColumn',
     desc: `相手陣営の最奥1列に到達すると「開拓地」になる。開拓地は攻撃されず、駒の数にも数えない。開拓地1つにつき味方全員の行動ゲージが ${Math.round(RICH.cultivateHaste * 100)}% 速く溜まり、法力を持つ味方は法力を得るときに ${Math.round(RICH.cultivateRulum * 100)}% の確率で一度に2得る（どちらも重なる）。`,
@@ -394,6 +421,14 @@ const RICH_AWAKENINGS: Partial<Record<PieceId, AwakeningInfo>> = {
   CR: {
     id: 'sageNail', name: '釘の寵愛', en: 'SageofNail', trigger: 'royal', becomes: 'RD', bigSpell: 'tide',
     desc: '王駒になるとすぐ（試合開始時を含む）、「ラージャダーナ」になる。前後左右・斜めへ突進（クイーンと同じ）。【神託】で「操波」を修得すると、あわせて法術「操海」を修得する（王位を得る前に修得していれば、王位を得たときに修得する）。',
+  },
+  CM: {
+    id: 'thorn', name: '棘の加護', en: 'KeeperofThorn', trigger: 'royal', becomes: 'NA', bigSpell: 'bloom',
+    desc: '王駒になるとすぐ（試合開始時を含む）、「ナーガ」になる。前後・左右・斜めへ1マスずつ、1回の移動で1〜3回続けて動ける（同じ向きは1回の移動に1回まで。経路は全て空きマスでなければならない）。攻撃は隣接8マス。【天啓】で「祝福」を修得すると、あわせて法術「祝宴」を修得する。',
+  },
+  CK: {
+    id: 'nirvana', name: '理への到達', en: 'Nirvana', trigger: 'royal', becomes: 'DV', spell: 'gate', bigSpell: 'worldCut',
+    desc: `王駒になるとすぐ（試合開始時を含む）、「デーヴァ」になる。盤上の任意の空きマスへ瞬間移動できる（移動のみ。瞬間移動した後は行動ゲージが ${RICH.warpFactor} 倍の時間をかけて溜まる）。攻撃は前後・左右・斜めの2マス先と、桂馬跳びの位置。法術「神眼」と「星喰い」を修得する。`,
   },
   BQ: {
     id: 'dolled', name: '人形教典', en: 'DolledDivine', trigger: 'royal',
@@ -510,6 +545,22 @@ export const SPELLS: Record<SpellId, SpellInfo> = {
     id: 'tide', name: '操海', en: 'TidalWave', cost: 5, big: true,
     desc: `前後左右のいずれかの向きを選び、その反対側の盤の端9マスからその向きへ波を走らせる。波は発生点から ${RICH.tideDamage.length - 1} マス先まで届き、最初に当たった駒で止まる。それが敵なら、発生点からの距離 0〜${RICH.tideDamage.length - 1} に応じて ${RICH.tideDamage.join('／')} ダメージ。味方（自身を含む）に当たると消える。`,
   },
+  bless: {
+    id: 'bless', name: '祝福', en: 'Bless', cost: 4,
+    desc: `自身と、自身から最短距離1（前後左右の移動で数え、斜めは考えない）のマスにいる味方を ${RICH.blessLarge}、最短距離2のマスにいる味方を ${RICH.blessMedium} 回復する。自身は動かない。`,
+  },
+  bloom: {
+    id: 'bloom', name: '祝宴', en: 'CelebrationBloom', cost: 6, big: true,
+    desc: `盤上のランダムな空きマス ${RICH.bloomCount} 個（それまでに自分の花畑が消費された数だけ減る）に「花畑」を咲かせる。前回の祝宴の花畑は消える（消費には数えない）。花畑は試合の終わりまで残り、味方が移動・突進・押し出しで入ると消費されて ${RICH.flowerHeal} 回復し、敵が入ると消費されて ${RICH.flowerDamage} ダメージを受ける。花畑は他の地形効果（水脈・暗闇・聖域・相手の花畑）を上書きするが、残火のマスには咲かない。自身は動かない。`,
+  },
+  gate: {
+    id: 'gate', name: '神眼', en: 'Gate', cost: 4,
+    desc: `前後・左右・斜めのいずれかへ進めるだけ進む。盤の端に着いたら、反対側の端へ瞬間移動して同じ向きにもう一度進めるだけ進む（瞬間移動は1回まで。瞬間移動先に駒がいれば端で止まる）。止まったマスの進む向きの隣に敵がいれば、${RICH.gateDamage} ダメージ（距離による補正は無い）。敵がいなくても移動として使える。移動したマス数（最大 ${RICH.gateStiffCap}）に応じて突進と同じ硬直がある。`,
+  },
+  worldCut: {
+    id: 'worldCut', name: '星喰い', en: 'WorldCutting', cost: 7, big: true,
+    desc: `「縦」（画面の上下の端の行）か「横」（画面の左右の端の列）を選ぶ。そのマスが黒く点滅し、${RICH.cutDelay} 秒後に盤から消える（他のどの地形効果よりも強く、そこにあった地形効果も消える）。消えたマスにいた駒は、敵味方を問わず、成りが未発動のポーン格・開拓地・実りなら倒れた扱いで消え、それ以外は ${RICH.cutDamage} ダメージを受けてから新しい盤の近くの空きマスへ移される。王位を持っている駒（自身を含む）はダメージを受けずに移されるだけ。王駒1体につき1試合 ${RICH.cutPerKing} 回まで。縦・横はそれぞれ両陣営あわせて ${RICH.cutPerAxis} 回まで（盤は最小 5×5 まで縮む）。盤の端を参照する全ての効果（最奥1列・【目覚め】の復活位置・壁蹴り・崩落・聖域・操海・神眼など）は新しい盤の端を使う。移された駒が新しい最奥1列にいれば、成りがその場で発動する。`,
+  },
 };
 
 /** 駒種の「成り」（無ければ null） */
@@ -525,18 +576,17 @@ export function awakeningOf(rule: RuleSet, kind: PieceId): AwakeningInfo | null 
 
 /** 最奥1列の x 座標 */
 export function lastColumn(team: Team): number {
-  return team === 0 ? BOARD_SIZE - 1 : 0;
+  return farColumn(team);
 }
 
 /** 成りの「最奥の列に到達」を満たすか */
 export function inPromotionZone(info: PromotionInfo, team: Team, x: number): boolean {
-  const depth = team === 0 ? x : BOARD_SIZE - 1 - x;
-  return depth >= BOARD_SIZE - (info.zone ?? 1);
+  return Math.abs(x - homeColumn(team)) >= boardWidth() - (info.zone ?? 1);
 }
 
 /** 「最奥1列に到達」の進み具合（自陣の最後列 0 〜 敵陣の最奥 1） */
 export function lastColumnProgress(team: Team, x: number): number {
-  return team === 0 ? x / (BOARD_SIZE - 1) : (BOARD_SIZE - 1 - x) / (BOARD_SIZE - 1);
+  return Math.max(0, Math.min(1, Math.abs(x - homeColumn(team)) / (boardWidth() - 1)));
 }
 
 /** AI用：成りで得られる価値の見積もり */
@@ -555,6 +605,7 @@ export function promotionGain(rule: RuleSet, kind: PieceId): number {
     case 'devotion':
       return RICH.devotionValue;
     case 'lamplight':
+    case 'revelation':
     case 'headhunt':
     case 'lunarlight':
     case 'sunshine':
@@ -585,11 +636,12 @@ export function promotionProgress(info: PromotionInfo, u: Unit, units: readonly 
       const t = devotionTarget(rule, u, units);
       if (!t) return 0;
       const d = Math.max(Math.abs(t.x - u.x), Math.abs(t.y - u.y));
-      return Math.max(0, Math.min(1, 1 - (d - 1) / (BOARD_SIZE - 2)));
+      const b = bounds();
+      return Math.max(0, Math.min(1, 1 - (d - 1) / (Math.max(b.x1 - b.x0, b.y1 - b.y0) - 1)));
     }
     default: {
-      const depth = u.team === 0 ? u.x : BOARD_SIZE - 1 - u.x;
-      return Math.min(1, depth / (BOARD_SIZE - (info.zone ?? 1)));
+      const depth = Math.abs(u.x - homeColumn(u.team));
+      return Math.min(1, depth / (boardWidth() - (info.zone ?? 1)));
     }
   }
 }

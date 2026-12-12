@@ -257,7 +257,7 @@ function showInfo(kind: PieceId) {
 /** リッチルールの成り・王位覚醒の説明 */
 function abilityHtml(kind: PieceId): string {
   const p = promotionOf('rich', kind), a = awakeningOf('rich', kind);
-  const spells = [p?.spell, a?.spell, a?.bigSpell].filter((x): x is SpellId => !!x);
+  const spells = [...new Set([p?.spell, a?.spell, a?.bigSpell].filter((x): x is SpellId => !!x))];
   return (RULUM_MAX[kind] ? `<div class="ability">法力：上限 ${RULUM_MAX[kind]}（移動・攻撃するたびに1得る）</div>` : '') +
     `<div class="ability">成り：${p ? `<b>【${p.name}】</b>${p.desc}` : 'なし'}</div>` +
     `<div class="ability"><span class="royal">王位覚醒</span>：${a ? `<b>【${a.name}】</b>${a.desc}` : 'なし（未実装）'}</div>` +

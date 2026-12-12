@@ -1,13 +1,20 @@
 import type { Battle } from '../core/battle';
 import { RICH, SPELLS, promotionOf, promotionProgress, rulumMax } from '../core/abilities';
 import { BOARD_SIZE as BOARD_N, PIECES } from '../core/pieces';
-import { dayPhase, isCounted, isEdgeCell, lightningCells, liveCogs, onSunLine, royalTrait } from '../core/rules';
+import { dayPhase, isCounted, isEdgeCell, lightningCells, liveCogs, onSunLine, onslaughtCells, royalTrait } from '../core/rules';
 import type { BattleEvent, Unit } from '../core/types';
 import { CANVAS_PX, CELL, PAD, TEAM_COLOR, TEAM_PLATE, cellCenter, drawBoard, drawCrown, drawPiece, hpColor } from './draw';
 import { resolveSprite, shortName } from './sprites';
 
 /** 駒の移動アニメーション（via があればそこで折り返す：【壁蹴り】。hop なら等速で2回跳ぶ：【クリスタル・ハイファイブ】） */
-interface Slide { fx: number; fy: number; tx: number; ty: number; t0: number; dur: number; via?: [number, number]; hop?: boolean }
+interface Slide {
+  fx: number; fy: number; tx: number; ty: number; t0: number; dur: number; via?: [number, number]; hop?: boolean;
+  /** 折れ線（始点を含む。ナーガの連続移動・「神眼」）。gap 番目の区間は一瞬で飛ぶ（「神眼」の瞬間移動） */
+  pts?: [number, number][];
+  gap?: number;
+  /** デーヴァの瞬間移動（消えてから現れる） */
+  warp?: boolean;
+}
 interface Visual {
   slide?: Slide;
   bump?: { dx: number; dy: number; t0: number };
@@ -62,7 +69,11 @@ type Fx =
   /** 「閃手」「閃撃」A から T への閃き（線上の斬撃） */
   | { kind: 'flash'; ax: number; ay: number; tx: number; ty: number; t0: number; width: number }
   /** 「祭火」「劫火」の炎（big なら着弾点） */
-  | { kind: 'fire'; x: number; y: number; t0: number; big: boolean; seed: number };
+  | { kind: 'fire'; x: number; y: number; t0: number; big: boolean; seed: number }
+  /** マスを塗って消える（「祝福」の範囲・「星喰い」で消えたマスの閃光） */
+  | { kind: 'cells'; cells: [number, number][]; color: string; t0: number; dur: number; alpha: number }
+  /** 「祝宴」花びらが舞う */
+  | { kind: 'petals'; x: number; y: number; t0: number; seed: number };
 
 const FX_FADE = 0.4;
 /** 【夜の足音】暗闇の色／【朝の眼差し】聖域の色 */
@@ -81,6 +92,26 @@ const EVOKE_DOWN = '#7fb2ff';
 const SLASH_COLOR = '#ffe7a8';
 const FIRE_COLOR = '#ff7a2e';
 const WAVE_COLOR = '#5cc8ff';
+/** 「祝福」・花畑／デーヴァ・「神眼」・「星喰い」の色 */
+const BLESS_COLOR = '#9dffb0';
+const FLOWER_COLOR = '#ff9fd2';
+const DEVA_COLOR = '#c9a8ff';
+
+/** 折れ線 pts 上で、長さの割合 k の位置（gap 番目の区間は長さ 0 として飛び越す） */
+function alongPts(pts: [number, number][], gap: number | undefined, k: number): [number, number] {
+  const lens = pts.slice(1).map((q, i) => (i === gap ? 0 : Math.hypot(q[0] - pts[i][0], q[1] - pts[i][1])));
+  const total = lens.reduce((a, b) => a + b, 0);
+  let d = total * k;
+  for (let i = 0; i < lens.length; i++) {
+    if (lens[i] === 0) continue;
+    if (d <= lens[i]) {
+      const q = d / lens[i];
+      return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * q, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * q];
+    }
+    d -= lens[i];
+  }
+  return pts[pts.length - 1];
+}
 /** 法力のランプ：(right, y) を右端・中心の高さとして、菱形を max 個並べ、n 個灯す */
 function drawRulum(ctx: CanvasRenderingContext2D, right: number, y: number, n: number, max: number, t: number) {
   const step = 8, r = 3.6;
@@ -196,6 +227,8 @@ export class BattleView {
   /** 【マキヅノ・インパクト】【マタタビ・アクロバット】駒ごとの被弾の表示時刻（落石・突風の到着に合わせる） */
   private hitAt = new Map<number, { time: number; at: number }>();
   hoverUid: number | null = null;
+  /** 「星喰い」で消えたマス（y*9+x）と、消えた時刻 */
+  private voidSince = new Map<number, number>();
 
   /** 駒の上に出す文字の位置 */
   private at(u: Unit): { x: number; y: number } {
@@ -240,6 +273,24 @@ export class BattleView {
     for (const e of events) {
       switch (e.type) {
         case 'move': {
+          if (e.warp) {
+            // デーヴァ：光の中に消えて、移動先に現れる
+            const dur = 0.36;
+            this.v(e.uid).slide = { fx: e.fx, fy: e.fy, tx: e.tx, ty: e.ty, t0: e.time, dur, warp: true };
+            const [ax, ay] = cellCenter(e.fx, e.fy), [bx, by] = cellCenter(e.tx, e.ty);
+            this.fx.push({ kind: 'ring', x: ax, y: ay, color: DEVA_COLOR, t0: e.time });
+            this.fx.push({ kind: 'pillar', x: bx, y: by, color: DEVA_COLOR, t0: e.time + dur * 0.4 });
+            this.lastArrive = { uid: e.uid, time: e.time, at: e.time + dur };
+            break;
+          }
+          if (e.path) {
+            // ナーガ：1マスずつ折れ曲がりながら進む
+            const pts: [number, number][] = [[e.fx, e.fy], ...e.path];
+            const dur = 0.1 + 0.07 * e.path.length;
+            this.v(e.uid).slide = { fx: e.fx, fy: e.fy, tx: e.tx, ty: e.ty, t0: e.time, dur, pts };
+            this.lastArrive = { uid: e.uid, time: e.time, at: e.time + dur };
+            break;
+          }
           const dist = e.via ? pathLen(e.fx, e.fy, e.tx, e.ty, e.via) : Math.max(Math.abs(e.tx - e.fx), Math.abs(e.ty - e.fy));
           const dur = e.slide ? 0.07 + 0.035 * dist : 0.16;
           const t0 = e.chain ? Math.max(e.time, this.lastImpact) : e.time;
@@ -621,6 +672,51 @@ export class BattleView {
             hitCells([e.core!], e.time + travel);
             hitCells(e.cells ?? [], e.time + travel + 0.08);
             this.onLog({ time: e.time, text: `${this.label(u)} の法術「${name}」（${e.cost}R）`, cls });
+          } else if (e.spell === 'bless') {
+            // 祝福：範囲が淡く光る（回復は mend で届く）
+            this.fx.push({ kind: 'cells', cells: e.cells ?? [], color: BLESS_COLOR, t0: e.time, dur: 0.6, alpha: 0.35 });
+            this.onLog({ time: e.time, text: `${this.label(u)} の法術「${name}」（${e.cost}R）：味方 ${(e.allies ?? []).length} 体を回復した`, cls });
+          } else if (e.spell === 'bloom') {
+            // 祝宴：盤のあちこちに花が咲く
+            (e.flowers ?? []).forEach((f, i) => {
+              const [fx2, fy2] = cellCenter(f.x, f.y);
+              this.fx.push({ kind: 'petals', x: fx2, y: fy2, t0: e.time + 0.1 + i * 0.02, seed: f.id });
+            });
+            const gone = (e.gone ?? []).length;
+            this.onLog({ time: e.time, text: `${this.label(u)} の法術「${name}」（${e.cost}R）：花畑が ${(e.flowers ?? []).length} マスに咲いた${gone ? `（前回の ${gone} マスは消えた）` : ''}`, cls });
+          } else if (e.spell === 'gate') {
+            // 神眼：進めるだけ進む（盤の端で反対側へ瞬間移動する）
+            const cells = e.cells ?? [];
+            const pts: [number, number][] = [[e.fx!, e.fy!], ...cells];
+            let gap: number | undefined;
+            if (e.wrap) gap = cells.findIndex(([x, y]) => x === e.wrap![1][0] && y === e.wrap![1][1]);
+            const dur = cells.length ? 0.12 + 0.03 * cells.length : 0;
+            if (cells.length) this.v(e.uid).slide = { fx: e.fx!, fy: e.fy!, tx: e.tx!, ty: e.ty!, t0: e.time, dur, pts, gap };
+            // 通り道の閃き（瞬間移動の前後で2本）
+            const legs: [number, number][][] = gap !== undefined && gap >= 0 ? [pts.slice(0, gap + 1), pts.slice(gap + 1)] : [pts];
+            for (const leg of legs) {
+              if (leg.length < 2) continue;
+              const [ax, ay] = cellCenter(leg[0][0], leg[0][1]);
+              const [bx, by] = cellCenter(leg[leg.length - 1][0], leg[leg.length - 1][1]);
+              this.fx.push({ kind: 'flash', ax, ay, tx: bx, ty: by, t0: e.time + dur * 0.5, width: 6 });
+            }
+            if (e.wrap) {
+              for (const [x, y] of e.wrap) {
+                const [qx, qy] = cellCenter(x, y);
+                this.fx.push({ kind: 'ring', x: qx, y: qy, color: DEVA_COLOR, t0: e.time + dur * 0.5 });
+              }
+            }
+            for (const id of e.foes ?? []) {
+              const t = this.unit(id);
+              const [tx, ty] = cellCenter(t.x, t.y);
+              const [ex, ey] = cellCenter(e.tx!, e.ty!);
+              this.fx.push({ kind: 'jab', ax: ex, ay: ey, tx, ty, color: DEVA_COLOR, t0: e.time + dur });
+              this.hitAt.set(id, { time: e.time, at: e.time + dur + 0.06 });
+            }
+            this.onLog({ time: e.time, text: `${this.label(u)} の法術「${name}」（${e.cost}R）${e.wrap ? '：盤の端から反対側へ渡った' : ''}`, cls });
+          } else if (e.spell === 'worldCut') {
+            // 星喰い：点滅は描画時に pendingCut から描く
+            this.onLog({ time: e.time, text: `${this.label(u)} の法術「${name}」（${e.cost}R）：盤の${e.axis === 'v' ? '上下' : '左右'}の端が ${RICH.cutDelay} 秒後に消える`, cls: 'royal' });
           } else {
             // 操波・操海：発生点から波が走る
             for (const w of e.streams ?? []) {
@@ -647,6 +743,34 @@ export class BattleView {
           this.fx.push({ kind: 'fire', x: px, y: py, t0: e.time, big: false, seed: e.id });
           this.hit(e.target, e.guard, px, py, e.time + 0.12, String(e.dmg), '#ffb36b', true);
           this.onLog({ time: e.time, text: `${this.label(t)} が残火を踏んだ（${e.dmg}ダメージ）`, cls: t.team === 0 ? 'r' : 'l' });
+          break;
+        }
+        case 'flowerStep': {
+          const t = this.unit(e.target);
+          const [px, py] = cellCenter(t.x, t.y);
+          this.fx.push({ kind: 'petals', x: px, y: py, t0: e.time, seed: e.id });
+          if (e.heal) {
+            if (e.amount > 0) this.popups.push({ x: px, y: py - 10, text: `+${e.amount}`, color: '#7dffa0', t0: e.time + 0.1, big: true });
+          } else {
+            this.hit(e.target, e.guard, px, py, e.time + 0.12, String(e.amount), FLOWER_COLOR, true);
+            this.onLog({ time: e.time, text: `${this.label(t)} が花畑を踏んだ（${e.amount}ダメージ）`, cls: t.team === 0 ? 'r' : 'l' });
+          }
+          break;
+        }
+        case 'worldCut': {
+          // 星喰い：盤の端が消え、巻き込まれた駒が内側へ移される
+          for (let y = 0; y < BOARD_N; y++) for (let x = 0; x < BOARD_N; x++) {
+            const inside = x >= e.bounds.x0 && x <= e.bounds.x1 && y >= e.bounds.y0 && y <= e.bounds.y1;
+            if (!inside && !this.voidSince.has(y * BOARD_N + x)) this.voidSince.set(y * BOARD_N + x, e.time);
+          }
+          for (const m of e.moves) {
+            this.v(m.uid).slide = { fx: m.fx, fy: m.fy, tx: m.tx, ty: m.ty, t0: e.time + 0.05, dur: 0.3 };
+          }
+          const u = this.unit(e.uid);
+          const [px, py] = cellCenter(u.x, u.y);
+          this.popups.push({ x: px, y: py - 34, text: '星喰い', color: DEVA_COLOR, t0: e.time, big: true });
+          const w = e.bounds.x1 - e.bounds.x0 + 1, h = e.bounds.y1 - e.bounds.y0 + 1;
+          this.onLog({ time: e.time, text: `盤の${e.axis === 'v' ? '上下' : '左右'}の端が消えた（${w}×${h}）`, cls: 'royal' });
           break;
         }
         case 'rulum': {
@@ -709,7 +833,9 @@ export class BattleView {
       const s = v.slide;
       const p = (t - s.t0) / s.dur;
       if (p < 0) { x = s.fx; y = s.fy; } else if (p < 1) {
-        [x, y] = alongPath(s.fx, s.fy, s.tx, s.ty, s.via, s.hop ? p : ease(p));
+        if (s.warp) [x, y] = p < 0.5 ? [s.fx, s.fy] : [s.tx, s.ty];
+        else if (s.pts) [x, y] = alongPts(s.pts, s.gap, ease(p));
+        else [x, y] = alongPath(s.fx, s.fy, s.tx, s.ty, s.via, s.hop ? p : ease(p));
       }
     }
     if (v?.bump) {
@@ -752,6 +878,8 @@ export class BattleView {
       case 'wind': return f.t0 + f.travel + 0.3;
       case 'flash': return f.t0 + 0.45;
       case 'fire': return f.t0 + 0.7;
+      case 'cells': return f.t0 + f.dur;
+      case 'petals': return f.t0 + 0.7;
       case 'shot': return f.t0 + f.travel + 0.3;
       case 'hail': return f.t0 + 0.6;
       case 'gale': return f.t0 + 0.45;
@@ -1175,9 +1303,19 @@ export class BattleView {
         }
         case 'cross': {
           // 対角線を1本ずつ切り裂き、少し残ってから消える
-          const [x0, y0] = cellCenter(0, 0), [x1, y1] = cellCenter(BOARD_N - 1, BOARD_N - 1);
+          // 盤の中心を通る2本の斜めの線（「星喰い」で縮んでいれば縮んだ盤の中だけ）
+          const cells = onslaughtCells();
+          const bb = this.battle.bounds;
+          const cxm = (bb.x0 + bb.x1) / 2, cym = (bb.y0 + bb.y1) / 2;
+          const diag = (sign: number) => cells.filter(([x, y]) => y - cym === sign * (x - cxm));
           const m = CELL * 0.5;
-          const lines: [number, number, number, number][] = [[x0 - m, y0 - m, x1 + m, y1 + m], [x1 + m, y0 - m, x0 - m, y1 + m]];
+          const lines: [number, number, number, number][] = [];
+          for (const sign of [1, -1]) {
+            const d = diag(sign);
+            if (!d.length) continue;
+            const [ax0, ay0] = cellCenter(d[0][0], d[0][1]), [bx0, by0] = cellCenter(d[d.length - 1][0], d[d.length - 1][1]);
+            lines.push([ax0 - m, ay0 - sign * m, bx0 + m, by0 + sign * m]);
+          }
           const age = t - f.t0;
           const alpha = age < 0.5 ? 1 : Math.max(0, 1 - (age - 0.5) / 0.6);
           lines.forEach(([ax, ay, bx, by], i) => {
@@ -1219,6 +1357,39 @@ export class BattleView {
           ctx.restore();
           break;
         }
+        case 'cells': {
+          const p = (t - f.t0) / f.dur;
+          if (p < 0) break;
+          ctx.save();
+          ctx.globalAlpha = f.alpha * (1 - p);
+          ctx.fillStyle = f.color;
+          for (const [x, y] of f.cells) {
+            const [cx, cy] = cellCenter(x, y);
+            ctx.fillRect(cx - CELL / 2 + 2, cy - CELL / 2 + 2, CELL - 4, CELL - 4);
+          }
+          ctx.restore();
+          break;
+        }
+        case 'petals': {
+          const p = (t - f.t0) / 0.7;
+          if (p < 0) break;
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, 1 - p);
+          for (let i = 0; i < 6; i++) {
+            const a = (i / 6) * Math.PI * 2 + f.seed * 0.7;
+            const r = CELL * 0.12 + CELL * 0.32 * ease(Math.min(1, p));
+            ctx.save();
+            ctx.translate(f.x + Math.cos(a) * r, f.y + Math.sin(a) * r - p * 10);
+            ctx.rotate(a + p * 3);
+            ctx.fillStyle = i % 2 ? FLOWER_COLOR : '#ffe1f0';
+            ctx.beginPath();
+            ctx.ellipse(0, 0, 4.5, 2.6, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+          ctx.restore();
+          break;
+        }
         case 'pillar': {
           const p = (t - f.t0) / 0.8;
           ctx.save();
@@ -1233,6 +1404,57 @@ export class BattleView {
           break;
         }
       }
+    }
+  }
+
+  /** 「星喰い」消えたマス（星の散る闇） */
+  private drawVoid(ctx: CanvasRenderingContext2D, t: number) {
+    if (this.voidSince.size) {
+      ctx.save();
+      for (const [i, t0] of this.voidSince) {
+        const x = i % BOARD_N, y = Math.floor(i / BOARD_N);
+        const [cx, cy] = cellCenter(x, y);
+        const q = Math.max(0, Math.min(1, (t - t0) / 0.35));
+        ctx.globalAlpha = q;
+        ctx.fillStyle = '#06050b';
+        ctx.fillRect(cx - CELL / 2, cy - CELL / 2, CELL, CELL);
+        // 小さな星
+        for (let k = 0; k < 3; k++) {
+          const r = ((i * 37 + k * 53) % 97) / 97, r2 = ((i * 61 + k * 29) % 89) / 89;
+          const tw = 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(t * 2 + i + k * 2));
+          ctx.globalAlpha = q * tw * 0.8;
+          ctx.fillStyle = k === 0 ? DEVA_COLOR : '#e8e6ff';
+          ctx.fillRect(cx - CELL / 2 + 6 + r * (CELL - 12), cy - CELL / 2 + 6 + r2 * (CELL - 12), 2, 2);
+        }
+        // 消えた瞬間の閃光
+        if (t - t0 < 0.4 && t >= t0) {
+          ctx.globalAlpha = 0.7 * (1 - (t - t0) / 0.4);
+          ctx.fillStyle = '#f2e8ff';
+          ctx.fillRect(cx - CELL / 2, cy - CELL / 2, CELL, CELL);
+        }
+      }
+      ctx.restore();
+    }
+  }
+
+  /** 「星喰い」消える前の点滅（地形効果より上に描く） */
+  private drawPendingCut(ctx: CanvasRenderingContext2D, t: number) {
+    const c = this.battle.pendingCut;
+    if (c) {
+      // 消えるまでの残り時間が短いほど速く点滅する
+      const left = Math.max(0, c.at - t);
+      const urgency = 1 - Math.min(1, left / RICH.cutDelay);
+      const blink = 0.5 + 0.5 * Math.sin(t * (8 + 26 * urgency));
+      ctx.save();
+      for (const [x, y] of c.cells) {
+        const [cx, cy] = cellCenter(x, y);
+        ctx.fillStyle = `rgba(6,5,11,${0.45 + 0.45 * blink * (0.5 + 0.5 * urgency)})`;
+        ctx.fillRect(cx - CELL / 2 + 1, cy - CELL / 2 + 1, CELL - 2, CELL - 2);
+        ctx.strokeStyle = `rgba(201,168,255,${0.4 + 0.5 * blink})`;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(cx - CELL / 2 + 2, cy - CELL / 2 + 2, CELL - 4, CELL - 4);
+      }
+      ctx.restore();
     }
   }
 
@@ -1332,6 +1554,7 @@ export class BattleView {
 
     this.fx = this.fx.filter((f) => t < this.fxEnd(f));
     this.drawPhase(ctx, t);
+    this.drawVoid(ctx, t);
     this.drawFx(ctx, t, 'under');
 
     // 【無縫の稲妻】溜め中の予告（範囲が点滅し、放つ直前ほど速く濃くなる）
@@ -1409,6 +1632,43 @@ export class BattleView {
       ctx.restore();
     }
 
+    // 「祝宴」花畑：小さな花が揺れる（枠は花畑を咲かせた陣営の色）
+    for (const f of b.tiles) {
+      if (f.kind !== 'flower') continue;
+      const [fx0, fy0] = cellCenter(f.x, f.y);
+      ctx.save();
+      ctx.fillStyle = 'rgba(255,170,215,0.16)';
+      ctx.fillRect(fx0 - CELL / 2 + 2, fy0 - CELL / 2 + 2, CELL - 4, CELL - 4);
+      ctx.strokeStyle = TEAM_COLOR[f.team];
+      ctx.globalAlpha = 0.7;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([3, 4]);
+      ctx.strokeRect(fx0 - CELL / 2 + 3, fy0 - CELL / 2 + 3, CELL - 6, CELL - 6);
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+      for (let i = 0; i < 3; i++) {
+        const ox = fx0 + (i - 1) * CELL * 0.24 + ((f.id * 7 + i * 5) % 5 - 2);
+        const oy = fy0 + CELL * 0.22 - (i % 2) * CELL * 0.16;
+        const sway = Math.sin(t * 2 + f.id + i) * 0.25;
+        ctx.save();
+        ctx.translate(ox, oy);
+        ctx.rotate(sway);
+        ctx.fillStyle = i === 1 ? '#ffd1ea' : FLOWER_COLOR;
+        for (let k = 0; k < 5; k++) {
+          const a = (k / 5) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.ellipse(Math.cos(a) * 3.2, Math.sin(a) * 3.2, 2.8, 1.9, a, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#ffe36b';
+        ctx.beginPath();
+        ctx.arc(0, 0, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
     // 【海峡渡り】水脈
     for (const f of b.tiles) {
       if (f.kind !== 'vein' || t >= f.until) continue;
@@ -1457,12 +1717,15 @@ export class BattleView {
       ctx.fillStyle = `rgba(140,230,110,${0.1 + 0.06 * Math.sin(t * 4)})`;
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const x = f.x + dx, y = f.y + dy;
-        if (x < 0 || y < 0 || x >= BOARD_N || y >= BOARD_N) continue;
+        const bb = b.bounds;
+        if (x < bb.x0 || y < bb.y0 || x > bb.x1 || y > bb.y1) continue;
         const [qx, qy] = cellCenter(x, y);
         ctx.fillRect(qx - CELL / 2 + 2, qy - CELL / 2 + 2, CELL - 4, CELL - 4);
       }
       ctx.restore();
     }
+
+    this.drawPendingCut(ctx, t);
 
     // 生存駒を後に描いて、倒れた駒の残像が下になるようにする
     const order = [...b.units].sort((a, c) => Number(a.alive) - Number(c.alive));
@@ -1479,6 +1742,8 @@ export class BattleView {
       let [cx, cy] = cellCenter(x, y);
       // 【クリスタル・ハイファイブ】跳躍中は2回の移動それぞれで弧を描いて跳ぶ
       const sl = v?.slide;
+      // デーヴァの瞬間移動：いったん消えてから現れる
+      if (sl?.warp && t >= sl.t0 && t < sl.t0 + sl.dur) alpha *= Math.abs(1 - 2 * (t - sl.t0) / sl.dur);
       if (sl?.via && sl.hop && t >= sl.t0 && t < sl.t0 + sl.dur) {
         const total = pathLenPx(sl.fx, sl.fy, sl.tx, sl.ty, sl.via);
         const first = Math.hypot(sl.via[0] - sl.fx, sl.via[1] - sl.fy) / total;
@@ -1645,7 +1910,7 @@ export class BattleView {
     if (sunHov) {
       ctx.save();
       for (let y = 0; y < BOARD_N; y++) for (let x = 0; x < BOARD_N; x++) {
-        if (!onSunLine(sunHov.x, sunHov.y, x, y)) continue;
+        if (!onSunLine(sunHov.x, sunHov.y, x, y) || x < b.bounds.x0 || x > b.bounds.x1 || y < b.bounds.y0 || y > b.bounds.y1) continue;
         const [qx, qy] = cellCenter(x, y);
         const a = b.at(x, y);
         const lit = a && a.team === sunHov.team && isCounted(a);

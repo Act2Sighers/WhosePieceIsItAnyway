@@ -2,10 +2,11 @@
 // 取りうる行動をすべて列挙し、「得られるもの − 危険」を点数化して最も高い行動を選ぶ。
 import { BOARD_SIZE, PIECES, ROYAL_VALUE, STIFF_PER_SQUARE, WAIT_FACTOR, type PieceDef } from './pieces';
 import {
-  KNIGHT_JUMPS, ORTHO4, aimLightning, attackMultiplier, canAct, canBeHealed, cannonTargets, blazeCells, chattyFactor, dashPath, defOf, evokeTargets, foesOn, lightningCells, strikeLine, waveDamage, waveStreams, forwardSign, galeCells, galeDamage, generateActions, hailCells, hasAdjacentMove, inBounds,
+  KNIGHT_JUMPS, ORTHO4, aimLightning, blessCells, cutCells, gatePath, attackMultiplier, canAct, canBeHealed, cannonTargets, blazeCells, chattyFactor, dashPath, defOf, evokeTargets, foesOn, lightningCells, strikeLine, waveDamage, waveStreams, forwardSign, galeCells, galeDamage, generateActions, hailCells, hasAdjacentMove, inBounds,
   isCounted, isTargetable, onSunLine, royalTrait, slideDamage, slideLine, toWorld, type BoardLike,
 } from './rules';
-import { RICH, SPELLS, devotionTarget, inPromotionZone, promotionGain, promotionOf } from './abilities';
+import { boardHeight, boardWidth, farColumn } from './bounds';
+import { PAWN_CLASS, RICH, SPELLS, devotionTarget, inPromotionZone, promotionGain, promotionOf } from './abilities';
 import type { Rng } from './rng';
 import type { Action, RuleSet, Team, Tile, Unit } from './types';
 
@@ -22,6 +23,8 @@ export interface AiContext extends BoardLike {
   morningOwner(team: Team): Unit | null;
   sanctuaryAt(team: Team, x: number, y: number): boolean;
   sanctuaryFresh(u: Unit): boolean;
+  /** 「星喰い」点滅中のマス */
+  readonly pendingCut: { cells: [number, number][] } | null;
 }
 
 export const AI = {
@@ -92,6 +95,8 @@ export const AI = {
   rulumSave: 1.6,
   /** 「劫火」残火を1マス作ることの価値 */
   emberCell: 1.5,
+  /** 「祝宴」花畑を1マス咲かせることの価値（前回の花畑が消える分は差し引く） */
+  flowerCell: 1.2,
   /** 行動選択のゆらぎ */
   noise: 1.5,
   /** この時間を過ぎると徐々に攻撃的になる */
@@ -153,8 +158,9 @@ export function isForwardOnly(def: PieceDef): boolean {
 
 /** (x,y) から、盤内に1つでも移動先（占有は無視）があるか */
 function hasAnyMoveFrom(def: PieceDef, team: Unit['team'], x: number, y: number, rich = false): boolean {
+  if (def.warp) return true;
   // 隣接マスへ動けない駒は、最奥の1列手前から最奥へ1マス進める（リッチルール）
-  if (rich && def.steps.length > 0 && !hasAdjacentMove(def) && x + forwardSign(team) === (team === 0 ? BOARD_SIZE - 1 : 0)) return true;
+  if (rich && def.steps.length > 0 && !hasAdjacentMove(def) && x + forwardSign(team) === farColumn(team)) return true;
   return def.steps.concat(def.slides).some((v) => {
     const [dx, dy] = toWorld(v, team);
     return inBounds(x + dx, y + dy);
@@ -268,10 +274,15 @@ function threatMap(ctx: AiContext, mover: Unit): Float32Array {
     if (!q.channel || !q.alive || q === mover) continue;
     for (const [x, y] of lightningCells(q.x, q.y, q.channel.dir, RICH.unleashWidth)) map[idx(x, y)] += RICH.unleashDamage;
   }
-  // 「劫火」敵の残火（入るたびに傷つくので、今いるマスは除く）
+  // 「劫火」敵の残火・「祝宴」敵の花畑（入ると傷つくので、今いるマスは除く）
   for (const f of ctx.tiles) {
-    if (f.kind !== 'ember' || f.team === mover.team || (f.x === mover.x && f.y === mover.y)) continue;
-    map[idx(f.x, f.y)] += RICH.emberDamage;
+    if (f.kind === 'vein' || f.team === mover.team || (f.x === mover.x && f.y === mover.y)) continue;
+    map[idx(f.x, f.y)] += f.kind === 'ember' ? RICH.emberDamage : RICH.flowerDamage;
+  }
+  // 「星喰い」点滅中のマス（消えると、ポーン格などは倒れ、それ以外はダメージを受ける。王位を持っていれば移されるだけ）
+  if (ctx.pendingCut && !mover.isKing) {
+    const d = vanishes(mover) ? mover.hp + 1 : RICH.cutDamage;
+    for (const [x, y] of ctx.pendingCut.cells) map[idx(x, y)] += d;
   }
   // 【夜の足音】夜の暗闇（入ったときだけ傷つくので、今いるマスは除く）
   const night = ctx.rule === 'rich' ? ctx.nightOwner(mover.team) : null;
@@ -281,6 +292,27 @@ function threatMap(ctx: AiContext, mover: Unit): Float32Array {
     for (const i of ctx.darkCells(night.team)) if (i !== here) map[i] += d;
   }
   return map;
+}
+
+/** 「星喰い」で消えるマスにいたら倒れた扱いで消える駒か */
+function vanishes(t: Unit): boolean {
+  return !t.isKing && t.bombAt === undefined && (PAWN_CLASS.includes(t.kind) || t.kind === 'CV' || t.kind === 'FR');
+}
+
+/** 「星喰い」axis を選んだときの価値（巻き込む敵への価値 − 巻き込む味方の損失） */
+function worldCutValue(ctx: AiContext, u: Unit, axis: 'v' | 'h'): number {
+  let v = 0;
+  for (const [x, y] of cutCells(axis)) {
+    const o = ctx.at(x, y);
+    if (!o || o.isKing) continue;
+    const foe = o.team !== u.team;
+    let gain: number;
+    if (vanishes(o)) gain = o.kind === 'CV' ? RICH.cultivateValue : o.kind === 'FR' ? 2 : foe ? attackValue(o.hp + 1, o) : unitValue(o) * (1 + AI.killBonus);
+    else if (!isTargetable(o)) gain = 0;
+    else gain = foe ? attackValue(RICH.cutDamage, o) : (Math.min(RICH.cutDamage, o.hp) / o.maxHp) * unitValue(o) + (RICH.cutDamage >= o.hp ? unitValue(o) * AI.killBonus : 0);
+    v += foe ? gain : -gain;
+  }
+  return v;
 }
 
 /** cells にいる、u が攻撃できる敵（skip は除く）。【跳弾】【鎌鼬】【氷雨】の見積もり用 */
@@ -432,6 +464,10 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
     ? healValue(u, u.maxHp * RICH.sanctuaryHeal) : 0;
   const sanctuaryBonus = (x: number, y: number) =>
     sanctuaryGain && (x !== u.x || y !== u.y) && ctx.sanctuaryAt(u.team, x, y) ? sanctuaryGain * AI.sanctuary : 0;
+  // 「祝宴」傷ついた駒は味方の花畑を踏みに行く
+  const flowerGain = wounded && isCounted(u) ? healValue(u, RICH.flowerHeal) : 0;
+  const flowerBonus = (x: number, y: number) =>
+    flowerGain && (x !== u.x || y !== u.y) && ctx.tiles.some((f) => f.kind === 'flower' && f.team === u.team && f.x === x && f.y === y) ? flowerGain : 0;
   // 【陽光】傷ついた駒は陽光の届くマスを好み、そこで待機して回復する
   const suns = wounded ? ctx.units.filter((h) => h !== u && h.sunshine && h.team === u.team && isCounted(h)) : [];
   const sunLit = (x: number, y: number) => suns.some((h) => onSunLine(h.x, h.y, x, y));
@@ -452,7 +488,7 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
   // 【マキヅノ・インパクト】崩落1回の期待値（落石のマスはランダム）
   const bull = royalTrait(u).bullfight;
   const collapseValue = bull
-    ? enemies.reduce((acc, e) => acc + attackValue(RICH.rockDamage, e), 0) * RICH.rockCells / (N * N) : 0;
+    ? enemies.reduce((acc, e) => acc + attackValue(RICH.rockDamage, e), 0) * RICH.rockCells / (boardWidth() * boardHeight()) : 0;
   const gusty = !!royalTrait(u).gust;
 
   // 【献身】の対象
@@ -479,7 +515,7 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
     if (isKing) s += alliesAround(x, y) * AI.kingHuddle;
     // 【お喋り】味方に囲まれたマスに居座る
     if (u.chatty) s += (chattyFactor(ctx, u, x, y) - chattyNow) * AI.chattyValue;
-    s += sanctuaryBonus(x, y);
+    s += sanctuaryBonus(x, y) + flowerBonus(x, y);
     if (wounded && sunLit(x, y) !== sunNow) s += (sunNow ? -1 : 1) * missing * AI.sunshineLine;
     if (couriers.length && reachable(x, y) !== reachNow) s += (reachNow ? -1 : 1) * missing * AI.deliveryLine;
     const promotes = promotesBy(x, y);
@@ -507,7 +543,7 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
       if (sunNow) s += healValue(u, u.maxHp * RICH.sunshineRate * def.interval * WAIT_FACTOR) * AI.sunshineWait;
       if (u.channel) s += lightningValue(ctx, u, u.x, u.y) * AI.unleashAim;
     } else if (a.kind === 'move') {
-      s = positional(a.x, a.y, a.slide ? STIFF_PER_SQUARE * a.dist : 0);
+      s = positional(a.x, a.y, a.warp ? def.interval * (RICH.warpFactor - 1) : a.slide || a.path ? STIFF_PER_SQUARE * a.dist : 0);
       // 【無縫の稲妻】溜め始めの間は、稲妻をよく当てられる位置へ動く
       if (u.channel) s += lightningValue(ctx, u, a.x, a.y) * AI.unleashAim;
       // 【クリスタル・ハイファイブ】中継点の敵へダメージ／味方を回復
@@ -560,9 +596,38 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
         // 支払う法力のコスト（大技を修得していれば、小技に使うのは控えめに）
         const saving = !sp.big && u.spells!.some((x) => SPELLS[x].big);
         const spend = sp.cost * AI.rulumPerR * (saving ? AI.rulumSave : 1);
-        const stiff = (sp.big ? RICH.bigSpellStiff : 0) + (a.spell === 'slash' ? STIFF_PER_SQUARE * RICH.slashDist : a.spell === 'strike' ? STIFF_PER_SQUARE * RICH.strikeDist : 0);
+        const gate = a.spell === 'gate' ? gatePath(ctx, u, a.dir!) : null;
+        const dash = a.spell === 'slash' ? RICH.slashDist : a.spell === 'strike' ? RICH.strikeDist : gate ? Math.min(gate.cells.length, RICH.gateStiffCap) : 0;
+        const stiff = (sp.big ? RICH.bigSpellStiff : 0) + STIFF_PER_SQUARE * dash;
         let hit = 0;
-        if (a.spell === 'slash' || a.spell === 'strike') {
+        const stay = (v: number) => v * aggression - spend - stiff * AI.stiffCost
+          - dangerCost(hereThreat * (1 + stiff * 0.5), body, selfValue, risk) + (isKing ? alliesAround(u.x, u.y) * AI.kingHuddle : 0) + 2;
+        if (gate) {
+          // 神眼：移動手段としても使う
+          if (gate.target) hit += attackValue(RICH.gateDamage, gate.target);
+          s = (gate.x !== u.x || gate.y !== u.y ? positional(gate.x, gate.y, stiff) : -dangerCost(hereThreat * (1 + stiff * 0.5), body, selfValue, risk) - stiff * AI.stiffCost)
+            + hit * aggression - spend + 2;
+        } else if (a.spell === 'bless') {
+          // 祝福：回復できる味方がいなければ使わない
+          for (const c of blessCells(u.x, u.y)) {
+            const t = ctx.at(c.x, c.y);
+            if (t && t.team === u.team && canBeHealed(t)) hit += healValue(t, c.d <= 1 ? RICH.blessLarge : RICH.blessMedium);
+          }
+          if (hit <= 0) continue;
+          s = stay(hit / aggression);
+        } else if (a.spell === 'bloom') {
+          // 祝宴：新しく咲く花畑から、消える前回の花畑を差し引く
+          const old = ctx.tiles.filter((f) => f.kind === 'flower' && f.src === u).length;
+          const n = Math.max(0, RICH.bloomCount - (u.bloomSpent ?? 0));
+          hit = (n - old * 0.9) * AI.flowerCell;
+          if (hit <= 0) continue;
+          s = stay(hit / aggression);
+        } else if (a.spell === 'worldCut') {
+          // 星喰い：巻き込む敵の方が多いときだけ使う
+          hit = worldCutValue(ctx, u, a.axis!);
+          if (hit <= 0) continue;
+          s = stay(hit);
+        } else if (a.spell === 'slash' || a.spell === 'strike') {
           const n = a.spell === 'slash' ? RICH.slashDist : RICH.strikeDist;
           const cells = a.spell === 'slash' ? dashPath(u.x, u.y, a.dir!, n) : strikeLine(u.x, u.y, a.dir!, n);
           const d = a.spell === 'slash' ? RICH.slashDamage : RICH.strikeDamage;

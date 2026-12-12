@@ -1,11 +1,15 @@
 import { BOARD_SIZE, PIECES, pieceDef, slideMultiplier, type PieceDef, type Vec } from './pieces';
+import { bounds, farColumn, inBounds } from './bounds';
+export { inBounds } from './bounds';
 import { PAWN_CLASS, RICH, SPELLS, type SpellId } from './abilities';
-import type { Action, Team, Unit, Via } from './types';
+import type { Action, CutAxis, Team, Unit, Via } from './types';
 
 export interface BoardLike {
   at(x: number, y: number): Unit | null;
   readonly units: readonly Unit[];
   readonly time: number;
+  /** 「星喰い」u が axis を選んで使えるか（回数・点滅中の星喰いの有無） */
+  canCut?(u: Unit, axis: CutAxis): boolean;
 }
 
 /** 「喚起」の対象：自身を除く味方のポーン格と、敵のポーン格（どちらも王位を持っている駒は除く） */
@@ -55,8 +59,113 @@ export function spellActions(board: BoardLike, u: Unit, sp: SpellId): Action[] {
     case 'tide':
       for (const d of ORTHO4) out.push({ kind: 'spell', spell: sp, dir: [d[0], d[1]] });
       break;
+    case 'bless':
+    case 'bloom':
+      out.push({ kind: 'spell', spell: sp });
+      break;
+    case 'gate':
+      for (const d of DIRS8) {
+        const g = gatePath(board, u, d);
+        if (g) out.push({ kind: 'spell', spell: sp, dir: [d[0], d[1]], x: g.x, y: g.y });
+      }
+      break;
+    case 'worldCut':
+      for (const axis of ['v', 'h'] as const) if (board.canCut?.(u, axis)) out.push({ kind: 'spell', spell: sp, axis });
+      break;
   }
   return out;
+}
+
+/** 「祝福」の範囲：自身からの最短距離（前後左右で数える）が 2 以内のマスと、その距離 */
+export function blessCells(x: number, y: number): { x: number; y: number; d: number }[] {
+  const out: { x: number; y: number; d: number }[] = [];
+  for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+    const d = Math.abs(dx) + Math.abs(dy);
+    if (d <= 2 && inBounds(x + dx, y + dy)) out.push({ x: x + dx, y: y + dy, d });
+  }
+  return out;
+}
+
+/** 「神眼」の移動：通ったマス（終点を含む）・終点・瞬間移動・攻撃する敵 */
+export interface GatePath {
+  cells: [number, number][];
+  x: number;
+  y: number;
+  wrap?: [[number, number], [number, number]];
+  target?: Unit;
+}
+
+/**
+ * 「神眼」u が dir へ使ったときの移動。進めるだけ進み、盤の端に着いたら反対側の端へ1回だけ瞬間移動して、
+ * もう一度進めるだけ進む（自身が元いたマスは通れる）。止まったマスの進む向きの隣が敵なら攻撃する。
+ * 瞬間移動先に駒がいれば端で止まり、それが敵なら攻撃する。瞬間移動の後に端で止まったら攻撃しない。
+ * 動けず攻撃もできない（元のマスに戻るだけを含む）なら null
+ */
+export function gatePath(board: BoardLike, u: Unit, dir: readonly [number, number]): GatePath | null {
+  const b = bounds();
+  const [dx, dy] = dir;
+  const occ = (x: number, y: number) => {
+    const o = board.at(x, y);
+    return o && o !== u ? o : null;
+  };
+  const foe = (o: Unit) => (o.team !== u.team && isTargetable(o) ? o : undefined);
+  const g: GatePath = { cells: [], x: u.x, y: u.y };
+  for (let n = 0; n < 4 * BOARD_SIZE; n++) {
+    const nx = g.x + dx, ny = g.y + dy;
+    if (inBounds(nx, ny)) {
+      const o = occ(nx, ny);
+      if (o) { g.target = foe(o); break; }
+      g.x = nx; g.y = ny;
+      g.cells.push([nx, ny]);
+      continue;
+    }
+    if (g.wrap) break;
+    const wx = nx < b.x0 ? b.x1 : nx > b.x1 ? b.x0 : nx;
+    const wy = ny < b.y0 ? b.y1 : ny > b.y1 ? b.y0 : ny;
+    const o = occ(wx, wy);
+    if (o) { g.target = foe(o); break; }
+    g.wrap = [[g.x, g.y], [wx, wy]];
+    g.x = wx; g.y = wy;
+    g.cells.push([wx, wy]);
+  }
+  if (!g.target && (g.x === u.x && g.y === u.y)) return null;
+  return g;
+}
+
+/** 「星喰い」axis を選んだときに消えるマス（今の盤の上下の端の行、または左右の端の列） */
+export function cutCells(axis: CutAxis): [number, number][] {
+  const b = bounds();
+  const out: [number, number][] = [];
+  if (axis === 'v') {
+    for (let x = b.x0; x <= b.x1; x++) out.push([x, b.y0], [x, b.y1]);
+  } else {
+    for (let y = b.y0; y <= b.y1; y++) out.push([b.x0, y], [b.x1, y]);
+  }
+  return out;
+}
+
+/**
+ * ナーガの移動：8方向へ1マスずつ、1〜3回続けて動ける（同じ向きは1回まで）。経路は全て空きマス（自身の元いたマスは通れる）。
+ * 終点ごとに最も短い経路を1つ返す（終点を含む。元のマスに戻る経路は除く）
+ */
+export function serpentPaths(board: BoardLike, u: Unit, maxSteps = 3): [number, number][][] {
+  const best = new Map<number, [number, number][]>();
+  const free = (x: number, y: number) => inBounds(x, y) && (!board.at(x, y) || board.at(x, y) === u);
+  const walk = (x: number, y: number, used: number, path: [number, number][]) => {
+    if (path.length && (x !== u.x || y !== u.y)) {
+      const k = y * BOARD_SIZE + x;
+      const old = best.get(k);
+      if (!old || old.length > path.length) best.set(k, path);
+    }
+    if (path.length >= maxSteps) return;
+    for (let i = 0; i < DIRS8.length; i++) {
+      if (used & (1 << i)) continue;
+      const nx = x + DIRS8[i][0], ny = y + DIRS8[i][1];
+      if (free(nx, ny)) walk(nx, ny, used | (1 << i), [...path, [nx, ny]]);
+    }
+  };
+  walk(u.x, u.y, 0, []);
+  return [...best.values()];
 }
 
 /** 「閃手」(x,y) から dir へ n マス進むときの途中のマス */
@@ -99,10 +208,10 @@ export function waveStreams(board: BoardLike, u: Unit, sp: 'torrent' | 'tide', d
     const px = Math.abs(dir[1]), py = Math.abs(dir[0]);
     gens.push([u.x + px, u.y + py], [u.x - px, u.y - py]);
   } else {
-    for (let i = 0; i < BOARD_SIZE; i++) {
-      if (dir[0] !== 0) gens.push([dir[0] > 0 ? 0 : BOARD_SIZE - 1, i]);
-      else gens.push([i, dir[1] > 0 ? 0 : BOARD_SIZE - 1]);
-    }
+    // 盤の今の端から（「星喰い」で縮んでいれば縮んだ盤の端）
+    const b = bounds();
+    if (dir[0] !== 0) for (let y = b.y0; y <= b.y1; y++) gens.push([dir[0] > 0 ? b.x0 : b.x1, y]);
+    else for (let x = b.x0; x <= b.x1; x++) gens.push([x, dir[1] > 0 ? b.y0 : b.y1]);
   }
   const reach = sp === 'tide' ? RICH.tideDamage.length : BOARD_SIZE;
   const out: Stream[] = [];
@@ -147,10 +256,6 @@ export function toWorld(v: Vec, team: Team): [number, number] {
   return [v[0] * forwardSign(team), v[1]];
 }
 
-export function inBounds(x: number, y: number): boolean {
-  return x >= 0 && y >= 0 && x < BOARD_SIZE && y < BOARD_SIZE;
-}
-
 export function defOf(u: Unit): PieceDef {
   return pieceDef(u.kind, !!u.rich);
 }
@@ -187,12 +292,6 @@ export function canAct(u: Unit): boolean {
   return u.alive && !PIECES[u.kind].immobile && u.bombAt === undefined;
 }
 
-/** 成り区域に入っているか */
-export function inPromoZone(def: PieceDef, team: Team, x: number): boolean {
-  if (!def.promoteTo || !def.promoZone) return false;
-  return team === 0 ? x >= BOARD_SIZE - def.promoZone : x <= def.promoZone - 1;
-}
-
 export function slideDamage(def: PieceDef, dist: number): number {
   return def.atk * slideMultiplier(dist);
 }
@@ -226,8 +325,9 @@ export function slideLine(x: number, y: number, dx: number, dy: number, wallKick
   for (;;) {
     if (!inBounds(x + dx, y + dy)) {
       if (!wallKick || bounce >= 0 || !cells.length) break;
-      const ndx = x + dx < 0 || x + dx >= BOARD_SIZE ? -dx : dx;
-      const ndy = y + dy < 0 || y + dy >= BOARD_SIZE ? -dy : dy;
+      const b = bounds();
+      const ndx = x + dx < b.x0 || x + dx > b.x1 ? -dx : dx;
+      const ndy = y + dy < b.y0 || y + dy > b.y1 ? -dy : dy;
       if (ndx === -dx && ndy === -dy) break;
       dx = ndx;
       dy = ndy;
@@ -309,11 +409,27 @@ function generateAll(board: BoardLike, u: Unit): Action[] {
     }
   }
 
+  // ナーガ：2〜3回続けて動く移動（1回だけの移動は上の1マス型に含まれる）
+  if (def.serpent) {
+    for (const path of serpentPaths(board, u)) {
+      if (path.length < 2) continue;
+      const [x, y] = path[path.length - 1];
+      out.push({ kind: 'move', x, y, dist: path.length, slide: false, path });
+    }
+  }
+  // デーヴァ：任意の空きマスへ瞬間移動
+  if (def.warp) {
+    const b = bounds();
+    for (let y = b.y0; y <= b.y1; y++) for (let x = b.x0; x <= b.x1; x++) {
+      if (!board.at(x, y)) out.push({ kind: 'move', x, y, dist: 0, slide: false, warp: true });
+    }
+  }
+
   // 隣接マスへの移動手段を持たない駒（桂馬・ナイト・アシュヴァ・ガジャなど）は、
   // 最奥の1列手前から、最奥へ真っ直ぐ1マスだけ進める（移動のみ。リッチルール）
   if (u.rich && def.steps.length > 0 && !hasAdjacentMove(def)) {
     const x = u.x + forwardSign(u.team);
-    if (x === (u.team === 0 ? BOARD_SIZE - 1 : 0) && !board.at(x, u.y)) out.push({ kind: 'move', x, y: u.y, dist: 0, slide: false });
+    if (x === farColumn(u.team) && !board.at(x, u.y)) out.push({ kind: 'move', x, y: u.y, dist: 0, slide: false });
   }
 
   // 【フルオート・タレット】
@@ -542,14 +658,32 @@ export function dayPhase(t: number): { phase: 'none' | 'night' | 'morning'; inde
 
 /** 盤の外周（角・辺）のマスか（【朝の眼差し】の聖域） */
 export function isEdgeCell(x: number, y: number): boolean {
-  return x === 0 || y === 0 || x === BOARD_SIZE - 1 || y === BOARD_SIZE - 1;
+  const b = bounds();
+  return inBounds(x, y) && (x === b.x0 || y === b.y0 || x === b.x1 || y === b.y1);
+}
+
+/** 【鬼神の一撃】盤の中心を通る2本の斜めの線のマス（盤の中だけ。9×9 なら2本の対角線） */
+export function onslaughtCells(): [number, number][] {
+  const b = bounds();
+  const [cx, cy] = boardCenter();
+  const out: [number, number][] = [];
+  for (let x = b.x0; x <= b.x1; x++) {
+    for (const y of [cy + (x - cx), cy - (x - cx)]) if (inBounds(x, y)) out.push([x, y]);
+  }
+  return out;
+}
+
+/** 盤の中心（範囲は対称にしか縮まないので常に同じ） */
+export function boardCenter(): [number, number] {
+  const b = bounds();
+  return [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
 }
 
 /** 【無縫の稲妻】(x,y) から dir の向きへ放つ稲妻の範囲（自身のマスは除く） */
 /** 【無縫の稲妻】向きの候補（盤面の中央側を先に並べる） */
 function centerwardDirs(x: number, y: number): [number, number][] {
-  const c = (BOARD_SIZE - 1) / 2;
-  const dx = c - x, dy = c - y;
+  const [cx, cy] = boardCenter();
+  const dx = cx - x, dy = cy - y;
   const all: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   const lead: [number, number][] = [];
   if (Math.abs(dx) >= Math.abs(dy) && dx !== 0) lead.push([Math.sign(dx), 0]);
@@ -581,10 +715,10 @@ export function aimLightning(
   }
   if (keep && best.some((d) => d[0] === keep[0] && d[1] === keep[1])) return keep;
   // 中央側の候補（order の先頭側）で同点のもの
-  const c = (BOARD_SIZE - 1) / 2;
-  const lead = best.filter((d) => (d[0] !== 0 && Math.sign(c - x) === d[0]) || (d[1] !== 0 && Math.sign(c - y) === d[1]));
+  const [cx, cy] = boardCenter();
+  const lead = best.filter((d) => (d[0] !== 0 && Math.sign(cx - x) === d[0]) || (d[1] !== 0 && Math.sign(cy - y) === d[1]));
   if (rng && lead.length > 1) return rng.pick(lead);
-  if (rng && !lead.length && x === c && y === c && best.length > 1) return rng.pick(best);
+  if (rng && !lead.length && x === cx && y === cy && best.length > 1) return rng.pick(best);
   return lead[0] ?? best[0];
 }
 

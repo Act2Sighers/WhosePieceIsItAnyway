@@ -16,8 +16,8 @@ export type PieceId =
   | 'WP' | 'WN' | 'WR' | 'WB' | 'WQ' | 'WK'
   // チャトランガ
   | 'CP' | 'CA' | 'CG' | 'CR' | 'CM' | 'CK'
-  // リッチルールの特殊な駒（カウレヤカ・シュリガーラ・バッルーカ・ラージャダーナ・聖骸・開拓地）
-  | 'KL' | 'SG' | 'BH' | 'RD' | 'HR' | 'CV'
+  // リッチルールの特殊な駒（カウレヤカ・シュリガーラ・バッルーカ・ラージャダーナ・ナーガ・デーヴァ・聖骸・開拓地）
+  | 'KL' | 'SG' | 'BH' | 'RD' | 'NA' | 'DV' | 'HR' | 'CV'
   // リッチルールの成り先（海霊・山霊）
   | 'HL' | 'HK'
   // リッチルールの王位覚醒で現れる駒（実り・鷹・燕）
@@ -64,6 +64,10 @@ export interface PieceDef {
   /** AIが用いる駒の価値 */
   value: number;
 
+  /** ナーガ：8方向へ1マスずつ、1回の移動で1〜3回続けて動ける（同じ向きは1回まで。経路は空きマスのみ） */
+  serpent?: boolean;
+  /** デーヴァ：盤上の任意の空きマスへ瞬間移動できる（移動のみ） */
+  warp?: boolean;
   /** 能力などで生まれる特殊な駒（パレットに出さない） */
   special?: boolean;
   /** 動かず攻撃もしない */
@@ -112,6 +116,9 @@ const S_KAULEYAKA = { hp: 110, atk: 15, stepAtk: 17, interval: 1.2, value: 40 };
 const S_SRGARA = { hp: 100, atk: 17, stepAtk: 18, interval: 1.1, value: 36 };
 const S_BHALLUKA = { hp: 150, atk: 20, stepAtk: 21, interval: 1.15, value: 38 };
 const S_RAJADHANA = { hp: 130, atk: 16, stepAtk: 16, interval: 1.3, value: 48 };
+/** ナーガ（蛇）・デーヴァ（神）：王駒のマントリ・ラージャだけがなるので、王位補正込みで調整する */
+const S_NAGA = { hp: 110, atk: 15, stepAtk: 16, interval: 1.1, value: 38 };
+const S_DEVA = { hp: 110, atk: 16, stepAtk: 17, interval: 1.2, value: 50 };
 /** 聖骸の HP は王位補正を足さずにこの値そのものになる */
 const S_REMAINS = { hp: 900, atk: 0, stepAtk: 0, interval: 1.0, value: 60 };
 /** 羽の民（鷹・燕）：最大HPはかなり低く、攻撃力は少し高い */
@@ -206,6 +213,10 @@ const list: PieceDef[] = [
   chaturanga('BH', 'バッルーカ', '熊', { steps: [...GAJA, ...DIAG], slides: none, extraAttacks: none, special: true }, S_BHALLUKA),
   // ラージャダーナ：8方向へ突進（クイーンと同じ）
   chaturanga('RD', 'ラージャダーナ', '城', { steps: none, slides: ALL8, extraAttacks: none, special: true }, S_RAJADHANA),
+  // ナーガ：8方向へ1マスずつ1〜3回続けて動く（同じ向きは1回まで）。攻撃は隣接8マス
+  chaturanga('NA', 'ナーガ', '蛇', { steps: ALL8, slides: none, extraAttacks: none, special: true, serpent: true }, S_NAGA),
+  // デーヴァ：任意の空きマスへ瞬間移動。攻撃は8方向の2マス先と桂馬跳びの位置
+  chaturanga('DV', 'デーヴァ', '神', { steps: none, slides: none, extraAttacks: [...GAJA, ...KNIGHT], special: true, warp: true }, S_DEVA),
   // 聖骸：白のポーン（王駒）が倒れると置き換わる。動かず攻撃もしないが、HPが膨大
   { id: 'HR', name: '聖骸', glyph: '骸', family: 'chess', color: 'white', steps: none, slides: none, extraAttacks: none,
     ...S_REMAINS, special: true, immobile: true },
