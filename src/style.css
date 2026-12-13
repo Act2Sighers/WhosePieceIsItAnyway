@@ -236,6 +236,7 @@ table.stats td { padding: 1px 0; }
 .ov-card:hover { background: #31353d; border-color: #5c6270; }
 .ov-head { display: flex; align-items: center; gap: 8px; font-size: 15px; }
 .ov-head canvas { width: 40px; height: 40px; }
+.ov-head .ov-standing { margin-left: auto; color: var(--muted, #9aa); font-size: 11px; font-weight: normal; white-space: nowrap; }
 .ov-card dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; margin: 0; font-size: 12px; }
 .ov-card dt { color: var(--accent); font-weight: bold; }
 .ov-card dd { margin: 0; }

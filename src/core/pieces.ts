@@ -236,7 +236,7 @@ const list: PieceDef[] = [
 
 export const PIECES: Record<PieceId, PieceDef> = Object.fromEntries(list.map((d) => [d.id, d])) as Record<PieceId, PieceDef>;
 
-/** 原作で王の役割を持つ駒（プリセットの王駒や旧保存データの移行に使う） */
+/** 原作で王の役割を持つ駒（プリセットの王駒や旧保存データの移行に使う。地位の「王格」と同じ顔ぶれ） */
 export const NATIVE_KING_IDS: PieceId[] = ['OU', 'BK', 'WK', 'CK'];
 
 // ---- 王位（王駒であること）による補正 ----
@@ -307,6 +307,31 @@ export const PALETTE_GROUPS: { label: string; ids: PieceId[] }[] = [
 ];
 
 export const PLACEABLE_IDS: PieceId[] = PALETTE_GROUPS.flatMap((g) => g.ids);
+
+// ---- 地位 ----
+/**
+ * 地位：駒種の格付けのタグ。実際の強さや貢献度とは別に、駒種ごとに決まっている。
+ * 能力の対象の区別（「喚起」はポーン格だけ、など）に使う。
+ * 編成で置ける26駒種だけが持ち、成り先・変身先・召喚物には無い（今の駒種で判定するので、成ると外れる）。
+ */
+export type Standing = 'royal' | 'vice' | 'middle' | 'pawn';
+export const STANDING_ORDER: Standing[] = ['royal', 'vice', 'middle', 'pawn'];
+export const STANDING_LABEL: Record<Standing, string> = { royal: '王格', vice: '副将格', middle: '中層格', pawn: 'ポーン格' };
+export const STANDING: Partial<Record<PieceId, Standing>> = {
+  OU: 'royal', BK: 'royal', WK: 'royal', CK: 'royal',
+  KI: 'vice', GI: 'vice', BQ: 'vice', WQ: 'vice', CM: 'vice',
+  KY: 'middle', KE: 'middle', HI: 'middle', KA: 'middle',
+  BN: 'middle', BR: 'middle', BB: 'middle', WN: 'middle', WR: 'middle', WB: 'middle',
+  CA: 'middle', CG: 'middle', CR: 'middle',
+  FU: 'pawn', BP: 'pawn', WP: 'pawn', CP: 'pawn',
+};
+export function standingOf(kind: PieceId): Standing | undefined {
+  return STANDING[kind];
+}
+/** その地位の駒種（パレットの並び順） */
+export function kindsOfStanding(st: Standing): PieceId[] {
+  return PLACEABLE_IDS.filter((k) => STANDING[k] === st);
+}
 
 // ---- ルール定数 ----
 export const BOARD_SIZE = 9;

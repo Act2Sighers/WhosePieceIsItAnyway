@@ -1,7 +1,7 @@
 // 図鑑の表示：駒種の説明カード（編成画面の「駒の情報」と共用）と、図鑑の重ね表示。
 import { RULUM_MAX, SPELLS } from '../core/abilities';
 import { CAT_LABEL, ENTRIES, SUMMARY, abilityTexts, findEntry, type AbilityText, type CodexCat, type Entry, type Ref } from '../core/codex';
-import { PALETTE_GROUPS, PIECES, ROYAL_HP_BONUS, pieceDef, slideMultiplier, type PieceId } from '../core/pieces';
+import { PALETTE_GROUPS, PIECES, ROYAL_HP_BONUS, STANDING_LABEL, pieceDef, slideMultiplier, standingOf, type PieceId } from '../core/pieces';
 import { SAGE_SKIN } from '../core/battle';
 import type { RuleSet } from '../core/types';
 import { drawPiece, setupCanvas } from './draw';
@@ -51,7 +51,9 @@ export function moveDiagram(kind: PieceId, size: number): HTMLCanvasElement {
 const FAMILY_LABEL: Record<string, string> = { shogi: '将棋', chess: 'チェス', chaturanga: 'チャトランガ' };
 function familyLabel(kind: PieceId): string {
   const d = PIECES[kind];
-  return d.family === 'chess' ? `チェス（${d.color === 'black' ? '黒' : '白'}）` : FAMILY_LABEL[d.family];
+  const fam = d.family === 'chess' ? `チェス（${d.color === 'black' ? '黒' : '白'}）` : FAMILY_LABEL[d.family];
+  const st = standingOf(kind);
+  return st ? `${fam}・${STANDING_LABEL[st]}` : fam;
 }
 
 /** HP・攻撃力・行動間隔の表 */
@@ -255,7 +257,9 @@ export class CodexView {
           const b = el('button', 'ov-card');
           b.type = 'button';
           const h = el('div', 'ov-head');
+          const st = standingOf(k);
           h.append(pieceIcon(k, 40), el('b', undefined, esc(PIECES[k].name)));
+          if (st) h.append(el('small', 'ov-standing', STANDING_LABEL[st]));
           b.append(h, el('dl', undefined,
             `<dt>特徴</dt><dd>${esc(s.role)}</dd><dt>成り</dt><dd>${esc(s.promo)}</dd><dt>王位</dt><dd>${esc(s.royal)}</dd>`));
           b.addEventListener('click', () => { this.kind = k; this.show('kind'); });

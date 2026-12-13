@@ -7,7 +7,7 @@
 //
 // スタンダードルールでは従来の成り（最奥1列で promoteTo へ）だけが働き、王位覚醒は無い。
 // リッチルールで内容が決まっていない駒種は、従来の成りを「通常の成り」として使う。
-import { PIECES, pieceDef, type PieceId } from './pieces';
+import { PIECES, kindsOfStanding, pieceDef, type PieceId } from './pieces';
 import { bounds, boardWidth, farColumn, homeColumn } from './bounds';
 import type { RuleSet, Team, Technique, Unit } from './types';
 
@@ -276,8 +276,8 @@ export function rulumMax(u: Unit): number {
   return RICH_PROMOTIONS[o]?.spell || aw?.spell || aw?.bigSpell ? m : 0;
 }
 
-/** ポーン格（【灯の導き】の判定から外す） */
-export const PAWN_CLASS: PieceId[] = ['FU', 'BP', 'WP', 'CP'];
+/** 地位がポーン格の駒種（【灯の導き】の判定から外す、「喚起」の対象など） */
+export const PAWN_CLASS: PieceId[] = kindsOfStanding('pawn');
 /** 倒れたときに発動する能力を持つ駒種（【調略】の対象にできない） */
 export const DEATH_ABILITY_KINDS: PieceId[] = ['FU', 'BP', 'WP'];
 

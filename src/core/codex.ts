@@ -7,7 +7,7 @@
 //               それぞれ独立した項目として書き、参照（Ref）でつなぐ。
 // 数値は RICH などから埋め込むので、調整すると説明も自動で変わる。
 import { PAWN_CLASS, RICH, RULUM_MAX, SPELLS, awakeningOf, promotionOf, type SpellId } from './abilities';
-import { PIECES, PLACEABLE_IDS, ROYAL_HP_BONUS, type PieceId } from './pieces';
+import { PIECES, PLACEABLE_IDS, ROYAL_HP_BONUS, STANDING_LABEL, STANDING_ORDER, kindsOfStanding, type PieceId } from './pieces';
 import type { Technique } from './types';
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
@@ -483,7 +483,16 @@ const rulumList = (Object.entries(RULUM_MAX) as [PieceId, number][]).filter(([k]
 const terms: Entry[] = [
   { id: 'royal', name: '王駒・王位', text: [`各チームに1体ずつの、倒されると負けになる駒。王駒であることは駒種とは別の「王位」として扱い、王位を持つ駒は最大HPに +${ROYAL_HP_BONUS} の補正を受ける。成っても王位は引き継ぐ。`, '王駒以外の駒が全て倒れても負けになる。', 'リッチルールでは、どの駒種でも王駒にでき、王位を持つと駒種ごとの「王位覚醒」が働く。'] },
   { id: 'count', name: '駒の数', text: ['勝敗や【月光】【鬼神の一撃】【無縫の稲妻】などで数える駒の数。開拓地・実り・タレット・爆発待ちの駒は数えない。'] },
-  { id: 'pawn', name: 'ポーン格', text: [`${PAWN_CLASS.map(P).join('・')}のこと。【灯の導き】の判定、「喚起」の対象、「星喰い」で消える駒などで区別される。`] },
+  {
+    id: 'standing', name: '地位',
+    text: [
+      '駒種ごとに決まっている格付けのタグ。実際の強さや活躍とは必ずしも一致しない。',
+      ...STANDING_ORDER.map((st) => `${STANDING_LABEL[st]}：${kindsOfStanding(st).map(P).join('・')}`),
+      '成り先・変身先・召喚物は地位を持たない（成ると元の地位から外れる）。',
+    ],
+    refs: r('term', 'pawn'),
+  },
+  { id: 'pawn', name: 'ポーン格', text: [`地位の1つ。${PAWN_CLASS.map(P).join('・')}のこと。【灯の導き】の判定、「喚起」の対象、「星喰い」で消える駒などで区別される。`], refs: r('term', 'standing') },
   { id: 'rulum', name: '法力・法術', text: [`チャトランガの駒（と変身先）が持つ力。移動・攻撃するたびに1得る（法術を使った行動では得ない）。上限は駒ごとに決まっている（${rulumList}）。`, '法術は法力を払って使う特殊な行動。決まった法力を払う「小技」（成りで修得）と、上限まで溜まった法力を全て払う「大技」（王位覚醒で修得）がある。', '使った後は通常の行動間隔だけ待つ。移動を伴う法術は突進と同じく移動したマス数ぶんの硬直があり、大技はさらに1秒の硬直が加わる。'] },
   { id: 'armor', name: '装甲', from: '銀将の王位覚醒（【鏡の使命】）', text: [`攻撃を受けると1枚使い、ダメージを最大 ${RICH.armorBlock} 軽減する。${RICH.armorDuration} 秒で消える。`] },
   { id: 'cogs', name: '歯車・主人', from: '黒のクイーンの成り（【手管】）', text: ['黒のクイーン（主人）と、選ばれた味方（歯車）の関係。主人と歯車は紫の線で結ばれる。歯車が倒れる・寝返るなどすると関係は切れる。'] },
