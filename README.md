@@ -42,11 +42,28 @@ npm run dev
 
 ## 駒の画像
 
-- `graphics/piece(unique)/`：キャラクター版（将棋8種・チェス12種・チャトランガ6種）。既定の表示スタイル。
-  - 将棋は `shogi_<読み>-Chan`（例：歩兵＝Hohei、飛車＝Hisha）、チェスは黒＝Chrono・白＝Syrono（例：`chess_ChronoRook-Chan`＝黒のルーク）。
-- `graphics/piece(typical)/`：原作準拠のドット絵。成り用は `(prom)` 付き。
-- `graphics/piece(rich rule)/`：リッチルールの能力用（【憧れ】の歩兵ちゃん4種、聖骸、開拓地、カウレヤカ、爆発待ち）。シュリガーラ・バッルーカ・ラージャダーナ・ナーガ・デーヴァは `chaturanga_Ashva-Chan_Srgara.png`・`chaturanga_Gaja-Chan_Bhalluka.png`・`chaturanga_Ratha-Chan_Rajadhana.png`・`chaturanga_Mantri-Chan_Naga.png`・`chaturanga_Raja-Chan_Deva.png` を置けば使う（無いあいだは元の駒の画像に駒名の札を添える）。
-- `graphics/gameTitle.png`：タイトルロゴ。
+上の段が表示スタイル（typical／unique）、下の段が用途。どのルールでどの画像を使うかはコード（`src/ui/sprites.ts`・`src/core/battle.ts`）が決めるので、ルールではフォルダを分けない。
+
+```
+graphics/
+  ui/                 タイトルロゴ（gameTitle.png）など、駒以外
+  typical/            原作準拠のドット絵
+    pieces/           編成で置ける26駒種
+    forms/            成り・変身・状態変化（成り駒、ポーン・パダーティの成り先の (prom) 版など）
+    summons/          召喚・設置されるもの（実り・タレット・鷹・燕）
+  unique/             キャラクター画像（既定の表示スタイル）
+    pieces/           編成で置ける26駒種
+    forms/            成り・変身・状態変化（【憧れ】の歩兵ちゃん4種、聖骸、開拓地、カウレヤカ、爆発待ちなど）
+    summons/          召喚・設置されるもの
+    motions/          成り・王位覚醒・技・法術を使うときのモーション差分（予定）
+```
+
+- 読み込みでは表示スタイルとファイル名だけを見る。用途のフォルダ（pieces／forms／…）は管理のためのもので、別の用途のフォルダへ移しても表示は変わらない。同じ表示スタイルの中でファイル名が重なると警告を出す。
+- ファイル名は `流派_駒名[_状態]`。
+  - unique の将棋は `shogi_<読み>-Chan`（例：歩兵＝Hohei、飛車＝Hisha）、チェスは黒＝Chrono・白＝Syrono（例：`chess_ChronoRook-Chan`＝黒のルーク）。
+  - typical の成り先の (prom) 版は、ポーン・パダーティから成った駒の画像（例：`chess_BlackQueen(prom)`）。
+  - typical で `shogi_` から始まる画像は、進む向きに合わせて回転して描く。
+- unique のシュリガーラ・バッルーカ・ラージャダーナ・ナーガ・デーヴァは `chaturanga_Ashva-Chan_Srgara.png`・`chaturanga_Gaja-Chan_Bhalluka.png`・`chaturanga_Ratha-Chan_Rajadhana.png`・`chaturanga_Mantri-Chan_Naga.png`・`chaturanga_Raja-Chan_Deva.png` を置けば使う（無いあいだは元の駒の画像に駒名の札を添える）。それ以外の新しい画像は、`src/ui/sprites.ts` などの対応表への登録が必要。
 - 画像が無いときの代用：
   1. unique 表示でキャラクター画像が無い駒は typical の画像を使う。
   2. unique 表示で成った駒は、画像は元のキャラクターのまま、成り先の名前（「と金」「ルーク」など）を添える。
@@ -147,7 +164,7 @@ npm run dev
   - 王駒としての勝率：両陣営を同じランダムな軍勢（左右対称）にして、王駒だけを違えた対戦での勝率。目標 35〜65%。
   - 駒としての勝率：同じ軍勢のうち王駒以外の3マスを、片方はその駒、もう片方はランダムな他の駒にした対戦での勝率。目標 30〜70%（前にしか進めない駒（歩兵・香車・桂馬・ポーン・パダーティ）は 15〜45%）。
   - 流派プリセット同士（本来の王駒）の総当たりでの各流派の平均勝率。目標 40〜60%。
-- 能力で見た目が変わるときの画像は `graphics/piece(rich rule)/`（unique 表示のみ）。
+- 能力で見た目が変わるときの画像は `graphics/unique/forms/` など（「駒の画像」の節を参照）。
 
 ## 駒種の強さTier表（v0.29時点・リッチルール）
 
@@ -189,7 +206,7 @@ src/core/codex.ts       表示用の説明文（早見表・成り／王位覚�
 src/ui/codexView.ts     駒の情報カード・駒図鑑の描画
 src/ui/roster.ts        戦闘中の駒一覧（生存・設置物・倒れた駒）
 src/ui/sprites.ts       graphics/ の画像の読み込み・表示スタイル・代用画像の決定（ビルド時に data: URI として埋め込み）
-graphics/               駒の画像（piece(unique)／piece(typical)）とタイトルロゴ
+graphics/               画像素材（ui／typical／unique。「駒の画像」の節を参照）
 src/main.ts             画面の組み立て・メインループ
 scripts/batch.ts        自動対戦による集計スクリプト
 ```

@@ -63,7 +63,7 @@ export interface Unit {
   awakenReadyAt?: number;
   /** 攻撃・移動を行った回数（【開発】【発見】） */
   deeds?: number;
-  /** 見た目の差し替え（piece(rich rule) の画像名）。label なら駒種名を添える */
+  /** 見た目の差し替え（graphics/unique/ の画像のファイル名）。label なら駒種名を添える */
   skin?: { image: string; label: boolean };
   /** インナー・ボムの爆発待ち：この時刻に爆発して消える */
   bombAt?: number;

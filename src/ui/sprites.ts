@@ -1,10 +1,13 @@
 // graphics/ フォルダの画像素材の読み込みと、駒ごとに使う画像の決定。
 //
-// 駒の表示スタイルは2種類：
-//   unique  … piece(unique) のキャラクター画像（既定）
-//   typical … piece(typical) の原作準拠のドット絵
-// piece(rich rule) はリッチルールの能力で見た目が変わったときの画像（unique 表示でだけ使う）。
-// 画像が無いときの代用の順番は resolveSprite() を参照。
+// フォルダの構成（上の段が表示スタイル、下の段は用途）：
+//   graphics/ui/        タイトルロゴなど、駒以外
+//   graphics/typical/   原作準拠のドット絵
+//   graphics/unique/    キャラクター画像（既定の表示スタイル）
+//     pieces/  編成で置ける駒種／forms/ 成り・変身・状態変化／summons/ 召喚・設置／motions/ モーション差分
+// 読み込みでは表示スタイルとファイル名だけを見て、用途のフォルダは区別しない
+// （用途のフォルダは管理のためのもの。同じ表示スタイルの中でファイル名が重ならなければよい）。
+// どのルールでどの画像を使うかはコード側で決める。画像が無いときの代用の順番は resolveSprite() を参照。
 import { PIECES, type PieceId } from '../core/pieces';
 
 export type PieceStyle = 'unique' | 'typical';
@@ -36,14 +39,17 @@ for (const [c, chara] of [['Black', 'Chrono'], ['White', 'Syrono']]) {
 }
 
 const urls = import.meta.glob('../../graphics/**/*.png', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
-/** 'typical/名前' 'unique/名前' 'rich/名前' 'gameTitle' → URL */
+/** 'typical/ファイル名' 'unique/ファイル名' 'ui/ファイル名' → URL（拡張子なし。用途のフォルダは省く） */
 const byKey = new Map<string, string>();
 for (const [path, url] of Object.entries(urls)) {
-  const m = path.match(/graphics\/(?:piece\((typical|unique|rich rule)\)\/)?([^/]+)\.png$/);
-  if (m) byKey.set(m[1] ? `${m[1] === 'rich rule' ? 'rich' : m[1]}/${m[2]}` : m[2], url);
+  const m = path.match(/graphics\/(typical|unique|ui)\/(?:.*\/)?([^/]+)\.png$/);
+  if (!m) continue;
+  const key = `${m[1]}/${m[2]}`;
+  if (byKey.has(key)) console.warn(`graphics: ${key} が複数あります（${path}）`);
+  byKey.set(key, url);
 }
 
-export const TITLE_URL = byKey.get('gameTitle');
+export const TITLE_URL = byKey.get('ui/gameTitle');
 
 /** 描画に使う画像 */
 export interface Sprite {
@@ -85,7 +91,7 @@ function shrink(img: HTMLImageElement, px: number): HTMLCanvasElement {
 /** 全画像を読み込む（読めなかった画像は無いものとして代用処理に回す） */
 export async function loadSprites(): Promise<void> {
   await Promise.all([...byKey.entries()].map(([key, url]) => new Promise<void>((resolve) => {
-    if (key === 'gameTitle') return resolve();
+    if (key.startsWith('ui/')) return resolve();
     const img = new Image();
     img.onload = () => {
       const unique = !key.startsWith('typical/');
@@ -177,7 +183,7 @@ export function resolveSprite(
 ): Resolved {
   if (style === 'unique' && skin) {
     // 能力で見た目が変わった駒（【憧れ】の歩兵ちゃん、聖骸、開拓地、カウレヤカ、爆発待ち）
-    const r = sprites.get(`rich/${skin.image}`);
+    const r = sprites.get(`unique/${skin.image}`);
     // 【憧れ】ではチェスの駒にもなるので、黒・白を省かない名前を添える
     if (r) return { sprite: r, label: skin.label ? PIECES[kind].name : undefined };
   }
