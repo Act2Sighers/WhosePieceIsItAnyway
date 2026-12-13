@@ -76,6 +76,8 @@ export interface PieceDrawOpts {
   tint?: { color: string; alpha: number };
   /** 成り先の名前札を付けない（小さなアイコン用） */
   noLabel?: boolean;
+  /** 番号付きの別パターンの絵から1つ選ぶための値（戦闘中の駒は uid） */
+  variant?: number;
 }
 
 /** 作り置きした駒の絵（古いものから捨てる） */
@@ -132,7 +134,7 @@ export function drawPiece(
   cx: number, cy: number, size: number, opts: PieceDrawOpts = {},
 ) {
   const original = opts.original ?? kind;
-  const { sprite: sp, label } = resolveSprite(kind, original, opts.promoted ?? kind !== original, opts.skin);
+  const { sprite: sp, label } = resolveSprite(kind, original, opts.promoted ?? kind !== original, opts.skin, opts.variant);
   if (!sp) {
     drawPiecePlaceholder(ctx, kind, team, cx, cy, size);
     return;

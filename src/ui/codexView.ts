@@ -27,7 +27,7 @@ export function pieceIcon(kind: PieceId, size: number, team: 0 | 1 = 0, opts: Pa
 
 /** 成り先・変身先の駒の見た目（unique 表示では元の駒のキャラクターで描く） */
 const FORM_LOOK: Partial<Record<PieceId, { original: PieceId; skin?: string }>> = {
-  HL: { original: 'KY' }, HK: { original: 'KE' }, RY: { original: 'HI' }, UM: { original: 'KA' },
+  SE: { original: 'KY' }, HS: { original: 'KE' }, RY: { original: 'HI' }, UM: { original: 'KA' },
   TO: { original: 'FU' }, NY: { original: 'KY' }, NK: { original: 'KE' }, NG: { original: 'GI' },
   KL: { original: 'CP', skin: 'chaturanga_Padati-Chan_Kauleyaka' }, CV: { original: 'CP', skin: 'chaturanga_Padati-Chan_Cultivate' },
   HR: { original: 'WP', skin: 'chess_SyronoPawn-Chan_HolyRemains' },

@@ -314,10 +314,10 @@ const RICH_PROMOTIONS: Partial<Record<PieceId, PromotionInfo>> = {
     id: 'promotion', name: '昇格', en: 'Promotion', trigger: 'lastColumn',
   },
   KY: {
-    id: 'mastery', name: '熟達', en: 'Mastery', trigger: 'lastColumn', to: ['HL'],
+    id: 'mastery', name: '熟達', en: 'Mastery', trigger: 'lastColumn', to: ['SE'],
   },
   KE: {
-    id: 'mastery', name: '熟達', en: 'Mastery', trigger: 'lastColumn', to: ['HK'],
+    id: 'mastery', name: '熟達', en: 'Mastery', trigger: 'lastColumn', to: ['HS'],
   },
   HI: {
     id: 'dragonize', name: '龍化', en: 'Dragonize', trigger: 'lastColumn', to: ['RY'],

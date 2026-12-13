@@ -9,7 +9,7 @@ import type { Team, Unit } from '../core/types';
 import { pieceIcon } from './codexView';
 import { hpColor } from './draw';
 
-const iconOpts = (u: Unit) => ({ original: u.stats.originalKind, promoted: u.stats.promotedAt !== null, skin: u.skin });
+const iconOpts = (u: Unit) => ({ original: u.stats.originalKind, promoted: u.stats.promotedAt !== null, skin: u.skin, variant: u.uid });
 
 export class RosterView {
   private sig = '';

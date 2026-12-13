@@ -1853,6 +1853,7 @@ export class BattleView {
           promoted: u.stats.promotedAt !== null,
           skin: u.skin,
           tint,
+          variant: u.uid,
         });
       }
       // 【スタミナ・デリバリー】行動ゲージが速く溜まっている間の印

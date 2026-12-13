@@ -18,8 +18,8 @@ export type PieceId =
   | 'CP' | 'CA' | 'CG' | 'CR' | 'CM' | 'CK'
   // リッチルールの特殊な駒（カウレヤカ・シュリガーラ・バッルーカ・ラージャダーナ・ナーガ・デーヴァ・聖骸・開拓地）
   | 'KL' | 'SG' | 'BH' | 'RD' | 'NA' | 'DV' | 'HR' | 'CV'
-  // リッチルールの成り先（海霊・山霊）
-  | 'HL' | 'HK'
+  // リッチルールの成り先（海霊＝SeaGhost・山霊＝HillSpirit）
+  | 'SE' | 'HS'
   // リッチルールの王位覚醒で現れる駒（実り・鷹・燕）
   | 'FR' | 'TK' | 'TB'
   // 【フルオート・タレット】のタレット
@@ -109,8 +109,8 @@ const S_DRAGON = { hp: 130, atk: 15, stepAtk: 16, interval: 1.25, value: 45 };
 const S_HORSE = { hp: 120, atk: 15, stepAtk: 16, interval: 1.25, value: 43 };
 const S_GAJA = { hp: 140, atk: 20, stepAtk: 20, interval: 1.1, value: 22 };
 const S_MANTRI = { hp: 105, atk: 15, stepAtk: 15, interval: 1.0, value: 20 };
-const S_HEXA_LANCE = { hp: 100, atk: 14, stepAtk: 14, interval: 1.25, value: 38 };
-const S_HEXA_KNIGHT = { hp: 90, atk: 16, stepAtk: 16, interval: 1.1, value: 26 };
+const S_SEA_GHOST = { hp: 100, atk: 14, stepAtk: 14, interval: 1.25, value: 38 };
+const S_HILL_SPIRIT = { hp: 90, atk: 16, stepAtk: 16, interval: 1.1, value: 26 };
 const S_KAULEYAKA = { hp: 110, atk: 15, stepAtk: 17, interval: 1.2, value: 40 };
 /** シュリガーラ（狐）・バッルーカ（熊）・ラージャダーナ（城）：王駒のアシュヴァ・ガジャ・ラタだけがなるので、王位補正込みで調整する */
 const S_SRGARA = { hp: 100, atk: 17, stepAtk: 18, interval: 1.1, value: 36 };
@@ -202,9 +202,9 @@ const list: PieceDef[] = [
   chaturanga('CK', 'ラージャ', '王', { steps: ALL8, slides: none, extraAttacks: none }, S_KING),
   // ---- リッチルールの特殊な駒 ----
   // 海霊：前・前斜め・後斜め・後へ突進（左右には動けない）
-  shogi('HL', '海霊', '海', { steps: none, slides: [[1, 0], [1, 1], [1, -1], [-1, 1], [-1, -1], [-1, 0]], extraAttacks: none, promoted: true, special: true }, S_HEXA_LANCE),
+  shogi('SE', '海霊', '海', { steps: none, slides: [[1, 0], [1, 1], [1, -1], [-1, 1], [-1, -1], [-1, 0]], extraAttacks: none, promoted: true, special: true }, S_SEA_GHOST),
   // 山霊：前後2マス＋左右1マス、または左右2マスへ跳躍
-  shogi('HK', '山霊', '山', { steps: [[2, 1], [2, -1], [-2, 1], [-2, -1], [0, 2], [0, -2]], slides: none, extraAttacks: none, promoted: true, special: true }, S_HEXA_KNIGHT),
+  shogi('HS', '山霊', '山', { steps: [[2, 1], [2, -1], [-2, 1], [-2, -1], [0, 2], [0, -2]], slides: none, extraAttacks: none, promoted: true, special: true }, S_HILL_SPIRIT),
   // カウレヤカ：前後左右へ突進、または (2,2)(2,1)(1,2) へ跳躍。王駒のパダーティだけがなるので、王位補正込みで調整する
   chaturanga('KL', 'カウレヤカ', '犬', { steps: [...ELEPHANT, ...KNIGHT], slides: ORTHO, extraAttacks: none, special: true }, S_KAULEYAKA),
   // シュリガーラ：桂馬跳び8方向、または前後左右1マス
@@ -269,8 +269,8 @@ export const RICH_STATS: Partial<Record<PieceId, Partial<PieceStats>>> = {
   CG: { hp: 125, atk: 18, stepAtk: 18 },
   CK: { atk: 12, stepAtk: 12 },
   // 特殊な駒・成り先
-  HL: { hp: 125, atk: 15, stepAtk: 15 },
-  HK: { hp: 135, atk: 19, stepAtk: 19 },
+  SE: { hp: 125, atk: 15, stepAtk: 15 },
+  HS: { hp: 135, atk: 19, stepAtk: 19 },
   KL: { hp: 140, atk: 18, stepAtk: 20, interval: 1.1 },
   SG: { atk: 16, stepAtk: 17 },
   BH: { hp: 135 },

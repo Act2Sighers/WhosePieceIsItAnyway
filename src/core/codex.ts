@@ -105,7 +105,7 @@ const TEXTS: Partial<Record<PieceId, Texts>> = {
     },
   },
   KY: {
-    promo: { cond: LAST, effect: ['「海霊」になる'], refs: r('form', 'HL') },
+    promo: { cond: LAST, effect: ['「海霊」になる'], refs: r('form', 'SE') },
     royal: {
       cond: ROYAL,
       effect: [
@@ -113,15 +113,15 @@ const TEXTS: Partial<Record<PieceId, Texts>> = {
         '王位を持っている間、移動で味方の駒を飛び越えられる（敵は越えられない。終点に駒がいるマスへは進めない）',
         '飛び越えた味方のいたマスに「水脈」が残る',
       ],
-      refs: [...r('form', 'HL'), ...r('terrain', 'vein')],
+      refs: [...r('form', 'SE'), ...r('terrain', 'vein')],
     },
   },
   KE: {
-    promo: { cond: LAST, effect: ['「山霊」になる'], refs: r('form', 'HK') },
+    promo: { cond: LAST, effect: ['「山霊」になる'], refs: r('form', 'HS') },
     royal: {
       cond: ROYAL,
       effect: ['【熟達】がすぐに発動する（山霊になる）', '王位を持っている間、移動すると元いたマスに「実り」が生える'],
-      refs: [...r('form', 'HK'), ...r('summon', 'FR')],
+      refs: [...r('form', 'HS'), ...r('summon', 'FR')],
     },
   },
   GI: {
@@ -400,8 +400,8 @@ export interface Entry {
 }
 
 const forms: Entry[] = [
-  { id: 'HL', piece: 'HL', name: P('HL'), from: '香車の成り（【熟達】）', text: ['前・前斜め・後斜め・後ろへ突進する（左右には動けない）。'] },
-  { id: 'HK', piece: 'HK', name: P('HK'), from: '桂馬の成り（【熟達】）', text: ['前後2マス＋左右1マス、または左右2マスの位置へ跳躍する。'] },
+  { id: 'SE', piece: 'SE', name: P('SE'), from: '香車の成り（【熟達】）', text: ['前・前斜め・後斜め・後ろへ突進する（左右には動けない）。'] },
+  { id: 'HS', piece: 'HS', name: P('HS'), from: '桂馬の成り（【熟達】）', text: ['前後2マス＋左右1マス、または左右2マスの位置へ跳躍する。'] },
   { id: 'RY', piece: 'RY', name: P('RY'), from: '飛車の成り（【龍化】）', text: ['前後左右へ突進、または斜めへ1マス。'] },
   { id: 'UM', piece: 'UM', name: P('UM'), from: '角行の成り（【龍化】）', text: ['斜めへ突進、または前後左右へ1マス。'] },
   { id: 'KL', piece: 'KL', name: P('KL'), from: 'パダーティの王位覚醒（【名犬】）', text: ['前後左右へ突進、または (2,2)(2,1)(1,2) の位置へ跳躍する。'] },

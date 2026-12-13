@@ -31,6 +31,16 @@ const UNIQUE: Partial<Record<PieceId, string>> = {
   CP: 'chaturanga_Padati-Chan', CA: 'chaturanga_Ashva-Chan', CG: 'chaturanga_Gaja-Chan',
   CR: 'chaturanga_Ratha-Chan', CM: 'chaturanga_Mantri-Chan', CK: 'chaturanga_Raja-Chan',
 };
+/**
+ * 成り先・召喚物などの unique 画像（駒の種類 → ファイル名）。
+ * 末尾に _1, _2 … と番号の付いたファイルがあれば、それらを同じ用途の別パターンとして扱う（例：shogi_Fruit_1, shogi_Fruit_2）。
+ */
+const UNIQUE_EXTRA: Partial<Record<PieceId, string>> = {
+  TO: 'shogi_Hohei-Chan_PromotedPawn', NY: 'shogi_Kyosha-Chan_PromotedLance',
+  NK: 'shogi_Keima-Chan_PromotedKnight', NG: 'shogi_Ginsho-Chan_PromotedSilver',
+  SE: 'shogi_Kyosha-Chan_SeaGhost', HS: 'shogi_Keima-Chan_HillSpirit',
+  FR: 'shogi_Fruit',
+};
 for (const [c, chara] of [['Black', 'Chrono'], ['White', 'Syrono']]) {
   for (const [b, name] of [['P', 'Pawn'], ['N', 'Knight'], ['R', 'Rook'], ['B', 'Bishop'], ['Q', 'Queen'], ['K', 'King']]) {
     TYPICAL[(c[0] + b) as PieceId] = `chess_${c}${name}`;
@@ -106,6 +116,36 @@ export async function loadSprites(): Promise<void> {
     img.onerror = () => resolve();
     img.src = url;
   })));
+  // 番号付きの別パターンをまとめる（'unique/shogi_Fruit' → [_1, _2]）
+  const groups = new Map<string, [number, Sprite][]>();
+  for (const [key, sp] of sprites) {
+    const m = key.match(/^(.*)_(\d+)$/);
+    if (!m) continue;
+    if (!groups.has(m[1])) groups.set(m[1], []);
+    groups.get(m[1])!.push([+m[2], sp]);
+  }
+  for (const [base, list] of groups) variants.set(base, list.sort((a, b) => a[0] - b[0]).map((x) => x[1]));
+}
+
+const variants = new Map<string, Sprite[]>();
+
+/** 整数をかき混ぜる（同じ値なら同じ結果。番号の並びに偏りが出ないようにする） */
+function mix(n: number): number {
+  n = Math.imul(n ^ (n >>> 16), 0x45d9f3b);
+  n = Math.imul(n ^ (n >>> 16), 0x45d9f3b);
+  return (n ^ (n >>> 16)) >>> 0;
+}
+
+/**
+ * 画像を名前で探す。番号付きの別パターンがあれば variant で1つ選ぶ
+ * （同じ駒は戦闘中ずっと同じ絵。variant が無ければ1番）。
+ */
+function spriteNamed(key: string, variant?: number): Sprite | undefined {
+  const sp = sprites.get(key);
+  if (sp) return sp;
+  const list = variants.get(key);
+  if (!list) return undefined;
+  return list[variant === undefined ? 0 : mix(variant) % list.length];
 }
 
 // ---------------- 表示スタイル ----------------
@@ -171,23 +211,27 @@ export interface Resolved {
 
 /**
  * 駒の描画に使う画像を決める。
- *   unique : 元の駒のキャラクター画像。成っても画像は変えず、成り先の名前を添える。
- *            キャラクター画像が無い駒は typical で代用。
+ *   unique : 能力による見た目の差し替え → 成り先・召喚物の専用の絵（UNIQUE_EXTRA）→
+ *            元の駒のキャラクター画像（成っていれば成り先の名前を添える）→ typical で代用。
  *   typical: 上の typicalFor() の順で探す。
  *   どちらも無ければ sprite なし（色付きの矩形＋駒名で描く）。
  * @param original 成る前の駒の種類（成っていなければ kind と同じ）
  */
 export function resolveSprite(
   kind: PieceId, original: PieceId = kind, promoted = kind !== original,
-  skin?: { image: string; label: boolean },
+  skin?: { image: string; label: boolean }, variant?: number,
 ): Resolved {
   if (style === 'unique' && skin) {
     // 能力で見た目が変わった駒（【憧れ】の歩兵ちゃん、聖骸、開拓地、カウレヤカ、爆発待ち）
-    const r = sprites.get(`unique/${skin.image}`);
+    const r = spriteNamed(`unique/${skin.image}`, variant);
     // 【憧れ】ではチェスの駒にもなるので、黒・白を省かない名前を添える
     if (r) return { sprite: r, label: skin.label ? PIECES[kind].name : undefined };
   }
   if (style === 'unique') {
+    // 成り先・召喚物の専用の絵（と金・海霊・実りなど）。絵で分かるので名前の札は付けない
+    const e = UNIQUE_EXTRA[kind];
+    const x = e ? spriteNamed(`unique/${e}`, variant) : undefined;
+    if (x) return { sprite: x };
     const f = UNIQUE[original];
     const u = f ? sprites.get(`unique/${f}`) : undefined;
     if (u) return { sprite: u, label: kind !== original ? shortName(kind) : undefined };
@@ -215,4 +259,4 @@ export function tinted(sp: Sprite, color: string): HTMLCanvasElement {
 }
 
 /** 対応表（調査・確認用） */
-export const SPRITE_FILES = { TYPICAL, UNIQUE };
+export const SPRITE_FILES = { TYPICAL, UNIQUE, UNIQUE_EXTRA };
