@@ -75,7 +75,10 @@ export class Battle implements BoardLike {
     this.rule = rule;
     this.rng = new Rng(seed);
     for (const [team, setup] of [[0, left], [1, right]] as const) {
-      for (const p of setup.pieces) this.spawn(team, p.kind, p.x, p.y, !!p.king);
+      for (const p of setup.pieces) {
+        const u = this.spawn(team, p.kind, p.x, p.y, !!p.king);
+        if (p.look !== undefined) u.look = p.look;
+      }
     }
     // 開始時点で王駒のみのチームがあれば即終局
     for (const team of [0, 1] as const) {

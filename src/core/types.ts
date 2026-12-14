@@ -16,6 +16,8 @@ export interface Placement {
   y: number;
   /** 王駒に指定されているか（各チームにちょうど1体） */
   king?: boolean;
+  /** 見た目のパターン番号（ナンバーズの 2〜10 の札など。無ければランダム） */
+  look?: number;
 }
 
 export interface TeamSetup {
@@ -65,6 +67,8 @@ export interface Unit {
   deeds?: number;
   /** 持ち数（エース・ナンバーズ）。動き方が持ち数ごとに変わる */
   count?: number;
+  /** 見た目のパターン番号（編成で決まっていればそれ。無ければ uid から選ぶ） */
+  look?: number;
   /** 持ち数：次に時間経過で成長する時刻（成長の条件が time のとき） */
   growAt?: number;
   /** 持ち数：成長に向けて数えている行動の回数（成長の条件が action・deed のとき） */

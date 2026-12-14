@@ -78,6 +78,8 @@ export interface PieceDrawOpts {
   noLabel?: boolean;
   /** 番号付きの別パターンの絵から1つ選ぶための値（戦闘中の駒は uid） */
   variant?: number;
+  /** 見た目のパターン番号（ナンバーズの札など。variant より優先） */
+  look?: number;
   /** 持ち数（省略時は駒種の初期値。持ち数を持たない駒には出さない） */
   count?: number;
   /** 成長した直後の強調（0〜1。1 で最大） */
@@ -138,7 +140,7 @@ export function drawPiece(
   cx: number, cy: number, size: number, opts: PieceDrawOpts = {},
 ) {
   const original = opts.original ?? kind;
-  const { sprite: sp, label } = resolveSprite(kind, original, opts.promoted ?? kind !== original, opts.skin, opts.variant);
+  const { sprite: sp, label } = resolveSprite(kind, original, opts.promoted ?? kind !== original, opts.skin, opts.variant, opts.look);
   const count = opts.count ?? PIECES[kind].countStart;
   if (!sp) {
     drawPiecePlaceholder(ctx, kind, team, cx, cy, size);

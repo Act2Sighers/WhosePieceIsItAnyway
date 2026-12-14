@@ -1860,6 +1860,7 @@ export class BattleView {
           skin: u.skin,
           tint,
           variant: u.uid,
+          look: u.look,
           count: u.count,
           countPop: v?.growT !== undefined && t >= v.growT && t - v.growT < 0.35 ? 1 - (t - v.growT) / 0.35 : 0,
         });

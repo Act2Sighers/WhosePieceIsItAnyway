@@ -65,6 +65,7 @@ graphics/
   - typical で `shogi_` から始まる画像は、進む向きに合わせて回転して描く。
   - 同じ用途の絵を複数パターン用意するときは、末尾に `_1`・`_2`… と番号を付ける（例：`shogi_Fruit_1`・`shogi_Fruit_2`）。番号付きの絵は1つのグループとして扱い、駒が現れるたびに等確率で1つを選ぶ（同じ駒は消えるまで同じ絵。図鑑では1番を使う）。
   - unique の成り先・召喚物の専用の絵（と金・成香・成桂・成銀・海霊・山霊・実り）は `src/ui/sprites.ts` の `UNIQUE_EXTRA` に登録している。専用の絵がある成り駒には名前の札を付けない。
+  - typical のトランプ駒は `trump_<駒名>`（`trump_Ace`・`trump_Joker`・`trump_Thirteen`・`trump_Twelve`・`trump_Eleven`・`trump_RedSuits`・`trump_BlackSuits`）。ナンバーズだけは札の絵柄が `trump_Numbers(Two)`〜`trump_Numbers(Ten)` の9種類あり、`TYPICAL_LOOKS` に登録している。プリセット「トランプ風」では左チームは下から上へ、右チームは上から下へ 2〜10 の順に並べ、それ以外（手で置いたとき・ランダム編成・寝返りなどで変わったとき）は9種類から等確率で選ぶ。図鑑やパレットなど代表の絵が要るところは `trump_Numbers(Eight)`。札の数字と持ち数は関係しない。
 - unique のシュリガーラ・バッルーカ・ラージャダーナ・ナーガ・デーヴァは `chaturanga_Ashva-Chan_Srgara.png`・`chaturanga_Gaja-Chan_Bhalluka.png`・`chaturanga_Ratha-Chan_Rajadhana.png`・`chaturanga_Mantri-Chan_Naga.png`・`chaturanga_Raja-Chan_Deva.png` を置けば使う（無いあいだは元の駒の画像に駒名の札を添える）。それ以外の新しい画像は、`src/ui/sprites.ts` などの対応表への登録が必要。
 - 画像が無いときの代用：
   1. unique 表示でキャラクター画像が無い駒は typical の画像を使う。

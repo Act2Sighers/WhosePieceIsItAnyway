@@ -2,6 +2,7 @@ import { inDeployZone } from '../core/formations';
 import { MAX_NON_KING, pieceDefAt, type PieceId } from '../core/pieces';
 import type { Placement, Team, TeamSetup } from '../core/types';
 import { CELL, PAD, cellCenter, drawBoard, drawCrown, drawPiece } from './draw';
+import { lookCount } from './sprites';
 
 /** パレットのツール：駒の配置／消しゴム／王冠（王駒の指定） */
 export type Tool = PieceId | 'erase' | 'crown';
@@ -66,11 +67,16 @@ export class Editor {
       this.crown(x, y);
       return;
     }
+    // 見た目が複数ある駒（ナンバーズ）は、置いたときにパターンをランダムに選ぶ
+    const n = lookCount(this.tool);
+    const look = n > 0 ? Math.floor(Math.random() * n) : undefined;
     if (hit) {
       hit.p.kind = this.tool; // 王駒の上に置いた場合は、王位を保ったまま駒の種類が変わる
+      if (look !== undefined) hit.p.look = look;
+      else delete hit.p.look;
     } else {
       if (this.nonKingCount(team) >= MAX_NON_KING) return;
-      this.setups[team].pieces.push({ kind: this.tool, x, y });
+      this.setups[team].pieces.push(look !== undefined ? { kind: this.tool, x, y, look } : { kind: this.tool, x, y });
     }
     this.onChange();
   }
@@ -108,7 +114,9 @@ export class Editor {
       for (const p of this.setups[team].pieces) {
         if (this.drag?.moved && this.drag.x === p.x && this.drag.y === p.y) continue;
         const [cx, cy] = cellCenter(p.x, p.y);
-        drawPiece(ctx, p.kind, team, cx, cy, 60);
+        // 見た目のパターンがまだ決まっていない駒（ランダム編成のナンバーズなど）はここで決めて、戦闘にも引き継ぐ
+        if (p.look === undefined && lookCount(p.kind) > 0) p.look = Math.floor(Math.random() * lookCount(p.kind));
+        drawPiece(ctx, p.kind, team, cx, cy, 60, { look: p.look });
         if (p.king) drawCrown(ctx, cx - CELL * 0.33, cy - CELL * 0.36, 16);
       }
     }
@@ -116,7 +124,7 @@ export class Editor {
       const hit = this.pieceAt(this.drag.x, this.drag.y);
       if (hit) {
         ctx.globalAlpha = 0.85;
-        drawPiece(ctx, hit.p.kind, hit.team, this.drag.px, this.drag.py, 60);
+        drawPiece(ctx, hit.p.kind, hit.team, this.drag.px, this.drag.py, 60, { look: hit.p.look });
         ctx.globalAlpha = 1;
       }
     }

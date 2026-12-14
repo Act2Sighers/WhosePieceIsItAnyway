@@ -23,7 +23,20 @@ const TYPICAL: Partial<Record<PieceId, string>> = {
   KA: 'shogi_Bishop', UM: 'shogi_Horse(prom)',
   CP: 'chaturanga_Padati', CA: 'chaturanga_Ashva', CG: 'chaturanga_Gaja',
   CR: 'chaturanga_Ratha', CM: 'chaturanga_Mantri', CK: 'chaturanga_Raja',
+  AC: 'trump_Ace', JK: 'trump_Joker', TH: 'trump_Thirteen', TW: 'trump_Twelve', EL: 'trump_Eleven',
+  RS: 'trump_RedSuits', BS: 'trump_BlackSuits', NU: 'trump_Numbers(Eight)',
 };
+/**
+ * typical で見た目を複数持つ駒（パターン番号 look → ファイル名）。
+ * 編成で look が決まっていればそれ、無ければ駒ごとにランダム（uid から選ぶ）。図鑑やパレットでは TYPICAL の代表の絵。
+ */
+const TYPICAL_LOOKS: Partial<Record<PieceId, string[]>> = {
+  NU: ['Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'].map((n) => `trump_Numbers(${n})`),
+};
+/** 見た目のパターンの数（無ければ 0） */
+export function lookCount(kind: PieceId): number {
+  return TYPICAL_LOOKS[kind]?.length ?? 0;
+}
 /** 駒の種類 → unique 画像（キャラクター）のファイル名 */
 const UNIQUE: Partial<Record<PieceId, string>> = {
   FU: 'shogi_Hohei-Chan', KY: 'shogi_Kyosha-Chan', KE: 'shogi_Keima-Chan', GI: 'shogi_Ginsho-Chan',
@@ -192,7 +205,13 @@ function sameMoveSprite(kind: PieceId): Sprite | undefined {
  * ポーン・パダーティから成った駒は (prom) 版 → 無ければその駒の通常版。
  * 成り駒の画像が無ければ、同じ流派で同じ動きの駒の画像で代用する（と金 → 金将 など）。
  */
-function typicalFor(kind: PieceId, promoted: boolean): Sprite | undefined {
+function typicalFor(kind: PieceId, promoted: boolean, variant?: number, look?: number): Sprite | undefined {
+  const looks = TYPICAL_LOOKS[kind];
+  if (looks && (look !== undefined || variant !== undefined)) {
+    const i = look !== undefined ? look : mix(variant!) % looks.length;
+    const sp = sprites.get(`typical/${looks[((i % looks.length) + looks.length) % looks.length]}`);
+    if (sp) return sp;
+  }
   const f = TYPICAL[kind];
   if (promoted && f && PIECES[kind].family !== 'shogi') {
     const p = sprites.get(`typical/${f}(prom)`);
@@ -219,7 +238,7 @@ export interface Resolved {
  */
 export function resolveSprite(
   kind: PieceId, original: PieceId = kind, promoted = kind !== original,
-  skin?: { image: string; label: boolean }, variant?: number,
+  skin?: { image: string; label: boolean }, variant?: number, look?: number,
 ): Resolved {
   if (style === 'unique' && skin) {
     // 能力で見た目が変わった駒（【憧れ】の歩兵ちゃん、聖骸、開拓地、カウレヤカ、爆発待ち）
@@ -236,7 +255,7 @@ export function resolveSprite(
     const u = f ? sprites.get(`unique/${f}`) : undefined;
     if (u) return { sprite: u, label: kind !== original ? shortName(kind) : undefined };
   }
-  return { sprite: typicalFor(kind, promoted) };
+  return { sprite: typicalFor(kind, promoted, variant, look) };
 }
 
 /** 画像の不透明部分を単色で塗ったシルエット（縁取り・被弾表現用） */
