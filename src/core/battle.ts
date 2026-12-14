@@ -1,5 +1,5 @@
 import {
-  BOARD_SIZE, DAMAGE_SPREAD, PIECES, ROYAL_HP_BONUS, START_JITTER, STIFF_PER_SQUARE, TIME_LIMIT, WAIT_FACTOR,
+  BOARD_SIZE, COUNT_MAX, DAMAGE_SPREAD, GROWTH, PIECES, ROYAL_HP_BONUS, START_JITTER, STIFF_PER_SQUARE, TIME_LIMIT, WAIT_FACTOR,
   maxHpOf, type PieceId,
 } from './pieces';
 import { Rng } from './rng';
@@ -107,9 +107,42 @@ export class Battle implements BoardLike {
       promoKind: kind, awakenUsed: false, traveled: 0,
       stats: { originalKind: kind, damageDealt: 0, damageTaken: 0, flankDamageTaken: 0, kills: 0, actions: 0, waits: 0, promotedAt: null, healDone: 0, prevented: 0 },
     };
+    this.initCount(u);
     this.units.push(u);
     this.grid[y * BOARD_SIZE + x] = u;
     return u;
+  }
+
+  // ---------------- 持ち数・成長 ----------------
+
+  /** 持ち数を持つ駒種になったら持ち数を用意し、持たない駒種になったら外す（既に持ち数があれば引き継ぐ） */
+  private initCount(u: Unit) {
+    const start = PIECES[u.kind].countStart;
+    if (!start) {
+      u.count = undefined;
+      u.growAt = undefined;
+      return;
+    }
+    u.count ??= start;
+    if (GROWTH.mode === 'time') u.growAt ??= this.time + GROWTH.every;
+  }
+
+  /** 成長：持ち数が1増える（上限 COUNT_MAX） */
+  private grow(u: Unit) {
+    if (u.count === undefined || u.count >= COUNT_MAX || !u.alive || u.bombAt !== undefined) return;
+    u.count++;
+    this.emit({ type: 'grow', uid: u.uid, count: u.count, time: this.time });
+  }
+
+  /** 時間経過による成長 */
+  private growByTime() {
+    for (const u of this.units) {
+      if (u.count === undefined || u.growAt === undefined || !u.alive) continue;
+      while (this.time >= u.growAt) {
+        u.growAt += GROWTH.every;
+        this.grow(u);
+      }
+    }
   }
 
   at(x: number, y: number): Unit | null {
@@ -515,6 +548,8 @@ export class Battle implements BoardLike {
       }
     }
 
+    if (GROWTH.mode === 'time') this.growByTime();
+
     // 行動ゲージ
     const ready: Unit[] = [];
     if (this.rule === 'rich') {
@@ -568,7 +603,15 @@ export class Battle implements BoardLike {
     for (const u of ready) {
       if (this.result) break;
       if (!canAct(u)) continue;
-      this.execute(u, chooseAction(this, u));
+      const act = chooseAction(this, u);
+      this.execute(u, act);
+      if (u.count !== undefined && (GROWTH.mode === 'action' || (GROWTH.mode === 'deed' && act.kind !== 'wait'))) {
+        u.growActs = (u.growActs ?? 0) + 1;
+        if (u.growActs >= GROWTH.every) {
+          u.growActs = 0;
+          this.grow(u);
+        }
+      }
       if (!this.result && this.rule === 'rich') {
         // 回数・法力で発動する成り（【開発】【発見】【神託】）
         this.tryPromote(u);
@@ -1454,6 +1497,7 @@ export class Battle implements BoardLike {
   private changeKind(u: Unit, to: PieceId) {
     u.kind = to;
     this.setMaxHp(u, maxHpOf(to, u.isKing, !!u.rich), 'ratio');
+    this.initCount(u);
   }
 
   /** 【献身】対象の隣に着いた銀将が契約する */

@@ -24,6 +24,8 @@ interface Visual {
   deathT?: number;
   /** タレットの砲身の向き（ラジアン） */
   aim?: number;
+  /** 持ち数が成長した時刻（札を一瞬大きく見せる） */
+  growT?: number;
 }
 
 /** 攻撃演出。座標はキャンバス上のピクセル */
@@ -439,6 +441,10 @@ export class BattleView {
           this.fx.push({ kind: 'ring', x: px, y: py, color: '#e6e9f0', t0: e.time });
           const [kx, ky] = cellCenter(k.x, k.y);
           this.fx.push({ kind: 'ring', x: kx, y: ky, color: '#e6e9f0', t0: e.time });
+          break;
+        }
+        case 'grow': {
+          this.v(e.uid).growT = e.time;
           break;
         }
         case 'convert': {
@@ -1854,6 +1860,8 @@ export class BattleView {
           skin: u.skin,
           tint,
           variant: u.uid,
+          count: u.count,
+          countPop: v?.growT !== undefined && t >= v.growT && t - v.growT < 0.35 ? 1 - (t - v.growT) / 0.35 : 0,
         });
       }
       // 【スタミナ・デリバリー】行動ゲージが速く溜まっている間の印

@@ -1,6 +1,6 @@
 import { Battle, SIM_DT, TECHNIQUE_NAME } from './core/battle';
 import { PRESETS, makePreset, migrateSetup, validateSetup, type PresetId } from './core/formations';
-import { MAX_NON_KING, NATIVE_KING_IDS, PALETTE_GROUPS, PIECES, ROYAL_HP_BONUS, pieceDef, type PieceId } from './core/pieces';
+import { COUNT_MAX, MAX_NON_KING, NATIVE_KING_IDS, PALETTE_GROUPS, PIECES, ROYAL_HP_BONUS, pieceDef, type PieceId } from './core/pieces';
 import { Rng, randomSeed } from './core/rng';
 import type { RuleSet, Team, TeamSetup } from './core/types';
 import { RICH, SPELLS, awakeningOf, promotionOf, promotionProgress, rulumMax } from './core/abilities';
@@ -168,6 +168,7 @@ function showUnitTip(ev: PointerEvent, px: number, py: number) {
     (u.bombAt !== undefined ? '<br>爆発待ち' : d.uncounted && u.kind !== 'TR' ? '' :
       `<br>HP ${u.hp} / ${u.maxHp}　攻撃 ${d.slides.length ? d.atk : d.stepAtk}　間隔 ${d.interval}s` +
       (battle.rule === 'rich' && battle.actionRate(u) !== 1 ? `（行動ゲージ ×${battle.actionRate(u).toFixed(2)}）` : '')) +
+    (u.count !== undefined ? `<br>持ち数 ${u.count}${u.count >= COUNT_MAX ? '（最大）' : ''}` : '') +
     abilityLine(u) + (u.kind === 'TR' ? '<br>駒の数には数えない。桂馬跳びの位置の敵をランダムに撃つ' : '') +
     `<br>与ダメージ ${u.stats.damageDealt}　撃破 ${u.stats.kills}`;
   tooltip.classList.remove('hidden');
@@ -201,7 +202,7 @@ function refreshPanels() {
   panels.forEach((panel, i) => {
     const team = i as Team;
     const k = editor.kingOf(team);
-    const hint = rule === 'rich' ? 'パレットの「王冠」で別の駒に変更' : 'スタンダードルールでは玉将・キング・ラージャのみ';
+    const hint = rule === 'rich' ? 'パレットの「王冠」で別の駒に変更' : 'スタンダードルールでは玉将・キング・ラージャ・エースのみ';
     $<HTMLElement>('.king-info', panel).innerHTML = k
       ? `王駒：<b>${PIECES[k.kind].name}</b><span class="nw">（HP ${pieceDef(k.kind, rule === 'rich').hp}＋${ROYAL_HP_BONUS}）</span><small>${hint}</small>`
       : '王駒：<b>未指定</b><small>パレットの「王冠」で駒を王駒に指定</small>';

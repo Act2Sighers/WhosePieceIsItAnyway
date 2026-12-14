@@ -1,5 +1,5 @@
 import { inDeployZone } from '../core/formations';
-import { MAX_NON_KING, PIECES, type PieceId } from '../core/pieces';
+import { MAX_NON_KING, pieceDefAt, type PieceId } from '../core/pieces';
 import type { Placement, Team, TeamSetup } from '../core/types';
 import { CELL, PAD, cellCenter, drawBoard, drawCrown, drawPiece } from './draw';
 
@@ -124,8 +124,9 @@ export class Editor {
 }
 
 /** 駒の動き方の図（前方 = 右）を描く */
-export function drawMoveDiagram(ctx: CanvasRenderingContext2D, kind: PieceId, px: number) {
-  const def = PIECES[kind];
+/** 動き方の図。count を渡すと、その持ち数のときの動きを描く（持ち数を持つ駒のみ） */
+export function drawMoveDiagram(ctx: CanvasRenderingContext2D, kind: PieceId, px: number, count?: number) {
+  const def = pieceDefAt(kind, false, count);
   const n = 5, c = px / n, mid = 2;
   ctx.fillStyle = '#e9d3a3';
   ctx.fillRect(0, 0, px, px);
@@ -174,5 +175,5 @@ export function drawMoveDiagram(ctx: CanvasRenderingContext2D, kind: PieceId, px
     ctx.beginPath(); ctx.moveTo(x - r, y - r); ctx.lineTo(x + r, y + r); ctx.moveTo(x + r, y - r); ctx.lineTo(x - r, y + r); ctx.stroke();
   }
   const [cx, cy] = center(0, 0);
-  drawPiece(ctx, kind, 0, cx, cy, c * 0.95);
+  drawPiece(ctx, kind, 0, cx, cy, c * 0.95, { noLabel: true });
 }

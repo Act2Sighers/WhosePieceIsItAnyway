@@ -9,7 +9,7 @@ import type { RuleSet } from '../src/core/types';
 const games = Number(process.argv[2] ?? 400);
 const rule: RuleSet = process.argv[3] === 'rich' ? 'rich' : 'standard';
 const rng = new Rng(12345);
-const presets: PresetId[] = ['shogi', 'chessBlack', 'chessWhite', 'chaturanga', 'random', 'random'];
+const presets: PresetId[] = ['shogi', 'chessBlack', 'chessWhite', 'chaturanga', 'trump', 'random', 'random'];
 
 interface Agg { n: number; life: number; dmg: number; kills: number; earlyDeaths: number; survived: number; waits: number; actions: number; promoted: number; taken: number; flank: number }
 const agg = new Map<string, Agg>();

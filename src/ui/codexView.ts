@@ -1,7 +1,7 @@
 // 図鑑の表示：駒種の説明カード（編成画面の「駒の情報」と共用）と、図鑑の重ね表示。
 import { RULUM_MAX, SPELLS } from '../core/abilities';
 import { CAT_LABEL, ENTRIES, SUMMARY, abilityTexts, findEntry, type AbilityText, type CodexCat, type Entry, type Ref } from '../core/codex';
-import { PALETTE_GROUPS, PIECES, ROYAL_HP_BONUS, STANDING_LABEL, pieceDef, slideMultiplier, standingOf, type PieceId } from '../core/pieces';
+import { COUNT_MAX, PALETTE_GROUPS, PIECES, PLACEABLE_IDS, ROYAL_HP_BONUS, STANDING_LABEL, pieceDef, slideMultiplier, standingOf, type PieceId } from '../core/pieces';
 import { SAGE_SKIN } from '../core/battle';
 import type { RuleSet } from '../core/types';
 import { drawPiece, setupCanvas } from './draw';
@@ -39,16 +39,32 @@ function formIcon(kind: PieceId, size: number): HTMLCanvasElement {
   return pieceIcon(kind, size, 0, look ? { original: look.original, promoted: true, skin: look.skin ? { image: look.skin, label: false } : undefined } : {});
 }
 
-/** 動き方の図 */
-export function moveDiagram(kind: PieceId, size: number): HTMLCanvasElement {
+/** 動き方の図（count を渡すと、その持ち数のときの動き） */
+export function moveDiagram(kind: PieceId, size: number, count?: number): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.className = 'move-diagram';
   c.style.width = c.style.height = `${size}px`;
-  drawMoveDiagram(setupCanvas(c, size, size), kind, size);
+  drawMoveDiagram(setupCanvas(c, size, size), kind, size, count);
   return c;
 }
 
-const FAMILY_LABEL: Record<string, string> = { shogi: '将棋', chess: 'チェス', chaturanga: 'チャトランガ' };
+/** 持ち数ごとの動き方の一覧（エース・ナンバーズ） */
+function countTable(kind: PieceId, onRef: (r: Ref) => void): HTMLElement {
+  const box = el('section', 'count-table');
+  box.append(el('h4', undefined, '持ち数ごとの動き'));
+  const grid = el('div', 'count-grid');
+  for (let n = 1; n <= COUNT_MAX; n++) {
+    const f = el('figure', n === PIECES[kind].countStart ? 'start' : undefined);
+    f.append(moveDiagram(kind, 64, n), el('figcaption', undefined, n === PIECES[kind].countStart ? `${n}（初期）` : String(n)));
+    grid.append(f);
+  }
+  box.append(grid);
+  const chips = refChips([{ cat: 'term', id: 'holding' }], onRef);
+  if (chips) box.append(chips);
+  return box;
+}
+
+const FAMILY_LABEL: Record<string, string> = { shogi: '将棋', chess: 'チェス', chaturanga: 'チャトランガ', trump: 'トランプ' };
 function familyLabel(kind: PieceId): string {
   const d = PIECES[kind];
   const fam = d.family === 'chess' ? `チェス（${d.color === 'black' ? '黒' : '白'}）` : FAMILY_LABEL[d.family];
@@ -131,6 +147,7 @@ export function kindCard(kind: PieceId, opts: KindCardOpts): HTMLElement {
   side.append(statsTable(kind, opts.rule, true), el('p', 'legend', LEGEND));
   body.append(fig, side);
   card.append(body);
+  if (PIECES[kind].countStart) card.append(countTable(kind, opts.onRef));
 
   if (opts.rule === 'rich') {
     const { promo, royal } = abilityTexts(kind);
@@ -247,7 +264,7 @@ export class CodexView {
     this.bodyEl.scrollTop = 0;
     const onRef = (r: Ref) => this.goto(r);
     if (tab === 'overview') {
-      this.bodyEl.append(el('p', 'codex-lead', '駒種26種の大まかな説明です。カードを押すと詳しい説明を開きます。'));
+      this.bodyEl.append(el('p', 'codex-lead', `駒種${PLACEABLE_IDS.length}種の大まかな説明です。カードを押すと詳しい説明を開きます。`));
       for (const g of PALETTE_GROUPS) {
         const sec = el('section', 'ov-group');
         sec.append(el('h3', undefined, g.label));

@@ -23,9 +23,11 @@ export type PieceId =
   // リッチルールの王位覚醒で現れる駒（実り・鷹・燕）
   | 'FR' | 'TK' | 'TB'
   // 【フルオート・タレット】のタレット
-  | 'TR';
+  | 'TR'
+  // トランプ（原作の無いオリジナルの流派）：エース・ジョーカー・サーティーン・トゥウェルヴ・イレヴン・レッドスート・ブラックスート・ナンバーズ
+  | 'AC' | 'JK' | 'TH' | 'TW' | 'EL' | 'RS' | 'BS' | 'NU';
 
-export type Family = 'shogi' | 'chess' | 'chaturanga';
+export type Family = 'shogi' | 'chess' | 'chaturanga' | 'trump';
 
 export interface PieceDef {
   id: PieceId;
@@ -47,6 +49,11 @@ export interface PieceDef {
   extraAttacks: Vec[];
   /** 最初の移動に限り前方2マス進める */
   pawnDouble?: boolean;
+  /**
+   * 持ち数（Count）の初期値（エース・ナンバーズ）。持ち数を持つ駒は「成長」するたびに持ち数が1増え（最大 COUNT_MAX）、
+   * 動き方が持ち数ごとの表（COUNT_STEPS）に変わる。steps には初期値の動きを入れておく。
+   */
+  countStart?: number;
 
   /** 成り先（複数ならランダム） */
   promoteTo?: PieceId[];
@@ -92,6 +99,49 @@ const ELEPHANT: Vec[] = [[2, 2], [2, -2], [-2, 2], [-2, -2]];
 const ORTHO2: Vec[] = [[2, 0], [-2, 0], [0, 2], [0, -2]];
 /** ガジャ：8方向ちょうど2マス（跳躍） */
 const GAJA: Vec[] = [...ORTHO2, ...ELEPHANT];
+const B: Vec = [-1, 0];
+const SIDE: Vec[] = [[0, 1], [0, -1]];
+const BACK_DIAG: Vec[] = [[-1, 1], [-1, -1]];
+/** 前後2マス＋左右1マス（跳躍） */
+const KEIMA_FB: Vec[] = [[2, 1], [2, -1], [-2, 1], [-2, -1]];
+
+// ---- トランプ ----
+// 2マス先への動きは全て跳躍（間の駒を飛び越える）。攻撃できるマスは動けるマスと同じ。
+/** イレヴン：桂馬跳び8方向、または前方・左右に1マス */
+const ELEVEN: Vec[] = [...KNIGHT, F, ...SIDE];
+/** トゥウェルヴ：前方・左右・後方に2マス、または8方向に1マス */
+const TWELVE: Vec[] = [[2, 0], [-2, 0], [0, 2], [0, -2], ...ALL8];
+/** サーティーン：前方・前斜め・後斜めに2マス、または8方向に1マス */
+const THIRTEEN: Vec[] = [[2, 0], [2, 2], [2, -2], [-2, 2], [-2, -2], ...ALL8];
+/**
+ * 持ち数ごとの動き方（添字＝持ち数。0 は使わない）。トランプの各数の札のスートの並びがモチーフ。
+ * 11〜13 はイレヴン・トゥウェルヴ・サーティーンと同じ。
+ */
+export const COUNT_STEPS: readonly Vec[][] = [
+  [],
+  /* 1 */ [F],
+  /* 2 */ [F, B],
+  /* 3 */ [[2, 0], F, B],
+  /* 4 */ [...DIAG],
+  /* 5 */ [...KEIMA, F, ...BACK_DIAG],
+  /* 6 */ [...FWD_DIAG, ...SIDE, ...BACK_DIAG],
+  /* 7 */ [...KEIMA, F, ...SIDE, ...BACK_DIAG],
+  /* 8 */ [...KEIMA_FB, F, ...SIDE, B],
+  /* 9 */ [...KEIMA, F, ...FWD_DIAG, ...SIDE, ...BACK_DIAG],
+  /* 10 */ [...KEIMA_FB, F, ...FWD_DIAG, ...BACK_DIAG, B],
+  /* 11 */ ELEVEN,
+  /* 12 */ TWELVE,
+  /* 13 */ THIRTEEN,
+];
+/** 持ち数の上限 */
+export const COUNT_MAX = 13;
+/**
+ * 成長の条件（どちらのルールでも使う）。
+ *   time   … every 秒経過するごとに1成長
+ *   action … 行動（待機を含む）を every 回するごとに1成長
+ *   deed   … 待機以外の行動（移動・攻撃など）を every 回するごとに1成長
+ */
+export const GROWTH: { mode: 'time' | 'action' | 'deed'; every: number } = { mode: 'time', every: 2.5 };
 
 // ---- 数値テンプレート ----
 const S_PAWN = { hp: 70, atk: 10, stepAtk: 10, interval: 1.0, value: 10 };
@@ -125,6 +175,16 @@ const S_REMAINS = { hp: 900, atk: 0, stepAtk: 0, interval: 1.0, value: 60 };
 const S_WING = { hp: 50, atk: 17, stepAtk: 17, interval: 1.2, value: 20 };
 /** タレット：HPは中程度。移動せず、桂馬跳びの位置の敵をランダムに撃つ */
 const S_TURRET = { hp: 60, atk: 10, stepAtk: 10, interval: 1.4, value: 14 };
+// ---- トランプ（試験的な調整：スタンダードルールでの各流派プリセットとの勝率が五分前後になるように） ----
+// 2マス先へ跳んで攻撃できる駒は反撃を受けにくく、持ち数の成長で動きも増えるので、性能は他の流派より低めにしている。
+/** エース（王駒でないときの素の性能） */
+const S_ACE = { hp: 80, atk: 11, stepAtk: 11, interval: 1.0, value: 26 };
+const S_THIRTEEN = { hp: 95, atk: 12, stepAtk: 12, interval: 1.25, value: 30 };
+const S_TWELVE = { hp: 95, atk: 12, stepAtk: 12, interval: 1.25, value: 28 };
+const S_ELEVEN = { hp: 90, atk: 14, stepAtk: 14, interval: 1.15, value: 22 };
+/** レッドスート・ブラックスート */
+const S_SUITS = { hp: 110, atk: 14, stepAtk: 14, interval: 1.2, value: 28 };
+const S_NUMBERS = { hp: 55, atk: 8, stepAtk: 8, interval: 1.1, value: 10 };
 
 const SHOGI_ZONE = 1;
 const CHESS_ZONE = 1;
@@ -170,6 +230,14 @@ function chaturanga(
   stats: typeof S_PAWN,
 ): PieceDef {
   return { id, name, glyph, family: 'chaturanga', ...stats, ...move };
+}
+
+function trump(
+  id: PieceId, name: string, glyph: string,
+  move: Pick<PieceDef, 'steps' | 'slides' | 'extraAttacks'> & Partial<PieceDef>,
+  stats: typeof S_PAWN,
+): PieceDef {
+  return { id, name, glyph, family: 'trump', ...stats, ...move };
 }
 
 const list: PieceDef[] = [
@@ -232,12 +300,25 @@ const list: PieceDef[] = [
   // タレット：【フルオート・タレット】で黒のナイトが設置する。駒の数には数えないが、攻撃でき撃破にも数える
   { id: 'TR', name: 'タレット', glyph: '砲', family: 'chess', color: 'black', steps: none, slides: none, extraAttacks: KNIGHT,
     ...S_TURRET, special: true, uncounted: true },
+  // ---- トランプ ----
+  // エース：持ち数1から成長する。王格
+  trump('AC', 'エース', 'A', { steps: COUNT_STEPS[1], slides: none, extraAttacks: none, countStart: 1 }, S_ACE),
+  // ジョーカー：8方向へ突進（クイーンと同じ）
+  trump('JK', 'ジョーカー', 'J', { steps: none, slides: ALL8, extraAttacks: none }, S_QUEEN),
+  trump('TH', 'サーティーン', 'K', { steps: THIRTEEN, slides: none, extraAttacks: none }, S_THIRTEEN),
+  trump('TW', 'トゥウェルヴ', 'Q', { steps: TWELVE, slides: none, extraAttacks: none }, S_TWELVE),
+  trump('EL', 'イレヴン', 'E', { steps: ELEVEN, slides: none, extraAttacks: none }, S_ELEVEN),
+  // レッドスート：前後へ突進、または斜め1マス／ブラックスート：左右へ突進、または斜め1マス
+  trump('RS', 'レッドスート', 'R', { steps: DIAG, slides: [F, B], extraAttacks: none }, S_SUITS),
+  trump('BS', 'ブラックスート', 'B', { steps: DIAG, slides: SIDE, extraAttacks: none }, S_SUITS),
+  // ナンバーズ：持ち数2から成長する。ポーン格だが、初回2マス・斜め前への攻撃は無い
+  trump('NU', 'ナンバーズ', 'N', { steps: COUNT_STEPS[2], slides: none, extraAttacks: none, countStart: 2 }, S_NUMBERS),
 ];
 
 export const PIECES: Record<PieceId, PieceDef> = Object.fromEntries(list.map((d) => [d.id, d])) as Record<PieceId, PieceDef>;
 
 /** 原作で王の役割を持つ駒（プリセットの王駒や旧保存データの移行に使う。地位の「王格」と同じ顔ぶれ） */
-export const NATIVE_KING_IDS: PieceId[] = ['OU', 'BK', 'WK', 'CK'];
+export const NATIVE_KING_IDS: PieceId[] = ['OU', 'BK', 'WK', 'CK', 'AC'];
 
 // ---- 王位（王駒であること）による補正 ----
 /** 王駒になった駒の最大HPに加算される値 */
@@ -291,6 +372,21 @@ export function pieceDef(kind: PieceId, rich: boolean): PieceDef {
 /** 調整用：RICH_STATS を書き換えたあとに呼ぶ */
 export function clearRichCache() {
   richCache.clear();
+  countCache.clear();
+}
+
+const countCache = new Map<string, PieceDef>();
+/** 持ち数 count のときの駒の定義（持ち数を持たない駒・初期値のままなら pieceDef と同じ） */
+export function pieceDefAt(kind: PieceId, rich: boolean, count: number | undefined): PieceDef {
+  const d = pieceDef(kind, rich);
+  if (!d.countStart || count === undefined || count === d.countStart) return d;
+  const key = `${kind}|${rich ? 1 : 0}|${count}`;
+  let c = countCache.get(key);
+  if (!c) {
+    c = { ...d, steps: COUNT_STEPS[Math.max(1, Math.min(COUNT_MAX, count))] };
+    countCache.set(key, c);
+  }
+  return c;
 }
 
 /** 駒の最大HP（王駒なら王位補正込み） */
@@ -304,6 +400,7 @@ export const PALETTE_GROUPS: { label: string; ids: PieceId[] }[] = [
   { label: 'チェス（黒）', ids: ['BP', 'BN', 'BR', 'BB', 'BQ', 'BK'] },
   { label: 'チェス（白）', ids: ['WP', 'WN', 'WR', 'WB', 'WQ', 'WK'] },
   { label: 'チャトランガ', ids: ['CP', 'CA', 'CG', 'CR', 'CM', 'CK'] },
+  { label: 'トランプ', ids: ['NU', 'RS', 'BS', 'EL', 'TW', 'TH', 'JK', 'AC'] },
 ];
 
 export const PLACEABLE_IDS: PieceId[] = PALETTE_GROUPS.flatMap((g) => g.ids);
@@ -312,7 +409,7 @@ export const PLACEABLE_IDS: PieceId[] = PALETTE_GROUPS.flatMap((g) => g.ids);
 /**
  * 地位：駒種の格付けのタグ。実際の強さや貢献度とは別に、駒種ごとに決まっている。
  * 能力の対象の区別（「喚起」はポーン格だけ、など）に使う。
- * 編成で置ける26駒種だけが持ち、成り先・変身先・召喚物には無い（今の駒種で判定するので、成ると外れる）。
+ * 編成で置ける駒種だけが持ち、成り先・変身先・召喚物には無い（今の駒種で判定するので、成ると外れる）。
  */
 export type Standing = 'royal' | 'vice' | 'middle' | 'pawn';
 export const STANDING_ORDER: Standing[] = ['royal', 'vice', 'middle', 'pawn'];
@@ -320,6 +417,9 @@ export const STANDING_LABEL: Record<Standing, string> = { royal: '王格', vice:
 export const STANDING: Partial<Record<PieceId, Standing>> = {
   OU: 'royal', BK: 'royal', WK: 'royal', CK: 'royal',
   KI: 'vice', GI: 'vice', BQ: 'vice', WQ: 'vice', CM: 'vice',
+  AC: 'royal',
+  JK: 'vice', TH: 'vice', TW: 'vice', EL: 'vice',
+  RS: 'middle', BS: 'middle', NU: 'pawn',
   KY: 'middle', KE: 'middle', HI: 'middle', KA: 'middle',
   BN: 'middle', BR: 'middle', BB: 'middle', WN: 'middle', WR: 'middle', WB: 'middle',
   CA: 'middle', CG: 'middle', CR: 'middle',

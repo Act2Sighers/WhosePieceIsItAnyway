@@ -5,7 +5,7 @@ export type Team = 0 | 1; // 0 = 左, 1 = 右
 
 /**
  * ルール。
- *   standard … 原作準拠。成りは従来どおり、王駒は玉将・キング・ラージャに限る
+ *   standard … 原作準拠。成りは従来どおり、王駒は玉将・キング・ラージャ・エースに限る
  *   rich     … どの駒でも王駒にでき、駒種ごとの「成り」と「王位覚醒」が働く
  */
 export type RuleSet = 'standard' | 'rich';
@@ -63,6 +63,12 @@ export interface Unit {
   awakenReadyAt?: number;
   /** 攻撃・移動を行った回数（【開発】【発見】） */
   deeds?: number;
+  /** 持ち数（エース・ナンバーズ）。動き方が持ち数ごとに変わる */
+  count?: number;
+  /** 持ち数：次に時間経過で成長する時刻（成長の条件が time のとき） */
+  growAt?: number;
+  /** 持ち数：成長に向けて数えている行動の回数（成長の条件が action・deed のとき） */
+  growActs?: number;
   /** 見た目の差し替え（graphics/unique/ の画像のファイル名）。label なら駒種名を添える */
   skin?: { image: string; label: boolean };
   /** インナー・ボムの爆発待ち：この時刻に爆発して消える */
@@ -254,6 +260,8 @@ export type BattleEvent =
   | { type: 'bond'; uid: number; target: number; time: number }
   /** 【調略】uid が by の陣営に寝返った */
   | { type: 'convert'; uid: number; by: number; time: number }
+  /** 持ち数を持つ駒が成長した（count は成長後の持ち数） */
+  | { type: 'grow'; uid: number; count: number; time: number }
   /** 【海峡渡り】(x,y) に水脈ができた（id は地形効果の番号） */
   | { type: 'vein'; id: number; x: number; y: number; team: Team; time: number }
   /** 水脈を target が踏んだ */

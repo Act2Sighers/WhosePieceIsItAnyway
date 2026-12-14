@@ -1,17 +1,27 @@
 // 図鑑：画面に出す説明文（リッチルール）を1か所にまとめる。
 //
 // 説明は2段構え：
-//   SUMMARY   … 駒種26種それぞれの「大まかに伝わる説明」（特徴・成り・王位を1行ずつ）
+//   SUMMARY   … 編成で置ける駒種それぞれの「大まかに伝わる説明」（特徴・成り・王位を1行ずつ）
 //   詳細      … 成り・王位覚醒は「条件」と「効果」に分け、効果の中に出てくる別の要素
 //               （成り先・変身先の駒、召喚・設置される駒、技、法術、地形効果、用語）は
 //               それぞれ独立した項目として書き、参照（Ref）でつなぐ。
 // 数値は RICH などから埋め込むので、調整すると説明も自動で変わる。
-import { PAWN_CLASS, RICH, RULUM_MAX, SPELLS, awakeningOf, promotionOf, type SpellId } from './abilities';
-import { PIECES, PLACEABLE_IDS, ROYAL_HP_BONUS, STANDING_LABEL, STANDING_ORDER, kindsOfStanding, type PieceId } from './pieces';
+import { LONGING_POOL, PAWN_CLASS, RICH, RULUM_MAX, SPELLS, awakeningOf, promotionOf, type SpellId } from './abilities';
+import { COUNT_MAX, GROWTH, PIECES, PLACEABLE_IDS, ROYAL_HP_BONUS, STANDING_LABEL, STANDING_ORDER, kindsOfStanding, type PieceId } from './pieces';
 import type { Technique } from './types';
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const P = (k: PieceId) => PIECES[k].name;
+
+/** 【憧れ】の候補の名前（チェスの駒は黒・白を省く） */
+const LONGING_NAMES = LONGING_POOL.map((k) => (k.length === 1 ? P(`B${k}` as PieceId).replace(/^黒の/, '') : P(k as PieceId)));
+
+/** 成長の条件の説明 */
+export function growthText(): string {
+  if (GROWTH.mode === 'time') return `${GROWTH.every} 秒経過するごと`;
+  const n = GROWTH.every === 1 ? '' : ` ${GROWTH.every} 回`;
+  return GROWTH.mode === 'action' ? `行動（待機を含む）を${n || '1回'}するごと` : `待機以外の行動を${n || '1回'}するごと`;
+}
 
 /** 図鑑の分類 */
 export type CodexCat = 'kind' | 'form' | 'summon' | 'technique' | 'spell' | 'terrain' | 'term';
@@ -33,7 +43,7 @@ export interface Summary {
 }
 
 export const SUMMARY: Record<PieceId, Summary> = {
-  FU: { role: '前へ1マスずつ進む先兵。数で並べて押し上げる。', promo: '最奥で【憧れ】：飛車・クイーン・ラージャなど15種のどれかに変身。', royal: '【目覚め】：一度だけ自陣で復活する（未発動なら憧れも発動）。' },
+  FU: { role: '前へ1マスずつ進む先兵。数で並べて押し上げる。', promo: `最奥で【憧れ】：飛車・クイーン・ラージャ・エースなど${LONGING_POOL.length}種のどれかに変身。`, royal: '【目覚め】：一度だけ自陣で復活する（未発動なら憧れも発動）。' },
   KY: { role: '前へまっすぐ突進する。', promo: '最奥で「海霊」に（前・斜め・後ろへ突進）。', royal: '最初から海霊。味方を飛び越えて動け、跳んだ跡に「水脈」を残す。' },
   KE: { role: '前方へ跳ぶ。間の駒を飛び越えられる。', promo: '最奥で「山霊」に（縦にも横にも跳べる）。', royal: '最初から山霊。動いた跡に味方を回復する「実り」が生える。' },
   GI: { role: '前と斜めに動く守り手。', promo: '【献身】王駒の隣で契約し、王駒へのダメージを肩代わりする。', royal: '【鏡の使命】味方が多くのダメージを受けると、全員に装甲を付ける。' },
@@ -59,6 +69,14 @@ export const SUMMARY: Record<PieceId, Summary> = {
   CR: { role: '縦横に突進する。法力を持つ。', promo: '【神託】法力が満ちると法術「操波」：両脇から波を走らせる。', royal: '「ラージャダーナ」に変身（全方向に突進）。大技「操海」で盤の端から大波。' },
   CM: { role: '斜めに1マス動く。法力を持つ。', promo: '【天啓】最初から法術「祝福」：周りの味方を回復する。', royal: '「ナーガ」に変身（曲がりながら最大3マス）。大技「祝宴」で盤に花畑。' },
   CK: { role: '全方向へ1マス。チャトランガの王。法力を持つ。', promo: '【天啓】最初から法術「神眼」：端まで進み、反対側へ抜けて攻撃する。', royal: '「デーヴァ」に変身（どこへでも瞬間移動）。大技「星喰い」で盤の端を消す。' },
+  NU: { role: '持ち数2から成長し、数が増えるほど動ける向きが増える先兵。', promo: 'まだ無い（未定）。', royal: 'まだ無い（未定）。' },
+  RS: { role: '前後に突進するか、斜めへ1マス。', promo: 'まだ無い（未定）。', royal: 'まだ無い（未定）。' },
+  BS: { role: '左右に突進するか、斜めへ1マス。', promo: 'まだ無い（未定）。', royal: 'まだ無い（未定）。' },
+  EL: { role: '桂馬跳びで8方向へ跳ぶか、前・左右へ1マス。', promo: 'まだ無い（未定）。', royal: 'まだ無い（未定）。' },
+  TW: { role: '前後左右の2マス先へ跳ぶか、全方向へ1マス。', promo: 'まだ無い（未定）。', royal: 'まだ無い（未定）。' },
+  TH: { role: '前・斜めの2マス先へ跳ぶか、全方向へ1マス。', promo: 'まだ無い（未定）。', royal: 'まだ無い（未定）。' },
+  JK: { role: '全方向に突進する。', promo: 'まだ無い（未定）。', royal: 'まだ無い（未定）。' },
+  AC: { role: '持ち数1から成長し、数が増えるほど動ける向きが増える。トランプの王。', promo: 'まだ無い（未定）。', royal: 'まだ無い（未定）。' },
 } as Record<PieceId, Summary>;
 
 // ---------------------------------------------------------------- 成り・王位覚醒（詳細）
@@ -90,7 +108,8 @@ const TEXTS: Partial<Record<PieceId, Texts>> = {
     promo: {
       cond: LAST,
       effect: [
-        '次の15種からランダムに1つになり、HPを最大HPの ' + pct(RICH.longingHeal) + ' 回復する：飛車・角行・銀将・金将・玉将・ナイト・ルーク・ビショップ・クイーン・キング・アシュヴァ・ガジャ・ラタ・マントリ・ラージャ（チェスの駒は黒・白のどちらか）',
+        `次の${LONGING_POOL.length}種からランダムに1つになり、HPを最大HPの ${pct(RICH.longingHeal)} 回復する：${LONGING_NAMES.join('・')}（チェスの駒は黒・白のどちらか）`,
+        'エースになったときは持ち数1から始まり、成長する（王位を持っているかどうかに関わらない）',
         'なった先の駒の成りは使えない。ただし王位を持っている歩兵なら使える（【献身】だけは王位を持っている間は使えない）',
       ],
       refs: [],
@@ -491,6 +510,15 @@ const terms: Entry[] = [
       '成り先・変身先・召喚物は地位を持たない（成ると元の地位から外れる）。',
     ],
     refs: r('term', 'pawn'),
+  },
+  {
+    id: 'holding', name: '持ち数・成長',
+    text: [
+      `${P('AC')}と${P('NU')}が持つ数。初期値は${P('AC')} ${PIECES.AC.countStart}・${P('NU')} ${PIECES.NU.countStart}。${growthText()}に「成長」して1増える（最大 ${COUNT_MAX}）。`,
+      '持ち数で変わるのは動き方（＝攻撃できるマス）だけで、HP・攻撃力・行動間隔は変わらない。持ち数ごとの動き方は、トランプの各数の札のスートの並びがモチーフ。',
+      `持ち数 11〜13 の動きは${P('EL')}・${P('TW')}・${P('TH')}と同じ。2マス先への動きは全て跳躍（間の駒を飛び越える）。`,
+      'どちらのルールでも使う。【調略】で寝返っても持ち数は引き継ぐ。【憧れ】でエースになった歩兵は持ち数1から。',
+    ],
   },
   { id: 'pawn', name: 'ポーン格', text: [`地位の1つ。${PAWN_CLASS.map(P).join('・')}のこと。【灯の導き】の判定、「喚起」の対象、「星喰い」で消える駒などで区別される。`], refs: r('term', 'standing') },
   { id: 'rulum', name: '法力・法術', text: [`チャトランガの駒（と変身先）が持つ力。移動・攻撃するたびに1得る（法術を使った行動では得ない）。上限は駒ごとに決まっている（${rulumList}）。`, '法術は法力を払って使う特殊な行動。決まった法力を払う「小技」（成りで修得）と、上限まで溜まった法力を全て払う「大技」（王位覚醒で修得）がある。', '使った後は通常の行動間隔だけ待つ。移動を伴う法術は突進と同じく移動したマス数ぶんの硬直があり、大技はさらに1秒の硬直が加わる。'] },

@@ -282,12 +282,17 @@ export const PAWN_CLASS: PieceId[] = kindsOfStanding('pawn');
 export const DEATH_ABILITY_KINDS: PieceId[] = ['FU', 'BP', 'WP'];
 
 /** 【憧れ】の候補（チェスの駒は黒・白をランダムに選ぶ） */
-export const LONGING_POOL = ['HI', 'KA', 'GI', 'KI', 'OU', 'N', 'R', 'B', 'Q', 'K', 'CA', 'CG', 'CR', 'CM', 'CK'] as const;
+export const LONGING_POOL = ['HI', 'KA', 'GI', 'KI', 'OU', 'N', 'R', 'B', 'Q', 'K', 'CA', 'CG', 'CR', 'CM', 'CK', 'AC', 'JK', 'TH', 'TW', 'EL'] as const;
 
 export type LongingLook = 'Agile' | 'Charge' | 'Veteran' | 'Legend';
 
 /** 【憧れ】で置き換わった駒種に応じた歩兵ちゃんの見た目 */
+/** 動きからは決めない見た目（トランプの駒） */
+const LONGING_LOOK: Partial<Record<PieceId, LongingLook>> = { AC: 'Legend', JK: 'Charge', TH: 'Veteran', TW: 'Veteran', EL: 'Agile' };
+
 export function longingLook(kind: PieceId): LongingLook {
+  const fixed = LONGING_LOOK[kind];
+  if (fixed) return fixed;
   if (['OU', 'BK', 'WK', 'CK'].includes(kind)) return 'Legend';
   const d = PIECES[kind];
   if (d.slides.length) return 'Charge';

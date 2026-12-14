@@ -1,4 +1,4 @@
-import { BOARD_SIZE, PIECES, pieceDef, slideMultiplier, type PieceDef, type Vec } from './pieces';
+import { BOARD_SIZE, PIECES, pieceDefAt, slideMultiplier, type PieceDef, type Vec } from './pieces';
 import { bounds, farColumn, inBounds } from './bounds';
 export { inBounds } from './bounds';
 import { PAWN_CLASS, RICH, SPELLS, type SpellId } from './abilities';
@@ -256,8 +256,9 @@ export function toWorld(v: Vec, team: Team): [number, number] {
   return [v[0] * forwardSign(team), v[1]];
 }
 
+/** 駒の今の定義（ルールの性能と、持ち数による動き方を反映） */
 export function defOf(u: Unit): PieceDef {
-  return pieceDef(u.kind, !!u.rich);
+  return pieceDefAt(u.kind, !!u.rich, u.count);
 }
 
 /** 敵の攻撃・爆発の対象になるか（開拓地・爆発待ちは対象外） */

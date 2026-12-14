@@ -78,6 +78,10 @@ export interface PieceDrawOpts {
   noLabel?: boolean;
   /** 番号付きの別パターンの絵から1つ選ぶための値（戦闘中の駒は uid） */
   variant?: number;
+  /** 持ち数（省略時は駒種の初期値。持ち数を持たない駒には出さない） */
+  count?: number;
+  /** 成長した直後の強調（0〜1。1 で最大） */
+  countPop?: number;
 }
 
 /** 作り置きした駒の絵（古いものから捨てる） */
@@ -135,8 +139,10 @@ export function drawPiece(
 ) {
   const original = opts.original ?? kind;
   const { sprite: sp, label } = resolveSprite(kind, original, opts.promoted ?? kind !== original, opts.skin, opts.variant);
+  const count = opts.count ?? PIECES[kind].countStart;
   if (!sp) {
     drawPiecePlaceholder(ctx, kind, team, cx, cy, size);
+    if (count && !opts.noLabel) drawCountBadge(ctx, count, cx, cy, size, opts.countPop ?? 0);
     return;
   }
   const raw = size / Math.max(sp.w, sp.h);
@@ -161,6 +167,30 @@ export function drawPiece(
   }
   ctx.restore();
   if (label && !opts.noLabel) drawPromoLabel(ctx, label, cx, cy + size * 0.36, size);
+  if (count && !opts.noLabel) drawCountBadge(ctx, count, cx, cy, size, opts.countPop ?? 0);
+}
+
+/** 持ち数の札（駒の右上。トランプの札の隅の数字のように） */
+function drawCountBadge(ctx: CanvasRenderingContext2D, count: number, cx: number, cy: number, size: number, pop: number) {
+  const text = String(count);
+  ctx.save();
+  const k = 1 + 0.35 * pop;
+  const fs = Math.max(8, Math.round(size * 0.2));
+  const w = (fs * (text.length > 1 ? 1.15 : 0.8) + 4) * k, h = (fs + 3) * k;
+  const x = cx + size * 0.44 - w, y = cy - size * 0.47;
+  ctx.fillStyle = '#f7fbff';
+  ctx.strokeStyle = pop > 0 ? '#ffcf6b' : '#3b6aa8';
+  ctx.lineWidth = pop > 0 ? 2 : 1;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 3);
+  ctx.fill();
+  ctx.stroke();
+  ctx.font = `bold ${Math.round(fs * k)}px system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#1f4f8f';
+  ctx.fillText(text, x + w / 2, y + h / 2 + 0.5);
+  ctx.restore();
 }
 
 /** unique 表示で成ったときに添える成り先の名前 */
@@ -184,7 +214,7 @@ function drawPromoLabel(ctx: CanvasRenderingContext2D, text: string, cx: number,
 }
 
 const PLACEHOLDER_FILL: Record<string, string> = {
-  shogi: '#f1d9a6', 'chess-black': '#3a3a40', 'chess-white': '#ecebe4', chaturanga: '#e3a965',
+  shogi: '#f1d9a6', 'chess-black': '#3a3a40', 'chess-white': '#ecebe4', chaturanga: '#e3a965', trump: '#bcd7f2',
 };
 
 /** 画像がどこにも無い駒の代用：流派ごとの色の矩形＋駒名 */
