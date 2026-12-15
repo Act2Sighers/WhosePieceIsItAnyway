@@ -25,9 +25,11 @@ export type PieceId =
   // 【フルオート・タレット】のタレット
   | 'TR'
   // トランプ（原作の無いオリジナルの流派）：エース・ジョーカー・サーティーン・トゥウェルヴ・イレヴン・レッドスート・ブラックスート・ナンバーズ
-  | 'AC' | 'JK' | 'TH' | 'TW' | 'EL' | 'RS' | 'BS' | 'NU';
+  | 'AC' | 'JK' | 'TH' | 'TW' | 'EL' | 'RS' | 'BS' | 'NU'
+  // 麻雀（原作の無いオリジナルの流派）：一索・九萬・三元牌・花牌・風牌・筒子、筒子の成り先の赤牌
+  | 'MS' | 'MN' | 'MJ' | 'MF' | 'MW' | 'MD' | 'MR';
 
-export type Family = 'shogi' | 'chess' | 'chaturanga' | 'trump';
+export type Family = 'shogi' | 'chess' | 'chaturanga' | 'trump' | 'mahjong';
 
 export interface PieceDef {
   id: PieceId;
@@ -54,6 +56,8 @@ export interface PieceDef {
    * 動き方が持ち数ごとの表（COUNT_STEPS）に変わる。steps には初期値の動きを入れておく。
    */
   countStart?: number;
+  /** 翻（Han）の基本値（麻雀の駒だけが持つ。鳴きで一時的に上下する） */
+  han?: number;
 
   /** 成り先（複数ならランダム） */
   promoteTo?: PieceId[];
@@ -185,6 +189,16 @@ const S_ELEVEN = { hp: 90, atk: 14, stepAtk: 14, interval: 1.15, value: 22 };
 /** レッドスート・ブラックスート */
 const S_SUITS = { hp: 110, atk: 14, stepAtk: 14, interval: 1.2, value: 28 };
 const S_NUMBERS = { hp: 55, atk: 8, stepAtk: 8, interval: 1.1, value: 10 };
+// ---- 麻雀（試験的な調整：スタンダードルールでの各流派プリセットとの勝率が五分前後になるように） ----
+// 鳴きで翻が上がると攻撃力が上がるので、筒子以外は同じ動きの駒より攻撃力を1低くしている。
+/** 一索（王駒でないときの素の性能）：王格だが8方向へ突進する */
+const S_SPARROW = { hp: 100, atk: 12, stepAtk: 12, interval: 1.25, value: 30 };
+/** 九萬：副将格だが8方向へ1マス */
+const S_NINE = { hp: 100, atk: 12, stepAtk: 12, interval: 1.0, value: 26 };
+const S_JIANPAI = { ...S_KNIGHT, atk: 16, stepAtk: 16 };
+const S_FLOWERS = { ...S_BISHOP, atk: 13, stepAtk: 13 };
+const S_WINDS = { ...S_ROOK, atk: 13, stepAtk: 13 };
+const S_RED_FIVE = { hp: 90, atk: 12, stepAtk: 12, interval: 1.0, value: 24 };
 
 const SHOGI_ZONE = 1;
 const CHESS_ZONE = 1;
@@ -230,6 +244,14 @@ function chaturanga(
   stats: typeof S_PAWN,
 ): PieceDef {
   return { id, name, glyph, family: 'chaturanga', ...stats, ...move };
+}
+
+function mahjong(
+  id: PieceId, name: string, glyph: string,
+  move: Pick<PieceDef, 'steps' | 'slides' | 'extraAttacks'> & Partial<PieceDef>,
+  stats: typeof S_PAWN,
+): PieceDef {
+  return { id, name, glyph, family: 'mahjong', han: 1, ...stats, ...move };
 }
 
 function trump(
@@ -313,12 +335,26 @@ const list: PieceDef[] = [
   trump('BS', 'ブラックスート', 'B', { steps: DIAG, slides: SIDE, extraAttacks: none }, S_SUITS),
   // ナンバーズ：持ち数2から成長する。ポーン格だが、初回2マス・斜め前への攻撃は無い
   trump('NU', 'ナンバーズ', 'N', { steps: COUNT_STEPS[2], slides: none, extraAttacks: none, countStart: 2 }, S_NUMBERS),
+  // ---- 麻雀 ----
+  // 一索：8方向へ突進する王格
+  mahjong('MS', '一索', '索', { steps: none, slides: ALL8, extraAttacks: none }, S_SPARROW),
+  // 九萬：8方向へ1マスの副将格
+  mahjong('MN', '九萬', '萬', { steps: ALL8, slides: none, extraAttacks: none }, S_NINE),
+  // 三元牌：前後2マス＋左右1マス、左右2マス＋前後1マスへ跳躍（發＝跳ねる・中＝当たる）
+  mahjong('MJ', '三元牌', '元', { steps: KNIGHT, slides: none, extraAttacks: none }, S_JIANPAI),
+  // 花牌：斜めへ突進（四季）／風牌：前後左右へ突進（方角）
+  mahjong('MF', '花牌', '花', { steps: none, slides: DIAG, extraAttacks: none }, S_FLOWERS),
+  mahjong('MW', '風牌', '風', { steps: none, slides: ORTHO, extraAttacks: none }, S_WINDS),
+  // 筒子：前へ1マス（初回のみ2マス）、斜め前を攻撃。最奥で赤牌に
+  mahjong('MD', '筒子', '筒', { steps: [F], slides: none, extraAttacks: FWD_DIAG, pawnDouble: true, promoteTo: ['MR'], promoZone: 1 }, S_PAWN),
+  // 赤牌：前・前斜め・後斜めへ1マス。翻の基本値が 2
+  mahjong('MR', '赤牌', '赤', { steps: SILVER, slides: none, extraAttacks: none, promoted: true, han: 2 }, S_RED_FIVE),
 ];
 
 export const PIECES: Record<PieceId, PieceDef> = Object.fromEntries(list.map((d) => [d.id, d])) as Record<PieceId, PieceDef>;
 
 /** 原作で王の役割を持つ駒（プリセットの王駒や旧保存データの移行に使う。地位の「王格」と同じ顔ぶれ） */
-export const NATIVE_KING_IDS: PieceId[] = ['OU', 'BK', 'WK', 'CK', 'AC'];
+export const NATIVE_KING_IDS: PieceId[] = ['OU', 'BK', 'WK', 'CK', 'AC', 'MS'];
 
 // ---- 王位（王駒であること）による補正 ----
 /** 王駒になった駒の最大HPに加算される値 */
@@ -401,6 +437,7 @@ export const PALETTE_GROUPS: { label: string; ids: PieceId[] }[] = [
   { label: 'チェス（白）', ids: ['WP', 'WN', 'WR', 'WB', 'WQ', 'WK'] },
   { label: 'チャトランガ', ids: ['CP', 'CA', 'CG', 'CR', 'CM', 'CK'] },
   { label: 'トランプ', ids: ['NU', 'RS', 'BS', 'EL', 'TW', 'TH', 'JK', 'AC'] },
+  { label: '麻雀', ids: ['MD', 'MJ', 'MF', 'MW', 'MN', 'MS'] },
 ];
 
 export const PLACEABLE_IDS: PieceId[] = PALETTE_GROUPS.flatMap((g) => g.ids);
@@ -420,6 +457,7 @@ export const STANDING: Partial<Record<PieceId, Standing>> = {
   AC: 'royal',
   JK: 'vice', TH: 'vice', TW: 'vice', EL: 'vice',
   RS: 'middle', BS: 'middle', NU: 'pawn',
+  MS: 'royal', MN: 'vice', MJ: 'middle', MF: 'middle', MW: 'middle', MD: 'pawn',
   KY: 'middle', KE: 'middle', HI: 'middle', KA: 'middle',
   BN: 'middle', BR: 'middle', BB: 'middle', WN: 'middle', WR: 'middle', WB: 'middle',
   CA: 'middle', CG: 'middle', CR: 'middle',
@@ -431,6 +469,44 @@ export function standingOf(kind: PieceId): Standing | undefined {
 /** その地位の駒種（パレットの並び順） */
 export function kindsOfStanding(st: Standing): PieceId[] {
   return PLACEABLE_IDS.filter((k) => STANDING[k] === st);
+}
+
+// ---- 麻雀：色・鳴き・翻 ----
+/**
+ * 色：鳴きで数える駒の分け方（麻雀牌の絵柄の色がモチーフ）。全ての流派の駒に当てはめる。
+ * 元の駒（配置した駒）の地位で決まり、成っても変身しても王位を得ても変わらない。召喚物には色が無い（数えない）。
+ */
+export type TileColor = 'green' | 'red' | 'white';
+export const TILE_COLOR_OF: Record<Standing, TileColor> = { royal: 'green', vice: 'green', middle: 'red', pawn: 'white' };
+export const TILE_COLOR_LABEL: Record<TileColor, string> = { green: '緑', red: '赤', white: '白' };
+/** 元の駒種の色（地位の無い駒種＝召喚物などは undefined） */
+export function tileColorOfKind(kind: PieceId): TileColor | undefined {
+  const st = STANDING[kind];
+  return st ? TILE_COLOR_OF[st] : undefined;
+}
+/**
+ * 鳴き：麻雀の駒が待機の代わりに行う（麻雀の駒は待機できない）。
+ * 自身と同じ行・同じ列（敵味方を問わない）で、自身と同じ色の駒を自身も含めて数え、良い方の結果を採る。
+ *   2体 → 翻 +1／3体 → 翻 +2／1体（自分だけ）→ ±0／4体以上 → 翻 −1
+ * 結果は duration 秒続き、次に鳴くと上書きされる（±0 なら元に戻る）。
+ */
+export const NAKI = {
+  duration: 6,
+  /** 翻1つごとの攻撃力の増減（翻1が基準） */
+  atkPerHan: 0.2,
+  /** 攻撃力の倍率の下限 */
+  minFactor: 0.4,
+};
+/** 同じ色の駒の数 → 翻の増減 */
+export function nakiDelta(n: number): number {
+  if (n >= 4) return -1;
+  if (n === 3) return 2;
+  if (n === 2) return 1;
+  return 0;
+}
+/** 翻による攻撃力の倍率 */
+export function hanFactor(han: number): number {
+  return Math.max(NAKI.minFactor, 1 + NAKI.atkPerHan * (han - 1));
 }
 
 // ---- ルール定数 ----

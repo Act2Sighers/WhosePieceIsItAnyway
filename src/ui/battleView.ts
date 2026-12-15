@@ -1,9 +1,9 @@
 import type { Battle } from '../core/battle';
 import { RICH, SPELLS, promotionOf, promotionProgress, rulumMax } from '../core/abilities';
-import { BOARD_SIZE as BOARD_N, PIECES } from '../core/pieces';
-import { dayPhase, isCounted, isEdgeCell, lightningCells, lightningDamageAt, liveCogs, onSunLine, royalTrait } from '../core/rules';
+import { BOARD_SIZE as BOARD_N, PIECES, TILE_COLOR_LABEL } from '../core/pieces';
+import { dayPhase, hanOf, isCounted, isEdgeCell, lightningCells, lightningDamageAt, liveCogs, onSunLine, royalTrait } from '../core/rules';
 import type { BattleEvent, Unit } from '../core/types';
-import { CANVAS_PX, CELL, PAD, TEAM_COLOR, TEAM_PLATE, cellCenter, drawBoard, drawCrown, drawPiece, hpColor } from './draw';
+import { CANVAS_PX, CELL, PAD, TEAM_COLOR, TEAM_PLATE, TILE_COLOR_HEX, cellCenter, drawBoard, drawCrown, drawPiece, hpColor } from './draw';
 import { resolveSprite, shortName } from './sprites';
 
 /** 駒の移動アニメーション（via があればそこで折り返す：【壁蹴り】。hop なら等速で2回跳ぶ：【クリスタル・ハイファイブ】） */
@@ -26,6 +26,8 @@ interface Visual {
   aim?: number;
   /** 持ち数が成長した時刻（札を一瞬大きく見せる） */
   growT?: number;
+  /** 鳴きで翻が変わった時刻 */
+  nakiT?: number;
 }
 
 /** 攻撃演出。座標はキャンバス上のピクセル */
@@ -445,6 +447,22 @@ export class BattleView {
         }
         case 'grow': {
           this.v(e.uid).growT = e.time;
+          break;
+        }
+        case 'naki': {
+          // 鳴きは待機の代わりに何度も起きるので、翻が変わったときだけ知らせる
+          if (e.han === e.prev) break;
+          const u = this.unit(e.uid);
+          this.v(e.uid).nakiT = e.time;
+          const [px, py] = cellCenter(u.x, u.y);
+          const up = e.han > e.prev;
+          this.popups.push({ x: px, y: py - 26, text: `鳴き ${e.han}翻`, color: up ? '#ffd36b' : '#b9c2d0', t0: e.time });
+          if (e.n >= 2) for (const [cx, cy] of e.cells) {
+            const [qx, qy] = cellCenter(cx, cy);
+            this.fx.push({ kind: 'ring', x: qx, y: qy, color: TILE_COLOR_HEX[e.color], t0: e.time });
+          }
+          const how = e.n >= 2 ? `${e.line === 'row' ? '行' : '列'}の${TILE_COLOR_LABEL[e.color]}が${e.n}体` : '揃わず';
+          this.onLog({ time: e.time, text: `${this.label(u)} が鳴いた（${how}）→ ${e.han}翻`, cls: u.team === 0 ? 'l' : 'r' });
           break;
         }
         case 'convert': {
@@ -1863,6 +1881,8 @@ export class BattleView {
           look: u.look,
           count: u.count,
           countPop: v?.growT !== undefined && t >= v.growT && t - v.growT < 0.35 ? 1 - (t - v.growT) / 0.35 : 0,
+          han: u.alive ? hanOf(u, t) : undefined,
+          hanPop: v?.nakiT !== undefined && t >= v.nakiT && t - v.nakiT < 0.35 ? 1 - (t - v.nakiT) / 0.35 : 0,
         });
       }
       // 【スタミナ・デリバリー】行動ゲージが速く溜まっている間の印

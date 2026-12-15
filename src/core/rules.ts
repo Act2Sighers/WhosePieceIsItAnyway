@@ -1,4 +1,4 @@
-import { BOARD_SIZE, PIECES, pieceDefAt, slideMultiplier, type PieceDef, type Vec } from './pieces';
+import { BOARD_SIZE, PIECES, hanFactor, nakiDelta, pieceDefAt, slideMultiplier, tileColorOfKind, type PieceDef, type TileColor, type Vec } from './pieces';
 import { bounds, farColumn, inBounds } from './bounds';
 export { inBounds } from './bounds';
 import { PAWN_CLASS, RICH, SPELLS, type SpellId } from './abilities';
@@ -611,9 +611,58 @@ export function liveCogs(u: Unit): number {
   return n;
 }
 
-/** 攻撃力の倍率（【手管】の歯車・主人、【お喋り】）。(x,y) は攻撃の始点 */
+// ---------------- 麻雀：色・鳴き・翻 ----------------
+
+/** 駒の色（元の駒の地位で決まる。召喚物など地位の無い駒は undefined＝数えない） */
+export function tileColorOf(u: Unit): TileColor | undefined {
+  return tileColorOfKind(u.stats.originalKind);
+}
+
+/** 麻雀の駒（鳴きができ、待機ができない）か */
+export function canNaki(u: Unit): boolean {
+  return PIECES[u.kind].family === 'mahjong';
+}
+
+/** 時刻 time での翻（麻雀の駒でなければ undefined）。基本値に、効果中の鳴きの増減を足す（0 未満にはならない） */
+export function hanOf(u: Unit, time: number): number | undefined {
+  const base = PIECES[u.kind].han;
+  if (base === undefined) return undefined;
+  const d = u.naki && time < u.naki.until ? u.naki.delta : 0;
+  return Math.max(0, base + d);
+}
+
+export interface NakiResult {
+  delta: number;
+  n: number;
+  color: TileColor;
+  line: 'row' | 'col';
+  cells: [number, number][];
+}
+
+/** 鳴きの判定：同じ行・同じ列それぞれで同じ色の駒（自身を含む・敵味方を問わない）を数え、良い方を採る */
+export function nakiResult(board: BoardLike, u: Unit): NakiResult | null {
+  const color = tileColorOf(u);
+  if (!color) return null;
+  const rank = (d: number) => (d < 0 ? -1 : d);
+  let best: NakiResult | null = null;
+  for (const line of ['row', 'col'] as const) {
+    const cells: [number, number][] = [];
+    for (const a of board.units) {
+      if (!a.alive || a.bombAt !== undefined) continue;
+      if (line === 'row' ? a.y !== u.y : a.x !== u.x) continue;
+      if (tileColorOf(a) === color) cells.push([a.x, a.y]);
+    }
+    const r: NakiResult = { delta: nakiDelta(cells.length), n: cells.length, color, line, cells };
+    if (!best || rank(r.delta) > rank(best.delta)) best = r;
+  }
+  return best;
+}
+
+/** 攻撃力の倍率（【手管】の歯車・主人、【お喋り】、翻）。(x,y) は攻撃の始点 */
 export function attackMultiplier(board: BoardLike, u: Unit, x = u.x, y = u.y): number {
   let m = 1;
+  const han = hanOf(u, board.time);
+  if (han !== undefined && han !== 1) m *= hanFactor(han);
   if (u.master?.alive && u.master.team === u.team) m *= 1 + RICH.cogAtk;
   if (u.cogs) m *= 1 + RICH.masterAtkPerCog * liveCogs(u);
   if (u.chatty) m *= chattyFactor(board, u, x, y);

@@ -7,7 +7,10 @@
 //               それぞれ独立した項目として書き、参照（Ref）でつなぐ。
 // 数値は RICH などから埋め込むので、調整すると説明も自動で変わる。
 import { LONGING_POOL, PAWN_CLASS, RICH, RULUM_MAX, SPELLS, awakeningOf, promotionOf, type SpellId } from './abilities';
-import { COUNT_MAX, GROWTH, PIECES, PLACEABLE_IDS, ROYAL_HP_BONUS, STANDING_LABEL, STANDING_ORDER, kindsOfStanding, type PieceId } from './pieces';
+import {
+  COUNT_MAX, GROWTH, NAKI, PIECES, PLACEABLE_IDS, ROYAL_HP_BONUS, STANDING_LABEL, STANDING_ORDER, TILE_COLOR_LABEL, TILE_COLOR_OF, hanFactor, kindsOfStanding,
+  type PieceId,
+} from './pieces';
 import type { Technique } from './types';
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
@@ -77,6 +80,12 @@ export const SUMMARY: Record<PieceId, Summary> = {
   TH: { role: '前・斜めの2マス先へ跳ぶか、全方向へ1マス。', promo: 'まだ無い（未定）。', royal: 'まだ無い（未定）。' },
   JK: { role: '全方向に突進する。', promo: 'まだ無い（未定）。', royal: 'まだ無い（未定）。' },
   AC: { role: '持ち数1から成長し、数が増えるほど動ける向きが増える。トランプの王。', promo: 'まだ無い（未定）。', royal: 'まだ無い（未定）。' },
+  MD: { role: '前へ進み、斜め前を攻撃する。待機の代わりに鳴いて翻を上げる。', promo: '最奥で「赤牌」に（翻の基本値が2）。', royal: 'まだ無い（未定）。' },
+  MJ: { role: '桂馬跳びで8方向へ跳ぶ。待機の代わりに鳴いて翻を上げる。', promo: 'まだ無い（未定）。', royal: 'まだ無い（未定）。' },
+  MF: { role: '斜めに突進する。待機の代わりに鳴いて翻を上げる。', promo: 'まだ無い（未定）。', royal: 'まだ無い（未定）。' },
+  MW: { role: '縦横に突進する。待機の代わりに鳴いて翻を上げる。', promo: 'まだ無い（未定）。', royal: 'まだ無い（未定）。' },
+  MN: { role: '全方向へ1マス。待機の代わりに鳴いて翻を上げる。', promo: 'まだ無い（未定）。', royal: 'まだ無い（未定）。' },
+  MS: { role: '全方向に突進する。麻雀の王。待機の代わりに鳴いて翻を上げる。', promo: 'まだ無い（未定）。', royal: 'まだ無い（未定）。' },
 } as Record<PieceId, Summary>;
 
 // ---------------------------------------------------------------- 成り・王位覚醒（詳細）
@@ -435,6 +444,15 @@ const forms: Entry[] = [
   { id: 'NY', piece: 'NY', name: P('NY'), from: '香車の成り（スタンダードルール）', text: ['金将と同じ動き。'] },
   { id: 'NK', piece: 'NK', name: P('NK'), from: '桂馬の成り（スタンダードルール）', text: ['金将と同じ動き。'] },
   { id: 'NG', piece: 'NG', name: P('NG'), from: '銀将の成り（スタンダードルール）', text: ['金将と同じ動き。'] },
+  {
+    id: 'MR', piece: 'MR', name: P('MR'), from: '筒子の成り（最奥1列に到達したとき）',
+    text: [
+      '前・前斜め・後斜めへ1マス（銀将と同じ動き）。',
+      `翻の基本値が ${PIECES.MR.han}（鳴かなくても攻撃力が ${pct(hanFactor(PIECES.MR.han!))}）。鳴きによる翻の増減はこの ${PIECES.MR.han} に足される。`,
+      '色は元の駒（筒子）と同じ白のまま。成る前に鳴いた効果は、成った後も残る。',
+    ],
+    refs: r('term', 'naki'),
+  },
 ];
 
 const summons: Entry[] = [
@@ -508,8 +526,9 @@ const terms: Entry[] = [
       '駒種ごとに決まっている格付けのタグ。実際の強さや活躍とは必ずしも一致しない。',
       ...STANDING_ORDER.map((st) => `${STANDING_LABEL[st]}：${kindsOfStanding(st).map(P).join('・')}`),
       '成り先・変身先・召喚物は地位を持たない（成ると元の地位から外れる）。',
+      `地位ごとに、麻雀の鳴きで数える「色」が決まる（${STANDING_ORDER.map((st) => `${STANDING_LABEL[st]}＝${TILE_COLOR_LABEL[TILE_COLOR_OF[st]]}`).join('・')}）。色だけは元の駒の地位で決まり、成っても変わらない。`,
     ],
-    refs: r('term', 'pawn'),
+    refs: r('term', 'pawn', 'naki'),
   },
   {
     id: 'holding', name: '持ち数・成長',
@@ -519,6 +538,19 @@ const terms: Entry[] = [
       `持ち数 11〜13 の動きは${P('EL')}・${P('TW')}・${P('TH')}と同じ。2マス先への動きは全て跳躍（間の駒を飛び越える）。`,
       'どちらのルールでも使う。【調略】で寝返っても持ち数は引き継ぐ。【憧れ】でエースになった歩兵は持ち数1から。',
     ],
+  },
+  {
+    id: 'naki', name: '鳴き・翻・色',
+    text: [
+      `翻（Han）：麻雀の駒が持つ「価値」。基本値は 1（${P('MR')}は ${PIECES.MR.han}）。翻が 1 より高いと攻撃力が上がり、低いと下がる（翻1つにつき ${pct(NAKI.atkPerHan)}。翻2 で ${pct(hanFactor(2))}・翻3 で ${pct(hanFactor(3))}・翻0 で ${pct(hanFactor(0))}）。`,
+      '鳴き：麻雀の駒だけが行える行動。麻雀の駒は待機できず、待機する場面では代わりに必ず鳴く（待機と同じく、行動間隔の半分の時間で次の行動に移る）。',
+      '鳴くと、自身と同じ行・同じ列それぞれで、自身と同じ色の駒（自身を含む。敵味方を問わない）を数え、良い方の結果を採る：2体なら翻 +1、3体なら翻 +2、4体以上なら翻 −1、自分だけなら増減なし。',
+      `結果は ${NAKI.duration} 秒続く。効果中にもう一度鳴くと新しい結果で上書きされる（増減なしの結果になれば、それまでの効果は消える）。`,
+      `色：全ての流派の駒が持つ、鳴きで数える区別。王格・副将格は${TILE_COLOR_LABEL.green}、中層格は${TILE_COLOR_LABEL.red}、ポーン格は${TILE_COLOR_LABEL.white}（麻雀牌の絵柄の色がモチーフ）。元の駒（配置した駒）の地位で決まり、成っても変身しても王位を得ても変わらない。`,
+      '召喚物・設置物（実り・タレット・羽の民など）は色を持たず、数えない。爆発待ちの駒も数えない。',
+      'どちらのルールでも使う。',
+    ],
+    refs: r('term', 'standing'),
   },
   { id: 'pawn', name: 'ポーン格', text: [`地位の1つ。${PAWN_CLASS.map(P).join('・')}のこと。【灯の導き】の判定、「喚起」の対象、「星喰い」で消える駒などで区別される。`], refs: r('term', 'standing') },
   { id: 'rulum', name: '法力・法術', text: [`チャトランガの駒（と変身先）が持つ力。移動・攻撃するたびに1得る（法術を使った行動では得ない）。上限は駒ごとに決まっている（${rulumList}）。`, '法術は法力を払って使う特殊な行動。決まった法力を払う「小技」（成りで修得）と、上限まで溜まった法力を全て払う「大技」（王位覚醒で修得）がある。', '使った後は通常の行動間隔だけ待つ。移動を伴う法術は突進と同じく移動したマス数ぶんの硬直があり、大技はさらに1秒の硬直が加わる。'] },

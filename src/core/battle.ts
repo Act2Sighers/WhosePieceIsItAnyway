@@ -1,12 +1,12 @@
 import {
-  BOARD_SIZE, COUNT_MAX, DAMAGE_SPREAD, GROWTH, PIECES, ROYAL_HP_BONUS, START_JITTER, STIFF_PER_SQUARE, TIME_LIMIT, WAIT_FACTOR,
+  BOARD_SIZE, COUNT_MAX, DAMAGE_SPREAD, GROWTH, NAKI, PIECES, ROYAL_HP_BONUS, START_JITTER, STIFF_PER_SQUARE, TIME_LIMIT, WAIT_FACTOR,
   maxHpOf, type PieceId,
 } from './pieces';
 import { Rng } from './rng';
 import { allCells, fullBounds, inBounds as inBoard, useBounds, type Bounds } from './bounds';
 import {
   KNIGHT_JUMPS, aimLightning, attackMultiplier, blazeCells, blessCells, cutCells, gatePath, dashPath, evokeFactor, evokeTargets, foesOn, strikeLine, waveDamage, waveStreams, canAct, canBeHealed, chattyFactor, dayPhase, defOf, isEdgeCell, lunarFactor, onSunLine, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
-  aimOnslaught, lightningCells, lightningDamageAt, liveCogs, royalTrait, slideDamage,
+  aimOnslaught, canNaki, hanOf, lightningCells, lightningDamageAt, liveCogs, nakiResult, royalTrait, slideDamage,
   type BoardLike,
 } from './rules';
 import { chooseAction } from './ai';
@@ -656,6 +656,12 @@ export class Battle implements BoardLike {
     const def = defOf(u);
     u.stats.actions++;
 
+    // 麻雀の駒は待機できず、代わりに鳴く
+    if (a.kind === 'wait' && canNaki(u)) {
+      this.naki(u);
+      this.setCooldown(u, def.interval * WAIT_FACTOR);
+      return;
+    }
     if (a.kind === 'wait') {
       u.stats.waits++;
       this.emit({ type: 'wait', uid: u.uid, time: this.time });
@@ -735,7 +741,7 @@ export class Battle implements BoardLike {
 
     // 攻撃（攻撃力の倍率は始点で決まる：【お喋り】）
     const fx = u.x, fy = u.y;
-    const mul = this.rule === 'rich' ? attackMultiplier(this, u) : 1;
+    const mul = attackMultiplier(this, u);
     if (a.mode === 'slide' && a.dist > 0) {
       u.traveled += a.dist;
       if (!a.via) this.leaveVeins(u, fx, fy, a.endX, a.endY, a.dist);
@@ -1501,6 +1507,19 @@ export class Battle implements BoardLike {
     u.kind = to;
     this.setMaxHp(u, maxHpOf(to, u.isKing, !!u.rich), 'ratio');
     this.initCount(u);
+    // 麻雀の駒でなくなったら鳴きの効果は消える（赤牌に成っても鳴きの効果は残る）
+    if (!canNaki(u)) u.naki = undefined;
+  }
+
+  /** 麻雀の鳴き：同じ行・列の同じ色の駒を数えて、一定時間の翻の増減を決める（前の結果は上書き） */
+  private naki(u: Unit) {
+    const r = nakiResult(this, u);
+    u.stats.nakis = (u.stats.nakis ?? 0) + 1;
+    if (!r) return;
+    const prev = hanOf(u, this.time) ?? 1;
+    u.naki = r.delta ? { delta: r.delta, until: this.time + NAKI.duration } : undefined;
+    const han = hanOf(u, this.time) ?? 1;
+    this.emit({ type: 'naki', uid: u.uid, han, prev, n: r.n, color: r.color, line: r.line, cells: r.cells, time: this.time });
   }
 
   /** 【献身】対象の隣に着いた銀将が契約する */

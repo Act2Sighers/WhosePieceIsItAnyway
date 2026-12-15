@@ -1,11 +1,11 @@
-import type { PieceId } from './pieces';
+import type { PieceId, TileColor } from './pieces';
 import type { SpellId } from './abilities';
 
 export type Team = 0 | 1; // 0 = 左, 1 = 右
 
 /**
  * ルール。
- *   standard … 原作準拠。成りは従来どおり、王駒は玉将・キング・ラージャ・エースに限る
+ *   standard … 原作準拠。成りは従来どおり、王駒は玉将・キング・ラージャ・エース・一索に限る
  *   rich     … どの駒でも王駒にでき、駒種ごとの「成り」と「王位覚醒」が働く
  */
 export type RuleSet = 'standard' | 'rich';
@@ -33,6 +33,8 @@ export interface UnitStats {
   kills: number;
   actions: number;
   waits: number;
+  /** 鳴いた回数（麻雀） */
+  nakis?: number;
   promotedAt: number | null;
   /** 回復した量（【灯篭】【灯の導き】、自分の実り） */
   healDone: number;
@@ -69,6 +71,8 @@ export interface Unit {
   count?: number;
   /** 見た目のパターン番号（編成で決まっていればそれ。無ければ uid から選ぶ） */
   look?: number;
+  /** 麻雀：直近の鳴きの結果（翻の増減と、効果が切れる時刻） */
+  naki?: { delta: number; until: number };
   /** 持ち数：次に時間経過で成長する時刻（成長の条件が time のとき） */
   growAt?: number;
   /** 持ち数：成長に向けて数えている行動の回数（成長の条件が action・deed のとき） */
@@ -330,6 +334,11 @@ export type BattleEvent =
   /** 法力を得た（amount が 2 なら【開拓】の恩恵） */
   | { type: 'rulum'; uid: number; amount: number; time: number }
   | { type: 'wait'; uid: number; time: number }
+  /**
+   * 麻雀の鳴き。han は鳴いた後の翻、prev は鳴く前の翻、n は採った行・列の同じ色の駒の数、
+   * cells はその駒のマス（n が 1 なら自分だけ）
+   */
+  | { type: 'naki'; uid: number; han: number; prev: number; n: number; color: TileColor; line: 'row' | 'col'; cells: [number, number][]; time: number }
   | { type: 'end'; winner: Team | null; reason: string; time: number };
 
 export interface BattleResult {

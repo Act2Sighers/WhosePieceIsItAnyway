@@ -1,10 +1,10 @@
 import { Battle, SIM_DT, TECHNIQUE_NAME } from './core/battle';
 import { PRESETS, makePreset, migrateSetup, validateSetup, type PresetId } from './core/formations';
-import { COUNT_MAX, MAX_NON_KING, NATIVE_KING_IDS, PALETTE_GROUPS, PIECES, ROYAL_HP_BONUS, pieceDef, type PieceId } from './core/pieces';
+import { COUNT_MAX, MAX_NON_KING, NATIVE_KING_IDS, PALETTE_GROUPS, PIECES, ROYAL_HP_BONUS, TILE_COLOR_LABEL, pieceDef, type PieceId } from './core/pieces';
 import { Rng, randomSeed } from './core/rng';
-import type { RuleSet, Team, TeamSetup } from './core/types';
+import type { RuleSet, Team, TeamSetup, Unit } from './core/types';
 import { RICH, SPELLS, awakeningOf, promotionOf, promotionProgress, rulumMax } from './core/abilities';
-import { alliesAdjacent, defOf, attackMultiplier, chattyFactor, countDeficit, dayPhase, isCounted, liveTurrets, liveCogs, lunarFactor, onSunLine, royalTrait } from './core/rules';
+import { alliesAdjacent, defOf, attackMultiplier, chattyFactor, countDeficit, dayPhase, hanOf, isCounted, tileColorOf, liveTurrets, liveCogs, lunarFactor, onSunLine, royalTrait } from './core/rules';
 import { BattleView, type LogEntry } from './ui/battleView';
 import { BOARD_STYLES, boardStyle, setBoardStyle, type BoardStyle } from './ui/boardStyle';
 import { CodexView, kindCard } from './ui/codexView';
@@ -150,6 +150,20 @@ window.addEventListener('pointerup', (ev) => {
   else if (c) editor.moveOrSwap(d.x, d.y, c.x, c.y);
 });
 
+/** ツールチップの色・翻の行（色は全ての駒。翻は麻雀の駒だけ） */
+function hanLine(u: Unit): string {
+  const c = tileColorOf(u);
+  const han = battle ? hanOf(u, battle.time) : undefined;
+  let s = c ? `<br>色 ${TILE_COLOR_LABEL[c]}` : '';
+  if (han !== undefined) {
+    s += `　翻 ${han}`;
+    if (battle && u.naki && battle.time < u.naki.until) {
+      s += `（鳴き ${u.naki.delta > 0 ? '+' : ''}${u.naki.delta}・残り ${(u.naki.until - battle.time).toFixed(1)}秒）`;
+    }
+  }
+  return s;
+}
+
 /** 戦闘中、(px, py) にいる駒の情報をツールチップに出す */
 function showUnitTip(ev: PointerEvent, px: number, py: number) {
   if (!view || !battle) return;
@@ -169,6 +183,7 @@ function showUnitTip(ev: PointerEvent, px: number, py: number) {
       `<br>HP ${u.hp} / ${u.maxHp}　攻撃 ${d.slides.length ? d.atk : d.stepAtk}　間隔 ${d.interval}s` +
       (battle.rule === 'rich' && battle.actionRate(u) !== 1 ? `（行動ゲージ ×${battle.actionRate(u).toFixed(2)}）` : '')) +
     (u.count !== undefined ? `<br>持ち数 ${u.count}${u.count >= COUNT_MAX ? '（最大）' : ''}` : '') +
+    hanLine(u) +
     abilityLine(u) + (u.kind === 'TR' ? '<br>駒の数には数えない。桂馬跳びの位置の敵をランダムに撃つ' : '') +
     `<br>与ダメージ ${u.stats.damageDealt}　撃破 ${u.stats.kills}`;
   tooltip.classList.remove('hidden');
@@ -202,7 +217,7 @@ function refreshPanels() {
   panels.forEach((panel, i) => {
     const team = i as Team;
     const k = editor.kingOf(team);
-    const hint = rule === 'rich' ? 'パレットの「王冠」で別の駒に変更' : 'スタンダードルールでは玉将・キング・ラージャ・エースのみ';
+    const hint = rule === 'rich' ? 'パレットの「王冠」で別の駒に変更' : 'スタンダードルールでは玉将・キング・ラージャ・エース・一索のみ';
     $<HTMLElement>('.king-info', panel).innerHTML = k
       ? `王駒：<b>${PIECES[k.kind].name}</b><span class="nw">（HP ${pieceDef(k.kind, rule === 'rich').hp}＋${ROYAL_HP_BONUS}）</span><small>${hint}</small>`
       : '王駒：<b>未指定</b><small>パレットの「王冠」で駒を王駒に指定</small>';

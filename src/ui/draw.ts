@@ -1,4 +1,4 @@
-import { BOARD_SIZE, PIECES, type PieceId } from '../core/pieces';
+import { BOARD_SIZE, PIECES, type PieceId, type TileColor } from '../core/pieces';
 import type { Team } from '../core/types';
 import { drawBoardBase, drawBoardLines } from './boardStyle';
 import { resolveSprite, shortName, tinted, type Sprite } from './sprites';
@@ -11,6 +11,8 @@ export const CANVAS_PX = BOARD_PX + PAD * 2;
 export const TEAM_COLOR = ['#2f6fd6', '#d64545'] as const;
 export const TEAM_TINT = ['rgba(47,111,214,0.16)', 'rgba(214,69,69,0.16)'] as const;
 export const TEAM_PLATE = ['rgba(47,111,214,0.32)', 'rgba(214,69,69,0.32)'] as const;
+/** 麻雀の色の表示色（白は麻雀牌の筒子のように青く見せる） */
+export const TILE_COLOR_HEX: Record<TileColor, string> = { green: '#3fb35c', red: '#e8503a', white: '#5aa2ff' };
 
 /** マス座標 → キャンバス上の中心座標 */
 export function cellCenter(x: number, y: number): [number, number] {
@@ -84,6 +86,10 @@ export interface PieceDrawOpts {
   count?: number;
   /** 成長した直後の強調（0〜1。1 で最大） */
   countPop?: number;
+  /** 翻（麻雀の駒。1 のときは札を出さない） */
+  han?: number;
+  /** 鳴きで翻が変わった直後の強調（0〜1） */
+  hanPop?: number;
 }
 
 /** 作り置きした駒の絵（古いものから捨てる） */
@@ -145,6 +151,7 @@ export function drawPiece(
   if (!sp) {
     drawPiecePlaceholder(ctx, kind, team, cx, cy, size);
     if (count && !opts.noLabel) drawCountBadge(ctx, count, cx, cy, size, opts.countPop ?? 0);
+    if (opts.han !== undefined && opts.han !== 1 && !opts.noLabel) drawHanBadge(ctx, opts.han, cx, cy, size, opts.hanPop ?? 0);
     return;
   }
   const raw = size / Math.max(sp.w, sp.h);
@@ -170,6 +177,31 @@ export function drawPiece(
   ctx.restore();
   if (label && !opts.noLabel) drawPromoLabel(ctx, label, cx, cy + size * 0.36, size);
   if (count && !opts.noLabel) drawCountBadge(ctx, count, cx, cy, size, opts.countPop ?? 0);
+  if (opts.han !== undefined && opts.han !== 1 && !opts.noLabel) drawHanBadge(ctx, opts.han, cx, cy, size, opts.hanPop ?? 0);
+}
+
+/** 翻の札（駒の右上。翻が 1 のときは出さない。上がっていれば赤、下がっていれば灰色） */
+function drawHanBadge(ctx: CanvasRenderingContext2D, han: number, cx: number, cy: number, size: number, pop: number) {
+  const text = `${han}翻`;
+  ctx.save();
+  const k = 1 + 0.35 * pop;
+  const fs = Math.max(8, Math.round(size * 0.19));
+  ctx.font = `bold ${Math.round(fs * k)}px system-ui, sans-serif`;
+  const w = ctx.measureText(text).width + 6 * k, h = (fs + 3) * k;
+  const x = cx + size * 0.46 - w, y = cy - size * 0.47;
+  const up = han > 1;
+  ctx.fillStyle = up ? '#fff3dc' : '#d9dde3';
+  ctx.strokeStyle = pop > 0 ? '#ffcf6b' : up ? '#b4231a' : '#5b6270';
+  ctx.lineWidth = pop > 0 ? 2 : 1;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 3);
+  ctx.fill();
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = up ? '#b4231a' : '#3d434d';
+  ctx.fillText(text, x + w / 2, y + h / 2 + 0.5);
+  ctx.restore();
 }
 
 /** 持ち数の札（駒の右上。トランプの札の隅の数字のように） */
@@ -216,7 +248,7 @@ function drawPromoLabel(ctx: CanvasRenderingContext2D, text: string, cx: number,
 }
 
 const PLACEHOLDER_FILL: Record<string, string> = {
-  shogi: '#f1d9a6', 'chess-black': '#3a3a40', 'chess-white': '#ecebe4', chaturanga: '#e3a965', trump: '#bcd7f2',
+  shogi: '#f1d9a6', 'chess-black': '#3a3a40', 'chess-white': '#ecebe4', chaturanga: '#e3a965', trump: '#bcd7f2', mahjong: '#c3e6bd',
 };
 
 /** 画像がどこにも無い駒の代用：流派ごとの色の矩形＋駒名 */
