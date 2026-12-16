@@ -1424,6 +1424,8 @@ export class Battle implements BoardLike {
     t.team = by.team;
     t.hp = Math.max(1, Math.round(t.maxHp * RICH.headhuntHp));
     t.armor = undefined;
+    // 鳴きの効果は一時的なものなので引き継がない（翻は基本値に戻る。持ち数は引き継ぐ）
+    t.naki = undefined;
     t.cd = defOf(t).interval;
     t.cdTotal = t.cd;
     this.emit({ type: 'ability', uid: by.uid, name: p.name, royal: false, text: `${PIECES[t.kind].name} を寝返らせた`, time: this.time });
