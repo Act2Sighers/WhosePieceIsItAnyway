@@ -150,17 +150,16 @@ window.addEventListener('pointerup', (ev) => {
   else if (c) editor.moveOrSwap(d.x, d.y, c.x, c.y);
 });
 
-/** ツールチップの色・翻の行（色は全ての駒。翻は麻雀の駒だけ） */
+/** ツールチップの翻の行（麻雀の駒だけ。色は鳴くときに地位を読み替えるだけなので、他の駒には出さない） */
 function hanLine(u: Unit): string {
-  const c = tileColorOf(u);
   const han = battle ? hanOf(u, battle.time) : undefined;
-  let s = c ? `<br>色 ${TILE_COLOR_LABEL[c]}` : '';
-  if (han !== undefined) {
-    s += `　翻 ${han}`;
-    if (battle && u.naki && battle.time < u.naki.until) {
-      s += `（鳴き ${u.naki.delta > 0 ? '+' : ''}${u.naki.delta}・残り ${(u.naki.until - battle.time).toFixed(1)}秒）`;
-    }
+  if (han === undefined) return '';
+  let s = `<br>翻 ${han}`;
+  if (battle && u.naki && battle.time < u.naki.until) {
+    s += `（鳴き ${u.naki.delta > 0 ? '+' : ''}${u.naki.delta}・残り ${(u.naki.until - battle.time).toFixed(1)}秒）`;
   }
+  const c = tileColorOf(u);
+  if (c) s += `　鳴きでは${TILE_COLOR_LABEL[c]}`;
   return s;
 }
 

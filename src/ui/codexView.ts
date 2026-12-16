@@ -3,7 +3,7 @@ import { RULUM_MAX, SPELLS } from '../core/abilities';
 import { CAT_LABEL, ENTRIES, SUMMARY, abilityTexts, findEntry, type AbilityText, type CodexCat, type Entry, type Ref } from '../core/codex';
 import {
   COUNT_MAX, PALETTE_GROUPS, PIECES, PLACEABLE_IDS, ROYAL_HP_BONUS, STANDING_LABEL, TILE_COLOR_LABEL, TILE_COLOR_OF, pieceDef, slideMultiplier, standingOf,
-  type PieceId, type Standing,
+  type PieceId,
 } from '../core/pieces';
 import { SAGE_SKIN } from '../core/battle';
 import type { RuleSet } from '../core/types';
@@ -71,22 +71,20 @@ function countTable(kind: PieceId, onRef: (r: Ref) => void): HTMLElement {
 function nakiNote(kind: PieceId, onRef: (r: Ref) => void): HTMLElement {
   const box = el('section', 'naki-note');
   box.append(el('h4', undefined, '鳴き・翻'));
-  box.append(el('p', undefined, esc(`翻の基本値 ${PIECES[kind].han}。待機できず、待機する場面では代わりに「鳴き」を行い、同じ行・列にいる同じ色の駒の数で一定時間だけ翻が上下する。`)));
+  const st = standingOf(kind);
+  const own = st ? `鳴くときは、自身を${TILE_COLOR_LABEL[TILE_COLOR_OF[st]]}（${STANDING_LABEL[st]}）として数える。` : '';
+  box.append(el('p', undefined, esc(`翻の基本値 ${PIECES[kind].han}。待機できず、待機する場面では代わりに「鳴き」を行い、同じ行・列にいる駒の地位を色に読み替えて、同じ色の駒の数で一定時間だけ翻が上下する。${own}`)));
   const chips = refChips([{ cat: 'term', id: 'naki' }], onRef);
   if (chips) box.append(chips);
   return box;
 }
 
 const FAMILY_LABEL: Record<string, string> = { shogi: '将棋', chess: 'チェス', chaturanga: 'チャトランガ', trump: 'トランプ', mahjong: '麻雀' };
-/** 地位と、鳴きで数える色（例：ポーン格・白） */
-function standingText(st: Standing): string {
-  return `${STANDING_LABEL[st]}・${TILE_COLOR_LABEL[TILE_COLOR_OF[st]]}`;
-}
 function familyLabel(kind: PieceId): string {
   const d = PIECES[kind];
   const fam = d.family === 'chess' ? `チェス（${d.color === 'black' ? '黒' : '白'}）` : FAMILY_LABEL[d.family];
   const st = standingOf(kind);
-  return st ? `${fam}・${standingText(st)}` : fam;
+  return st ? `${fam}・${STANDING_LABEL[st]}` : fam;
 }
 
 /** HP・攻撃力・行動間隔の表 */
@@ -294,7 +292,7 @@ export class CodexView {
           const h = el('div', 'ov-head');
           const st = standingOf(k);
           h.append(pieceIcon(k, 40), el('b', undefined, esc(PIECES[k].name)));
-          if (st) h.append(el('small', 'ov-standing', standingText(st)));
+          if (st) h.append(el('small', 'ov-standing', STANDING_LABEL[st]));
           b.append(h, el('dl', undefined,
             `<dt>特徴</dt><dd>${esc(s.role)}</dd><dt>成り</dt><dd>${esc(s.promo)}</dd><dt>王位</dt><dd>${esc(s.royal)}</dd>`));
           b.addEventListener('click', () => { this.kind = k; this.show('kind'); });

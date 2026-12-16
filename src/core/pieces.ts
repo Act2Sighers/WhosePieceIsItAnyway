@@ -473,8 +473,9 @@ export function kindsOfStanding(st: Standing): PieceId[] {
 
 // ---- 麻雀：色・鳴き・翻 ----
 /**
- * 色：鳴きで数える駒の分け方（麻雀牌の絵柄の色がモチーフ）。全ての流派の駒に当てはめる。
- * 元の駒（配置した駒）の地位で決まり、成っても変身しても王位を得ても変わらない。召喚物には色が無い（数えない）。
+ * 色：麻雀の駒が鳴くときだけ、盤上の駒（流派を問わない）の地位を読み替えて数える区別（麻雀牌の絵柄の色がモチーフ）。
+ * 駒そのものの性質ではない。元の駒（配置した駒）の地位を使うので、成っても変身しても王位を得ても変わらない。
+ * 地位の無い召喚物は数えない。
  */
 export type TileColor = 'green' | 'red' | 'white';
 export const TILE_COLOR_OF: Record<Standing, TileColor> = { royal: 'green', vice: 'green', middle: 'red', pawn: 'white' };
