@@ -110,8 +110,15 @@ const N = BOARD_SIZE;
 const idx = (x: number, y: number) => y * N + x;
 const cheb = (ax: number, ay: number, bx: number, by: number) => Math.max(Math.abs(ax - bx), Math.abs(ay - by));
 
-/** 倒すと終局する敵（敵チーム最後の王駒以外の駒）。chooseAction ごとに更新 */
-let decisive: Unit | null = null;
+/** 倒すと終局する敵（王駒の最後の1体、敵チーム最後の王駒以外の駒など）。chooseAction ごとに更新 */
+let decisive: Set<Unit> = new Set();
+
+/** team の駒 t が倒れると team の負けになるか（王駒が残らない／生き残りが王駒1体だけになる） */
+function losesWithout(units: readonly Unit[], t: Unit): boolean {
+  const rest = units.filter((a) => a !== t && a.team === t.team && isCounted(a));
+  const kings = rest.filter((a) => a.isKing).length;
+  return kings === 0 || (rest.length === 1 && kings === 1);
+}
 
 const unitValue = (t: Unit) => (t.isKing ? ROYAL_VALUE : defOf(t).value);
 
@@ -125,7 +132,7 @@ function guardOf(t: Unit): Unit | null {
 function attackValue(dmg: number, t: Unit): number {
   t = guardOf(t) ?? t;
   let v = (Math.min(dmg, t.hp) / t.maxHp) * unitValue(t);
-  if (dmg >= t.hp) v += t.isKing || t === decisive ? AI.kingKillBonus : unitValue(t) * AI.killBonus;
+  if (dmg >= t.hp) v += decisive.has(t) ? AI.kingKillBonus : unitValue(t) * AI.killBonus;
   return v;
 }
 
@@ -408,10 +415,10 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
   const royalMind = isKing || !!guard?.isKing;
   // 攻撃できる敵だけを相手にする（開拓地・爆発待ちは除く）
   const enemies = ctx.units.filter((e) => e.team !== u.team && isTargetable(e));
-  const enemyNonKings = enemies.filter((e) => !e.isKing && isCounted(e));
-  decisive = enemyNonKings.length === 1 ? enemyNonKings[0] : null;
-  // 自分が味方最後の王駒以外の駒なら、倒されると終局するので王駒並みに身を守る
-  const lastStanding = !isKing && !ctx.units.some((a) => isCounted(a) && a.team === u.team && a !== u && !a.isKing);
+  // 王駒は味方のものも含める（敵から狙われる危険の見積もりに使う）
+  decisive = new Set(ctx.units.filter((e) => isCounted(e) && (e.isKing || e.team !== u.team) && losesWithout(ctx.units, e)));
+  // 自分が倒されると終局する駒（味方最後の王駒以外の駒など）なら、王駒並みに身を守る
+  const lastStanding = !isKing && losesWithout(ctx.units, u);
   const selfValue = royalMind || lastStanding ? AI.kingSelfValue : def.value;
   const aggression = 1 + Math.max(0, ctx.time - AI.aggressionStart) / AI.aggressionRamp;
   // 味方がほぼいなくなった王駒は前に出て戦う
@@ -422,8 +429,9 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
     : AI.risk / aggression;
   const threat = threatMap(ctx, u);
 
-  const myKing = ctx.units.find((k) => k.alive && k.team === u.team && k.isKing);
-  const enemyKing = enemies.find((k) => k.isKing);
+  // 二人王冠モードでは王駒が2体いることがある：守るのはどちらも、狙うのは近い方
+  const myKings = ctx.units.filter((k) => k.alive && k.team === u.team && k.isKing);
+  const enemyKings = enemies.filter((k) => k.isKing);
 
   // 接近の目標距離：最も近い敵（自王に迫る敵ほど近いとみなす）と敵王
   const fwdOnly = isForwardOnly(def);
@@ -434,12 +442,12 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
       // 前にしか進めない駒は、自分より前にいる敵だけを目標にする
       if (fwdOnly && (e.x - x) * fs < 1) continue;
       let de = cheb(x, y, e.x, e.y);
-      if (myKing && !isKing && cheb(e.x, e.y, myKing.x, myKing.y) <= 2) de -= AI.defendKing;
+      if (!isKing && myKings.some((k) => cheb(e.x, e.y, k.x, k.y) <= 2)) de -= AI.defendKing;
       if (de < d) d = de;
     }
     return d;
   };
-  const kingDist = (x: number, y: number) => (enemyKing ? cheb(x, y, enemyKing.x, enemyKing.y) : 0);
+  const kingDist = (x: number, y: number) => (enemyKings.length ? Math.min(...enemyKings.map((k) => cheb(x, y, k.x, k.y))) : 0);
   const approachW = (royalMind && !kingEngaged ? 0.15 : AI.approachNearest) * aggression;
   const approachKW = (royalMind && !kingEngaged ? 0 : AI.approachKing) * aggression;
   const curNear = nearestDist(u.x, u.y);

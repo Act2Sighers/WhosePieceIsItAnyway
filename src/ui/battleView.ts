@@ -486,7 +486,9 @@ export class BattleView {
           const u = this.unit(e.uid), k = this.unit(e.by);
           const v = this.v(e.uid);
           v.deathT = Math.max(v.hitT ?? 0, e.time + 0.06);
-          this.onLog({ time: e.time, text: `${this.label(k)} が ${this.label(u)} を撃破`, cls: k.team === 0 ? 'l' : 'r' });
+          // 二人王冠モードで王駒が倒れても試合が続くときは、王駒だったことを添える
+          const royal = u.isKing && !this.battle.result ? '（王駒）' : '';
+          this.onLog({ time: e.time, text: `${this.label(k)} が ${this.label(u)}${royal} を撃破`, cls: k.team === 0 ? 'l' : 'r' });
           break;
         }
         case 'promote': {
@@ -1560,7 +1562,7 @@ export class BattleView {
   private drawPhase(ctx: CanvasRenderingContext2D, t: number) {
     const b = this.battle;
     if (b.rule !== 'rich') return;
-    const owners = ([0, 1] as const).map((team) => b.king(team)).filter((k): k is Unit => !!k?.alive);
+    const owners = ([0, 1] as const).flatMap((team) => b.kings(team));
     const nightTeams = owners.filter((k) => royalTrait(k).nocturne).map((k) => k.team);
     const haloTeams = owners.filter((k) => royalTrait(k).halo).map((k) => k.team);
     if (!nightTeams.length && !haloTeams.length) return;

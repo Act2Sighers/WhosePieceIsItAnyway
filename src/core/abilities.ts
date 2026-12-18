@@ -566,12 +566,19 @@ export function promotionGain(rule: RuleSet, kind: PieceId): number {
   }
 }
 
-/** 【献身】の対象＝味方の王駒（いなければ null）。守る側の能力なので、自身が王位を持っている間は使えない */
+/**
+ * 【献身】の対象＝味方の王駒（いなければ null）。守る側の能力なので、自身が王位を持っている間は使えない。
+ * 二人王冠モードで契約できる王駒が2体いれば、近い方（同じ距離なら残りHPの少ない方）
+ */
 export function devotionTarget(_rule: RuleSet, u: Unit, units: readonly Unit[]): Unit | null {
   if (u.isKing) return null;
-  const k = units.find((a) => a.team === u.team && a.isKing && a.alive);
-  const ok = !!k && k.bombAt === undefined && !k.guardedBy && !PIECES[k.kind].immobile;
-  return ok ? k : null;
+  let best: Unit | null = null, bestD = Infinity;
+  for (const k of units) {
+    if (k.team !== u.team || !k.isKing || !k.alive || k.bombAt !== undefined || k.guardedBy || PIECES[k.kind].immobile) continue;
+    const d = Math.max(Math.abs(k.x - u.x), Math.abs(k.y - u.y));
+    if (d < bestD || (d === bestD && best && k.hp < best.hp)) { best = k; bestD = d; }
+  }
+  return best;
 }
 
 /** 成りゲージの進み具合（0〜1） */

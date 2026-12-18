@@ -47,7 +47,11 @@ export const PRESETS: { id: PresetId; label: string }[] = [
  * プリセットの編成を作る。king を指定すると王駒をその駒種にする。
  * ランダムの王駒は、スタンダードルールでは玉将・キング・ラージャ・エース・一索・菊に盃から選ぶ。
  */
-export function makePreset(id: PresetId, team: Team, rng: Rng, king?: PieceId, rule: RuleSet = 'rich'): TeamSetup {
+/**
+ * プリセットの編成。crowns は王冠の数の上限（二人王冠モードなら 2）。
+ * 2 のとき、ランダム系のプリセットだけは駒種の違う2体に王冠を付ける（各流派のプリセットは王冠1つ）
+ */
+export function makePreset(id: PresetId, team: Team, rng: Rng, king?: PieceId, rule: RuleSet = 'rich', crowns: 1 | 2 = 1): TeamSetup {
   switch (id) {
     // 将棋・チャトランガは原作どおり盤の中心に対して点対称、チェスは線対称に並べる
     case 'shogi':
@@ -105,6 +109,13 @@ export function makePreset(id: PresetId, team: Team, rng: Rng, king?: PieceId, r
       pieces[0].king = true;
       if (king) pieces[0].kind = king;
       else if (rule === 'standard') pieces[0].kind = rng.pick(NATIVE_KING_IDS);
+      // 二人王冠モード：2体目の王駒（1体目と駒種が違うように選ぶ）
+      if (crowns === 2 && pieces.length >= 3) {
+        const first = pieces[0].kind;
+        const pool = (rule === 'standard' ? NATIVE_KING_IDS : PLACEABLE_IDS).filter((k) => k !== first);
+        pieces[1].king = true;
+        if (rule === 'standard' || pieces[1].kind === first) pieces[1].kind = rng.pick(pool);
+      }
       return { pieces };
     }
     case 'empty':
@@ -114,14 +125,16 @@ export function makePreset(id: PresetId, team: Team, rng: Rng, king?: PieceId, r
 }
 
 /** 編成の妥当性チェック。問題があればメッセージを返す */
-export function validateSetup(team: Team, s: TeamSetup, rule: RuleSet = 'rich'): string | null {
+export function validateSetup(team: Team, s: TeamSetup, rule: RuleSet = 'rich', crowns: 1 | 2 = 1): string | null {
   const kings = s.pieces.filter((p) => p.king);
-  if (kings.length !== 1) return '王駒はちょうど1体必要です';
-  if (rule === 'standard' && !NATIVE_KING_IDS.includes(kings[0].kind)) {
+  if (crowns === 1 && kings.length !== 1) return '王駒はちょうど1体必要です';
+  if (crowns === 2 && (kings.length < 1 || kings.length > 2)) return '二人王冠モードでは、王駒は1体か2体です';
+  if (kings.length === 2 && kings[0].kind === kings[1].kind) return '同名の駒を2体とも王駒にはできません';
+  if (rule === 'standard' && kings.some((k) => !NATIVE_KING_IDS.includes(k.kind))) {
     return 'スタンダードルールでは、王駒は玉将・キング・ラージャ・エース・一索・菊に盃のいずれかです';
   }
-  if (s.pieces.length - 1 > MAX_NON_KING) return `王駒以外は${MAX_NON_KING}体までです`;
-  if (s.pieces.length - 1 < 1) return '王駒以外の駒が1体以上必要です';
+  if (s.pieces.length - kings.length > MAX_NON_KING) return `王駒以外は${MAX_NON_KING}体までです`;
+  if (s.pieces.length - kings.length < 1) return '王駒以外の駒が1体以上必要です';
   const seen = new Set<string>();
   for (const p of s.pieces) {
     if (!inDeployZone(team, p.x) || p.y < 0 || p.y >= BOARD_SIZE) return '配置区域外に駒があります';

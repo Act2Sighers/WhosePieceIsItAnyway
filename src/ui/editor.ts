@@ -15,6 +15,12 @@ export class Editor {
 
   /** 王冠を付けられる駒か（スタンダードルールでは原作の王だけ） */
   canCrown: (kind: PieceId) => boolean = () => true;
+  /** 1チームの王冠の数の上限（二人王冠モードなら 2） */
+  crowns: 1 | 2 = 1;
+  /** 各チームで最後に王冠を付けた駒（二人王冠モードで3体目に付けたとき、もう一方の王冠を移す） */
+  private lastCrowned: [Placement | null, Placement | null] = [null, null];
+  /** 操作が決まりに反して何もしなかったときに呼ぶ（理由を画面に出す） */
+  onRefuse: (msg: string) => void = () => {};
 
   constructor(public setups: [TeamSetup, TeamSetup], private onChange: () => void) {}
 
@@ -40,17 +46,60 @@ export class Editor {
     return this.setups[team].pieces.find((p) => p.king);
   }
 
-  /** チームの編成を丸ごと置き換える（プリセット適用など） */
-  replace(team: Team, setup: TeamSetup) {
-    this.setups[team] = setup;
+  kingsOf(team: Team): Placement[] {
+    return this.setups[team].pieces.filter((p) => p.king);
+  }
+
+  /** 王冠の数の上限を変える。減らしたときは、後から付けた王冠を外す */
+  setCrowns(n: 1 | 2) {
+    this.crowns = n;
+    if (n === 1) {
+      for (const team of [0, 1] as const) {
+        const ks = this.kingsOf(team);
+        if (ks.length < 2) continue;
+        const drop = this.lastCrowned[team] && ks.includes(this.lastCrowned[team]!) ? this.lastCrowned[team]! : ks[ks.length - 1];
+        drop.king = false;
+      }
+    }
+    this.lastCrowned = [null, null];
     this.onChange();
   }
 
-  /** (x,y) の駒を王駒にする（同じチームの他の駒からは王位を外す） */
+  /** チームの編成を丸ごと置き換える（プリセット適用など） */
+  replace(team: Team, setup: TeamSetup) {
+    this.setups[team] = setup;
+    this.lastCrowned[team] = null;
+    this.onChange();
+  }
+
+  /**
+   * (x,y) の駒を王駒にする（同じチームの他の駒からは王位を外す）。
+   * 二人王冠モードでは2体まで付けられ、3体目に付けると先に付けた方の王冠が移る。王駒が2体のときに王駒を選ぶと王冠を外す。
+   * 同名の駒を2体とも王駒にはできない
+   */
   crown(x: number, y: number) {
     const hit = this.pieceAt(x, y);
     if (!hit || !this.canCrown(hit.p.kind)) return;
-    for (const p of this.setups[hit.team].pieces) p.king = p === hit.p;
+    const team = hit.team;
+    if (this.crowns === 1) {
+      for (const p of this.setups[team].pieces) p.king = p === hit.p;
+    } else {
+      const ks = this.kingsOf(team);
+      if (hit.p.king) {
+        if (ks.length < 2) return;
+        hit.p.king = false;
+        if (this.lastCrowned[team] === hit.p) this.lastCrowned[team] = null;
+      } else {
+        // 残す王駒：2体いれば最後に付けた方（分からなければ先に並んでいる方）
+        const keep = ks.length < 2 ? ks[0] : (this.lastCrowned[team] && ks.includes(this.lastCrowned[team]!) ? this.lastCrowned[team]! : ks[0]);
+        if (keep && keep.kind === hit.p.kind) {
+          this.onRefuse('同名の駒を2体とも王駒にはできません');
+          return;
+        }
+        for (const p of this.setups[team].pieces) p.king = p === hit.p || p === keep;
+        this.lastCrowned[team] = hit.p;
+      }
+    }
     this.onChange();
   }
 
@@ -72,6 +121,11 @@ export class Editor {
     const look = n > 0 ? Math.floor(Math.random() * n) : undefined;
     const month = PIECES[this.tool].monthly ? 1 + Math.floor(Math.random() * 12) : undefined;
     if (hit) {
+      // 二人王冠モードで、もう1体の王駒と同名になる置き換えはしない
+      if (hit.p.king && this.kingsOf(team).some((k) => k !== hit.p && k.kind === this.tool)) {
+        this.onRefuse('同名の駒を2体とも王駒にはできません');
+        return;
+      }
       hit.p.kind = this.tool; // 王駒の上に置いた場合は、王位を保ったまま駒の種類が変わる
       if (look !== undefined) hit.p.look = look;
       else delete hit.p.look;

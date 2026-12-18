@@ -23,6 +23,7 @@ if (TITLE_URL) {
 
 const STORAGE_KEY = 'wpiia.setups.v1';
 const RULE_KEY = 'wpiia.rule';
+const CROWNS_KEY = 'wpiia.crowns';
 const $ = <T extends HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T;
 
 // ---------------- 状態 ----------------
@@ -39,13 +40,19 @@ let rule: RuleSet = (() => {
   try { return localStorage.getItem(RULE_KEY) === 'standard' ? 'standard' : 'rich'; } catch { return 'rich'; }
 })();
 let battleRule: RuleSet = rule;
+/** 二人王冠モード（1チームに王駒を2体まで）なら 2 */
+let crowns: 1 | 2 = (() => {
+  try { return localStorage.getItem(CROWNS_KEY) === '2' ? 2 : 1; } catch { return 1; }
+})();
 
 function loadSetups(): [TeamSetup, TeamSetup] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const s = (JSON.parse(raw) as [TeamSetup, TeamSetup]).map(migrateSetup) as [TeamSetup, TeamSetup];
-      if (!validateSetup(0, s[0]) && !validateSetup(1, s[1])) return s;
+      // 二人王冠モードでないときに王駒が2体ある保存データは、後の王冠を外す
+      if (crowns === 1) for (const t of s) t.pieces.filter((p) => p.king).slice(1).forEach((p) => { p.king = false; });
+      if (!validateSetup(0, s[0], 'rich', crowns) && !validateSetup(1, s[1], 'rich', crowns)) return s;
     }
   } catch { /* 壊れた保存データは無視 */ }
   const rng = new Rng(randomSeed());
@@ -56,9 +63,12 @@ const editor = new Editor(loadSetups(), () => {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(editor.setups));
   } catch { /* 保存できない環境では無視 */ }
+  $<HTMLElement>('#start-error').textContent = '';
   refreshPanels();
 });
 editor.canCrown = (kind) => rule === 'rich' || NATIVE_KING_IDS.includes(kind);
+editor.crowns = crowns;
+editor.onRefuse = (msg) => { $<HTMLElement>('#start-error').textContent = msg; };
 
 // ---------------- キャンバス ----------------
 const canvas = $<HTMLCanvasElement>('#board');
@@ -218,21 +228,26 @@ panels.forEach((panel, i) => {
   $<HTMLButtonElement>('.preset-apply', panel).addEventListener('click', () => {
     const id = presetSel.value as PresetId;
     // 「王駒のみ」は今の王駒の種類を保つ。他のプリセットは各流派の王が王駒になる
-    const king = id === 'empty' ? editor.kingOf(team)?.kind : undefined;
-    editor.replace(team, makePreset(id, team, new Rng(randomSeed()), king, rule));
+    const ks = editor.kingsOf(team);
+    const king = id === 'empty' ? ks[0]?.kind : undefined;
+    const s = makePreset(id, team, new Rng(randomSeed()), king, rule, crowns);
+    // 二人王冠モードの「王駒のみ」は、2体目の王駒もその隣に残す
+    if (id === 'empty' && crowns === 2 && ks[1]) s.pieces.push({ ...s.pieces[0], kind: ks[1].kind, y: s.pieces[0].y + 1, look: undefined, month: undefined });
+    editor.replace(team, s);
   });
 });
 
 function refreshPanels() {
   panels.forEach((panel, i) => {
     const team = i as Team;
-    const k = editor.kingOf(team);
-    const hint = rule === 'rich' ? 'パレットの「王冠」で別の駒に変更' : 'スタンダードルールでは玉将・キング・ラージャ・エース・一索・菊に盃のみ';
-    $<HTMLElement>('.king-info', panel).innerHTML = k
-      ? `王駒：<b>${PIECES[k.kind].name}</b><span class="nw">（HP ${pieceDef(k.kind, rule === 'rich').hp}＋${ROYAL_HP_BONUS}）</span><small>${hint}</small>`
+    const ks = editor.kingsOf(team);
+    const hint = (rule === 'rich' ? 'パレットの「王冠」で別の駒に変更' : 'スタンダードルールでは玉将・キング・ラージャ・エース・一索・菊に盃のみ')
+      + (crowns === 2 ? '。二人王冠モード：王冠は2体まで（同名の駒は不可）' : '');
+    $<HTMLElement>('.king-info', panel).innerHTML = ks.length
+      ? `王駒：${ks.map((k) => `<b>${PIECES[k.kind].name}</b>`).join('・')}<span class="nw">（HP ${ks.map((k) => pieceDef(k.kind, rule === 'rich').hp).join('・')}＋${ROYAL_HP_BONUS}）</span><small>${hint}</small>`
       : '王駒：<b>未指定</b><small>パレットの「王冠」で駒を王駒に指定</small>';
     $<HTMLElement>('.count', panel).textContent = `王駒以外 ${editor.nonKingCount(team)} / ${MAX_NON_KING}`;
-    $<HTMLElement>('.error', panel).textContent = validateSetup(team, editor.setups[team], rule) ?? '';
+    $<HTMLElement>('.error', panel).textContent = validateSetup(team, editor.setups[team], rule, crowns) ?? '';
   });
 }
 
@@ -295,7 +310,7 @@ for (const g of PALETTE_GROUPS) {
   drawCrown(setupCanvas(cc, 32, 32), 5, 8, 22);
   cb.append(cc, document.createTextNode('王冠（王駒に指定）'));
   cb.style.gridColumn = 'span 2';
-  cb.title = 'クリックした駒をそのチームの王駒にします';
+  cb.title = 'クリックした駒をそのチームの王駒にします（二人王冠モードでは2体まで。王駒が2体のときに王駒をクリックすると王冠を外します）';
   cb.addEventListener('click', () => selectTool('crown'));
   toolButtons.set('crown', cb);
   buttons.append(b, cb);
@@ -402,6 +417,18 @@ function abilityLine(u: import('./core/types').Unit): string {
   });
 }
 
+// 二人王冠モードの切り替え
+{
+  const box = $<HTMLInputElement>('#crowns');
+  box.checked = crowns === 2;
+  box.addEventListener('change', () => {
+    crowns = box.checked ? 2 : 1;
+    try { localStorage.setItem(CROWNS_KEY, String(crowns)); } catch { /* 無視 */ }
+    $<HTMLElement>('#start-error').textContent = '';
+    editor.setCrowns(crowns);
+  });
+}
+
 // ---------------- 戦闘 ----------------
 const logEl = $<HTMLOListElement>('#log');
 function addLog(e: LogEntry) {
@@ -433,7 +460,7 @@ function startBattle(setups: [TeamSetup, TeamSetup]) {
 
 $<HTMLButtonElement>('#start').addEventListener('click', () => {
   for (const t of [0, 1] as const) {
-    const err = validateSetup(t, editor.setups[t], rule);
+    const err = validateSetup(t, editor.setups[t], rule, crowns);
     if (err) {
       $<HTMLElement>('#start-error').textContent = `${t === 0 ? '左' : '右'}チーム：${err}`;
       return;
@@ -477,7 +504,7 @@ function monthText(b: Battle): string {
 /** 【夜の足音】【朝の眼差し】朝・夜の状態（どちらの持ち主もいなければ空） */
 function phaseText(b: Battle): string {
   if (b.rule !== 'rich') return '';
-  const kings = [b.king(0), b.king(1)].filter((k) => k?.alive);
+  const kings = [...b.kings(0), ...b.kings(1)];
   const night = kings.some((k) => royalTrait(k!).nocturne), morning = kings.some((k) => royalTrait(k!).halo);
   if (!night && !morning) return '';
   const p = dayPhase(b.time);
