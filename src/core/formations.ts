@@ -28,7 +28,7 @@ function fromRows(team: Team, back: (PieceId | null)[], front: (PieceId | null)[
   return { pieces };
 }
 
-export type PresetId = 'empty' | 'shogi' | 'chessBlack' | 'chessWhite' | 'chaturanga' | 'trump' | 'mahjong' | 'random' | 'randomFull';
+export type PresetId = 'empty' | 'shogi' | 'chessBlack' | 'chessWhite' | 'chaturanga' | 'trump' | 'mahjong' | 'hanafuda' | 'random' | 'randomFull';
 
 export const PRESETS: { id: PresetId; label: string }[] = [
   { id: 'shogi', label: '将棋風' },
@@ -37,6 +37,7 @@ export const PRESETS: { id: PresetId; label: string }[] = [
   { id: 'chaturanga', label: 'チャトランガ風' },
   { id: 'trump', label: 'トランプ風' },
   { id: 'mahjong', label: '麻雀風' },
+  { id: 'hanafuda', label: '花札風' },
   { id: 'random', label: 'ランダム' },
   { id: 'randomFull', label: 'ランダム×最大駒数' },
   { id: 'empty', label: '王駒のみ' },
@@ -44,7 +45,7 @@ export const PRESETS: { id: PresetId; label: string }[] = [
 
 /**
  * プリセットの編成を作る。king を指定すると王駒をその駒種にする。
- * ランダムの王駒は、スタンダードルールでは玉将・キング・ラージャ・エース・一索から選ぶ。
+ * ランダムの王駒は、スタンダードルールでは玉将・キング・ラージャ・エース・一索・菊に盃から選ぶ。
  */
 export function makePreset(id: PresetId, team: Team, rng: Rng, king?: PieceId, rule: RuleSet = 'rich'): TeamSetup {
   switch (id) {
@@ -82,6 +83,14 @@ export function makePreset(id: PresetId, team: Team, rng: Rng, king?: PieceId, r
       return fromRows(team,
         ['MW', 'MJ', 'MF', 'MN', 'MS', null, 'MF', 'MJ', 'MW'],
         ['MD', 'MD', 'MD', 'MD', 'MD', 'MD', 'MD', 'MD', 'MD'], king);
+    case 'hanafuda': {
+      // 盤の中心に対して点対称（右チームは上下を逆にする）。素札の月は固定で、菊に盃・桜に幕・芒に月の月（9・3・8）を除いた残り
+      const back: PieceId[] = ['FB', 'FD', 'FL', 'FC', 'FS', 'FM', 'FL', 'FD', 'FB'];
+      const months = [1, 2, 4, 5, 6, 7, 10, 11, 12];
+      const s = fromRows(team, team === 0 ? back : [...back].reverse(), Array(9).fill('FJ'), king);
+      for (const p of s.pieces) if (p.kind === 'FJ') p.month = months[team === 0 ? p.y : 8 - p.y];
+      return s;
+    }
     case 'random':
     case 'randomFull': {
       const [bx, fx] = deployColumns(team);
@@ -109,7 +118,7 @@ export function validateSetup(team: Team, s: TeamSetup, rule: RuleSet = 'rich'):
   const kings = s.pieces.filter((p) => p.king);
   if (kings.length !== 1) return '王駒はちょうど1体必要です';
   if (rule === 'standard' && !NATIVE_KING_IDS.includes(kings[0].kind)) {
-    return 'スタンダードルールでは、王駒は玉将・キング・ラージャ・エース・一索のいずれかです';
+    return 'スタンダードルールでは、王駒は玉将・キング・ラージャ・エース・一索・菊に盃のいずれかです';
   }
   if (s.pieces.length - 1 > MAX_NON_KING) return `王駒以外は${MAX_NON_KING}体までです`;
   if (s.pieces.length - 1 < 1) return '王駒以外の駒が1体以上必要です';
@@ -125,7 +134,7 @@ export function validateSetup(team: Team, s: TeamSetup, rule: RuleSet = 'rich'):
 
 /**
  * 旧形式（王駒が駒の種類で決まっていた頃）の保存データを変換する。
- * 王駒の指定が無ければ、玉将・キング・ラージャ・エース・一索のうち最初の1体を王駒にする。
+ * 王駒の指定が無ければ、玉将・キング・ラージャ・エース・一索・菊に盃のうち最初の1体を王駒にする。
  */
 export function migrateSetup(s: TeamSetup): TeamSetup {
   if (s.pieces.some((p) => p.king)) return s;

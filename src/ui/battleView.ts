@@ -1,7 +1,7 @@
 import type { Battle } from '../core/battle';
 import { RICH, SPELLS, promotionOf, promotionProgress, rulumMax } from '../core/abilities';
-import { BOARD_SIZE as BOARD_N, PIECES, TILE_COLOR_LABEL } from '../core/pieces';
-import { dayPhase, hanOf, isCounted, isEdgeCell, lightningCells, lightningDamageAt, liveCogs, onSunLine, royalTrait } from '../core/rules';
+import { BOARD_SIZE as BOARD_N, MONTH, PIECES, TILE_COLOR_LABEL } from '../core/pieces';
+import { dayPhase, hanOf, isCounted, monthOf, isEdgeCell, lightningCells, lightningDamageAt, liveCogs, onSunLine, royalTrait } from '../core/rules';
 import type { BattleEvent, Unit } from '../core/types';
 import { CANVAS_PX, CELL, PAD, TEAM_COLOR, TEAM_PLATE, TILE_COLOR_HEX, cellCenter, drawBoard, drawCrown, drawPiece, hpColor } from './draw';
 import { resolveSprite, shortName } from './sprites';
@@ -28,6 +28,8 @@ interface Visual {
   growT?: number;
   /** 鳴きで翻が変わった時刻 */
   nakiT?: number;
+  /** 月の強化を受けた時刻 */
+  bloomT?: number;
 }
 
 /** 攻撃演出。座標はキャンバス上のピクセル */
@@ -447,6 +449,11 @@ export class BattleView {
         }
         case 'grow': {
           this.v(e.uid).growT = e.time;
+          break;
+        }
+        case 'bloom': {
+          // 毎秒のように起きるので、札と光だけで知らせる（ポップアップ・ログは出さない）
+          for (const uid of e.uids) this.v(uid).bloomT = e.time;
           break;
         }
         case 'naki': {
@@ -1863,6 +1870,16 @@ export class BattleView {
       ctx.beginPath();
       ctx.roundRect(cx - CELL / 2 + 3, cy - CELL / 2 + 3, CELL - 6, CELL - 6, 8);
       ctx.fill();
+      // 花札：月の強化を受けている間は、台座の上に桃色の光（終わり際は薄れる）
+      if (u.alive && v?.bloomT !== undefined && t >= v.bloomT && t < v.bloomT + MONTH.duration) {
+        const left = v.bloomT + MONTH.duration - t;
+        const a = Math.min(1, left / 0.6, (t - v.bloomT) / 0.15) * (0.75 + 0.25 * Math.sin(t * 6));
+        const g = ctx.createRadialGradient(cx, cy - 4, CELL * 0.12, cx, cy - 4, CELL * 0.5);
+        g.addColorStop(0, `rgba(255,160,205,${0.55 * a})`);
+        g.addColorStop(1, 'rgba(255,160,205,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(cx - CELL / 2, cy - CELL / 2, CELL, CELL);
+      }
       // 被弾フラッシュ
       const hit = v?.hitT !== undefined && t >= v.hitT && t - v.hitT < 0.15;
       // 爆発待ちは赤く点滅する
@@ -1882,6 +1899,9 @@ export class BattleView {
           count: u.count,
           countPop: v?.growT !== undefined && t >= v.growT && t - v.growT < 0.35 ? 1 - (t - v.growT) / 0.35 : 0,
           han: u.alive ? hanOf(u, t) : undefined,
+          month: monthOf(u),
+          bloom: u.alive && v?.bloomT !== undefined && t >= v.bloomT && t < v.bloomT + MONTH.duration,
+          bloomPop: v?.bloomT !== undefined && t >= v.bloomT && t - v.bloomT < 0.35 ? 1 - (t - v.bloomT) / 0.35 : 0,
           hanPop: v?.nakiT !== undefined && t >= v.nakiT && t - v.nakiT < 0.35 ? 1 - (t - v.nakiT) / 0.35 : 0,
         });
       }

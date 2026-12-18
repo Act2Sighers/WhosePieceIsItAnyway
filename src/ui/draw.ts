@@ -90,6 +90,12 @@ export interface PieceDrawOpts {
   han?: number;
   /** 鳴きで翻が変わった直後の強調（0〜1） */
   hanPop?: number;
+  /** 月（省略時は駒種の月。素札は駒ごとに渡す） */
+  month?: number;
+  /** 月の強化を受けているか */
+  bloom?: boolean;
+  /** 月の強化を受けた直後の強調（0〜1） */
+  bloomPop?: number;
 }
 
 /** 作り置きした駒の絵（古いものから捨てる） */
@@ -148,10 +154,12 @@ export function drawPiece(
   const original = opts.original ?? kind;
   const { sprite: sp, label } = resolveSprite(kind, original, opts.promoted ?? kind !== original, opts.skin, opts.variant, opts.look);
   const count = opts.count ?? PIECES[kind].countStart;
+  const month = opts.month ?? PIECES[kind].month;
   if (!sp) {
     drawPiecePlaceholder(ctx, kind, team, cx, cy, size);
     if (count && !opts.noLabel) drawCountBadge(ctx, count, cx, cy, size, opts.countPop ?? 0);
     if (opts.han !== undefined && opts.han !== 1 && !opts.noLabel) drawHanBadge(ctx, opts.han, cx, cy, size, opts.hanPop ?? 0);
+    if (month && !opts.noLabel) drawMonthBadge(ctx, month, cx, cy, size, !!opts.bloom, opts.bloomPop ?? 0);
     return;
   }
   const raw = size / Math.max(sp.w, sp.h);
@@ -178,6 +186,30 @@ export function drawPiece(
   if (label && !opts.noLabel) drawPromoLabel(ctx, label, cx, cy + size * 0.36, size);
   if (count && !opts.noLabel) drawCountBadge(ctx, count, cx, cy, size, opts.countPop ?? 0);
   if (opts.han !== undefined && opts.han !== 1 && !opts.noLabel) drawHanBadge(ctx, opts.han, cx, cy, size, opts.hanPop ?? 0);
+  if (month && !opts.noLabel) drawMonthBadge(ctx, month, cx, cy, size, !!opts.bloom, opts.bloomPop ?? 0);
+}
+
+/** 月の札（駒の右上）。月の強化を受けている間は桃色に光る */
+function drawMonthBadge(ctx: CanvasRenderingContext2D, month: number, cx: number, cy: number, size: number, bloom: boolean, pop: number) {
+  const text = `${month}月`;
+  ctx.save();
+  const k = 1 + 0.35 * pop;
+  const fs = Math.max(8, Math.round(size * 0.19));
+  ctx.font = `bold ${Math.round(fs * k)}px system-ui, sans-serif`;
+  const w = ctx.measureText(text).width + 6 * k, h = (fs + 3) * k;
+  const x = cx + size * 0.46 - w, y = cy - size * 0.47;
+  ctx.fillStyle = bloom ? '#ffe0ef' : '#f1eafb';
+  ctx.strokeStyle = bloom ? '#d6337a' : '#6b4fa0';
+  ctx.lineWidth = bloom || pop > 0 ? 2 : 1;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 3);
+  ctx.fill();
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = bloom ? '#b0145a' : '#4b2f80';
+  ctx.fillText(text, x + w / 2, y + h / 2 + 0.5);
+  ctx.restore();
 }
 
 /** 翻の札（駒の右上。翻が 1 のときは出さない。上がっていれば赤、下がっていれば灰色） */
@@ -248,7 +280,7 @@ function drawPromoLabel(ctx: CanvasRenderingContext2D, text: string, cx: number,
 }
 
 const PLACEHOLDER_FILL: Record<string, string> = {
-  shogi: '#f1d9a6', 'chess-black': '#3a3a40', 'chess-white': '#ecebe4', chaturanga: '#e3a965', trump: '#bcd7f2', mahjong: '#c3e6bd',
+  shogi: '#f1d9a6', 'chess-black': '#3a3a40', 'chess-white': '#ecebe4', chaturanga: '#e3a965', trump: '#bcd7f2', mahjong: '#c3e6bd', hanafuda: '#dccbf0',
 };
 
 /** 画像がどこにも無い駒の代用：流派ごとの色の矩形＋駒名 */

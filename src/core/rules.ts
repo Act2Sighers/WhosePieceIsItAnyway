@@ -1,4 +1,4 @@
-import { BOARD_SIZE, PIECES, hanFactor, nakiDelta, pieceDefAt, slideMultiplier, tileColorOfKind, type PieceDef, type TileColor, type Vec } from './pieces';
+import { BOARD_SIZE, MONTH, PIECES, hanFactor, nakiDelta, pieceDefAt, slideMultiplier, tileColorOfKind, type PieceDef, type TileColor, type Vec } from './pieces';
 import { bounds, farColumn, inBounds } from './bounds';
 export { inBounds } from './bounds';
 import { PAWN_CLASS, RICH, SPELLS, type SpellId } from './abilities';
@@ -258,7 +258,7 @@ export function toWorld(v: Vec, team: Team): [number, number] {
 
 /** 駒の今の定義（ルールの性能と、持ち数による動き方を反映） */
 export function defOf(u: Unit): PieceDef {
-  return pieceDefAt(u.kind, !!u.rich, u.count);
+  return pieceDefAt(u.kind, !!u.rich, u.count, u.team);
 }
 
 /** 敵の攻撃・爆発の対象になるか（開拓地・爆発待ちは対象外） */
@@ -395,8 +395,9 @@ function generateAll(board: BoardLike, u: Unit): Action[] {
     const x = u.x + dx, y = u.y + dy;
     if (!inBounds(x, y)) continue;
     const occ = occupantIs(x, y);
-    if (occ === 'empty') out.push({ kind: 'move', x, y, dist: 0, slide: false });
-    else if (occ === 'enemy') out.push({ kind: 'attack', mode: 'step', target: board.at(x, y)!, endX: u.x, endY: u.y, dist: 0 });
+    if (occ === 'empty') {
+      if (!moveBlocked(u, dx, dy)) out.push({ kind: 'move', x, y, dist: 0, slide: false });
+    } else if (occ === 'enemy') out.push({ kind: 'attack', mode: 'step', target: board.at(x, y)!, endX: u.x, endY: u.y, dist: 0 });
     else if (occ === 'ally' && mender && canBeHealed(board.at(x, y)!)) out.push({ kind: 'heal', target: board.at(x, y)! });
     // 【クリスタル・ハイファイブ】駒のいるマスを中継点にして、もう1回の移動で空きマスへ抜ける
     if (occ !== 'empty' && trait.relay) {
@@ -658,9 +659,30 @@ export function nakiResult(board: BoardLike, u: Unit): NakiResult | null {
   return best;
 }
 
-/** 攻撃力の倍率（【手管】の歯車・主人、【お喋り】、翻）。(x,y) は攻撃の始点 */
+// ---------------- 花札：月 ----------------
+
+/** 駒の月（花札の駒でなければ undefined）。素札は駒ごとの月 */
+export function monthOf(u: Unit): number | undefined {
+  const d = PIECES[u.kind];
+  return d.month ?? (d.monthly ? u.month : undefined);
+}
+
+/** 時刻 time に月の強化を受けているか */
+export function isBlooming(u: Unit, time: number): boolean {
+  return u.bloomUntil !== undefined && time < u.bloomUntil;
+}
+
+/** 【菊に盃】直近の移動で使った向き（盤上の向きの符号）へは移動できない */
+export function moveBlocked(u: Unit, dx: number, dy: number): boolean {
+  if (!u.recentDirs?.length) return false;
+  const sx = Math.sign(dx), sy = Math.sign(dy);
+  return u.recentDirs.some(([a, b]) => a === sx && b === sy);
+}
+
+/** 攻撃力の倍率（【手管】の歯車・主人、【お喋り】、翻、月の強化）。(x,y) は攻撃の始点 */
 export function attackMultiplier(board: BoardLike, u: Unit, x = u.x, y = u.y): number {
   let m = 1;
+  if (isBlooming(u, board.time)) m *= 1 + MONTH.atk;
   const han = hanOf(u, board.time);
   if (han !== undefined && han !== 1) m *= hanFactor(han);
   if (u.master?.alive && u.master.team === u.team) m *= 1 + RICH.cogAtk;

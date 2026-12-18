@@ -79,7 +79,23 @@ function nakiNote(kind: PieceId, onRef: (r: Ref) => void): HTMLElement {
   return box;
 }
 
-const FAMILY_LABEL: Record<string, string> = { shogi: '将棋', chess: 'チェス', chaturanga: 'チャトランガ', trump: 'トランプ', mahjong: '麻雀' };
+/** 花札の駒の月の説明 */
+function monthNote(kind: PieceId, onRef: (r: Ref) => void): HTMLElement {
+  const d = PIECES[kind];
+  const box = el('section', 'naki-note');
+  box.append(el('h4', undefined, '月'));
+  const m = d.monthly ? '月は駒ごとに1〜12月のどれか（プリセット「花札風」では固定、それ以外はランダム）。' : `${d.month}月の札。`;
+  const extra = [
+    d.chiral ? '左右非対称の動き。図は左チームから見たもので、右チームでは左右が逆になる（盤の中心で点対称）。' : '',
+    d.avoidRecent ? `直近 ${d.avoidRecent} 回の移動で使った向きへは移動できない（攻撃は制限されない）。` : '',
+  ].join('');
+  box.append(el('p', undefined, esc(`${m}自身の月が回ってくると、しばらく攻撃力と行動ゲージの速さが上がる。${extra}`)));
+  const chips = refChips([{ cat: 'term', id: 'month' }], onRef);
+  if (chips) box.append(chips);
+  return box;
+}
+
+const FAMILY_LABEL: Record<string, string> = { shogi: '将棋', chess: 'チェス', chaturanga: 'チャトランガ', trump: 'トランプ', mahjong: '麻雀', hanafuda: '花札' };
 function familyLabel(kind: PieceId): string {
   const d = PIECES[kind];
   const fam = d.family === 'chess' ? `チェス（${d.color === 'black' ? '黒' : '白'}）` : FAMILY_LABEL[d.family];
@@ -164,6 +180,7 @@ export function kindCard(kind: PieceId, opts: KindCardOpts): HTMLElement {
   card.append(body);
   if (PIECES[kind].countStart) card.append(countTable(kind, opts.onRef));
   if (PIECES[kind].han !== undefined) card.append(nakiNote(kind, opts.onRef));
+  if (PIECES[kind].month !== undefined || PIECES[kind].monthly) card.append(monthNote(kind, opts.onRef));
 
   if (opts.rule === 'rich') {
     const { promo, royal } = abilityTexts(kind);

@@ -1,12 +1,12 @@
 import {
-  BOARD_SIZE, COUNT_MAX, DAMAGE_SPREAD, GROWTH, NAKI, PIECES, ROYAL_HP_BONUS, START_JITTER, STIFF_PER_SQUARE, TIME_LIMIT, WAIT_FACTOR,
-  maxHpOf, type PieceId,
+  BOARD_SIZE, COUNT_MAX, DAMAGE_SPREAD, GROWTH, MONTH, NAKI, PIECES, ROYAL_HP_BONUS, START_JITTER, STIFF_PER_SQUARE, TIME_LIMIT, WAIT_FACTOR,
+  maxHpOf, monthAt, type PieceId,
 } from './pieces';
 import { Rng } from './rng';
 import { allCells, fullBounds, inBounds as inBoard, useBounds, type Bounds } from './bounds';
 import {
   KNIGHT_JUMPS, aimLightning, attackMultiplier, blazeCells, blessCells, cutCells, gatePath, dashPath, evokeFactor, evokeTargets, foesOn, strikeLine, waveDamage, waveStreams, canAct, canBeHealed, chattyFactor, dayPhase, defOf, isEdgeCell, lunarFactor, onSunLine, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
-  aimOnslaught, canNaki, hanOf, lightningCells, lightningDamageAt, liveCogs, nakiResult, royalTrait, slideDamage,
+  aimOnslaught, canNaki, hanOf, isBlooming, monthOf, lightningCells, lightningDamageAt, liveCogs, nakiResult, royalTrait, slideDamage,
   type BoardLike,
 } from './rules';
 import { chooseAction } from './ai';
@@ -78,8 +78,11 @@ export class Battle implements BoardLike {
       for (const p of setup.pieces) {
         const u = this.spawn(team, p.kind, p.x, p.y, !!p.king);
         if (p.look !== undefined) u.look = p.look;
+        if (p.month !== undefined) u.month = p.month;
       }
     }
+    // 月が決まっていない素札は、ランダムな月にする
+    for (const u of this.units) if (PIECES[u.kind].monthly && u.month === undefined) u.month = this.rng.int(12) + 1;
     // 開始時点で王駒のみのチームがあれば即終局
     for (const team of [0, 1] as const) {
       if (!this.result && this.onlyKingLeft(team)) {
@@ -496,7 +499,8 @@ export class Battle implements BoardLike {
 
   /** 駒の行動ゲージが溜まる速さの倍率 */
   actionRate(u: Unit): number {
-    if (this.rule !== 'rich') return 1;
+    const bloom = isBlooming(u, this.time) ? 1 + MONTH.haste : 1;
+    if (this.rule !== 'rich') return bloom;
     let r = this.haste(u.team);
     for (const h of this.units) {
       if (h.alive && h.kind === 'HR' && h.team !== u.team && cheb(h.x, h.y, u.x, u.y) <= RICH.remainsRadius) {
@@ -507,7 +511,24 @@ export class Battle implements BoardLike {
     if (u.chatty) r *= chattyFactor(this, u);
     if (u.lunar) r *= lunarFactor(this.units, u);
     if (u.hasteUntil !== undefined && this.time < u.hasteUntil) r *= RICH.deliveryHaste;
-    return r * evokeFactor(u, this.time);
+    return r * evokeFactor(u, this.time) * bloom;
+  }
+
+  /** 花札：直近に回ってきた月（0 は試合開始前） */
+  month = 0;
+
+  /** 月が変わったら、その月の花札の駒（敵味方とも）が月の強化を受ける */
+  private turnMonth() {
+    const m = monthAt(this.time);
+    if (m === this.month) return;
+    this.month = m;
+    const uids: number[] = [];
+    for (const u of this.units) {
+      if (!u.alive || u.bombAt !== undefined || monthOf(u) !== m) continue;
+      u.bloomUntil = this.time + MONTH.duration;
+      uids.push(u.uid);
+    }
+    if (uids.length) this.emit({ type: 'bloom', month: m, uids, time: this.time });
   }
 
   /** シミュレーションを dt 秒（通常は SIM_DT）進める */
@@ -552,6 +573,7 @@ export class Battle implements BoardLike {
     }
 
     if (GROWTH.mode === 'time') this.growByTime();
+    this.turnMonth();
 
     // 行動ゲージ
     const ready: Unit[] = [];
@@ -569,6 +591,7 @@ export class Battle implements BoardLike {
         if (u.lunar) r *= lunarFactor(this.units, u);
         if (u.hasteUntil !== undefined && this.time < u.hasteUntil) r *= RICH.deliveryHaste;
         if (u.evokeHasteUntil !== undefined || u.evokeSlowUntil !== undefined) r *= evokeFactor(u, this.time);
+        if (isBlooming(u, this.time)) r *= 1 + MONTH.haste;
         u.cd -= dt * r;
         if (u.cd <= 0) ready.push(u);
       }
@@ -595,7 +618,7 @@ export class Battle implements BoardLike {
     } else {
       for (const u of this.units) {
         if (!canAct(u)) continue;
-        u.cd -= dt;
+        u.cd -= isBlooming(u, this.time) ? dt * (1 + MONTH.haste) : dt;
         if (u.cd <= 0) ready.push(u);
       }
     }
@@ -711,6 +734,9 @@ export class Battle implements BoardLike {
       u.traveled += a.slide || a.path ? a.dist : cheb(fx, fy, a.x, a.y);
       if (a.slide && !a.via) this.leaveVeins(u, fx, fy, a.x, a.y, a.dist);
       this.moveUnit(u, a.x, a.y);
+      // 【菊に盃】移動の向きを覚える（直近 n 回）
+      const avoid = PIECES[u.kind].avoidRecent;
+      if (avoid) u.recentDirs = [...(u.recentDirs ?? []), [Math.sign(a.x - fx), Math.sign(a.y - fy)] as [number, number]].slice(-avoid);
       this.emit({ type: 'move', uid: u.uid, fx, fy, tx: a.x, ty: a.y, time: this.time, slide: a.slide, via: a.via, path: a.path, warp: a.warp });
       // ナーガの連続移動は動いたマス数の硬直、デーヴァの瞬間移動は行動間隔が長くなる
       this.setCooldown(u, a.warp ? def.interval * RICH.warpFactor : def.interval + (a.slide || a.path ? STIFF_PER_SQUARE * a.dist : 0));
@@ -1424,8 +1450,9 @@ export class Battle implements BoardLike {
     t.team = by.team;
     t.hp = Math.max(1, Math.round(t.maxHp * RICH.headhuntHp));
     t.armor = undefined;
-    // 鳴きの効果は一時的なものなので引き継がない（翻は基本値に戻る。持ち数は引き継ぐ）
+    // 鳴き・月の強化は一時的なものなので引き継がない（翻は基本値に戻る。持ち数は引き継ぐ）
     t.naki = undefined;
+    t.bloomUntil = undefined;
     t.cd = defOf(t).interval;
     t.cdTotal = t.cd;
     this.emit({ type: 'ability', uid: by.uid, name: p.name, royal: false, text: `${PIECES[t.kind].name} を寝返らせた`, time: this.time });
@@ -1511,6 +1538,9 @@ export class Battle implements BoardLike {
     this.initCount(u);
     // 麻雀の駒でなくなったら鳴きの効果は消える（赤牌に成っても鳴きの効果は残る）
     if (!canNaki(u)) u.naki = undefined;
+    // 月を持たない駒になったら月の強化は消える。移動の向きの制限は、制限のある駒種の間だけ
+    if (monthOf(u) === undefined) u.bloomUntil = undefined;
+    if (!PIECES[to].avoidRecent) u.recentDirs = undefined;
   }
 
   /** 麻雀の鳴き：同じ行・列の同じ色の駒を数えて、一定時間の翻の増減を決める（前の結果は上書き） */

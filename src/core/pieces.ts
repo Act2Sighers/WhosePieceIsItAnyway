@@ -27,9 +27,11 @@ export type PieceId =
   // トランプ（原作の無いオリジナルの流派）：エース・ジョーカー・サーティーン・トゥウェルヴ・イレヴン・レッドスート・ブラックスート・ナンバーズ
   | 'AC' | 'JK' | 'TH' | 'TW' | 'EL' | 'RS' | 'BS' | 'NU'
   // 麻雀（原作の無いオリジナルの流派）：一索・九萬・三元牌・花牌・風牌・筒子、筒子の成り先の赤牌
-  | 'MS' | 'MN' | 'MJ' | 'MF' | 'MW' | 'MD' | 'MR';
+  | 'MS' | 'MN' | 'MJ' | 'MF' | 'MW' | 'MD' | 'MR'
+  // 花札（原作の無いオリジナルの流派）：菊に盃・桜に幕・芒に月・猪・鹿・蝶・素札
+  | 'FS' | 'FC' | 'FM' | 'FB' | 'FD' | 'FL' | 'FJ';
 
-export type Family = 'shogi' | 'chess' | 'chaturanga' | 'trump' | 'mahjong';
+export type Family = 'shogi' | 'chess' | 'chaturanga' | 'trump' | 'mahjong' | 'hanafuda';
 
 export interface PieceDef {
   id: PieceId;
@@ -58,6 +60,17 @@ export interface PieceDef {
   countStart?: number;
   /** 翻（Han）の基本値（麻雀の駒だけが持つ。鳴きで一時的に上下する） */
   han?: number;
+  /** 月（花札の駒。1〜12）。その月が回ってくると強化を受ける */
+  month?: number;
+  /** 月を駒ごとに持つ（素札。編成で決めるか、ランダム） */
+  monthly?: boolean;
+  /**
+   * 左右非対称の動き（桜に幕・芒に月）。横の成分は「駒が前を向いたときの右手」を正とし、
+   * 右チームでは横の向きも反転する（盤の中心で点対称になる）
+   */
+  chiral?: boolean;
+  /** 直近 n 回の移動で使った向きへは移動できない（菊に盃。攻撃は制限しない） */
+  avoidRecent?: number;
 
   /** 成り先（複数ならランダム） */
   promoteTo?: PieceId[];
@@ -199,6 +212,13 @@ const S_JIANPAI = { ...S_KNIGHT, atk: 16, stepAtk: 16 };
 const S_FLOWERS = { ...S_BISHOP, atk: 13, stepAtk: 13 };
 const S_WINDS = { ...S_ROOK, atk: 13, stepAtk: 13 };
 const S_RED_FIVE = { hp: 90, atk: 12, stepAtk: 12, interval: 1.0, value: 24 };
+// ---- 花札（試験的な調整：スタンダードルールでの各流派プリセットとの勝率が五分前後になるように） ----
+// 素札（斜め4方向）は後ろ斜めにも下がれて前列で崩れにくく、桜に幕・芒に月は2マス先への跳躍で反撃を受けにくいので、低めにしている。
+/** 菊に盃（王駒でないときの素の性能） */
+const S_SAKAZUKI = { hp: 100, atk: 13, stepAtk: 13, interval: 1.0, value: 26 };
+/** 桜に幕・芒に月：4方向へ1マスか2マス先へ跳躍 */
+const S_BRIGHT = { hp: 95, atk: 12, stepAtk: 12, interval: 1.25, value: 28 };
+const S_JUNK = { hp: 60, atk: 9, stepAtk: 9, interval: 1.0, value: 10 };
 
 const SHOGI_ZONE = 1;
 const CHESS_ZONE = 1;
@@ -253,6 +273,17 @@ function mahjong(
 ): PieceDef {
   return { id, name, glyph, family: 'mahjong', han: 1, ...stats, ...move };
 }
+
+function hanafuda(
+  id: PieceId, name: string, glyph: string,
+  move: Pick<PieceDef, 'steps' | 'slides' | 'extraAttacks'> & Partial<PieceDef>,
+  stats: typeof S_PAWN,
+): PieceDef {
+  return { id, name, glyph, family: 'hanafuda', ...stats, ...move };
+}
+
+/** 各向きへの1マスと、その向きの2マス先への跳躍 */
+const oneOrTwo = (dirs: Vec[]): Vec[] => dirs.flatMap(([f, s]) => [[f, s], [2 * f, 2 * s]] as Vec[]);
 
 function trump(
   id: PieceId, name: string, glyph: string,
@@ -349,12 +380,25 @@ const list: PieceDef[] = [
   mahjong('MD', '筒子', '筒', { steps: [F], slides: none, extraAttacks: FWD_DIAG, pawnDouble: true, promoteTo: ['MR'], promoZone: 1 }, S_PAWN),
   // 赤牌：前・前斜め・後斜めへ1マス。翻の基本値が 2
   mahjong('MR', '赤牌', '赤', { steps: SILVER, slides: none, extraAttacks: none, promoted: true, han: 2 }, S_RED_FIVE),
+  // ---- 花札（横の成分は駒の右手が正） ----
+  // 菊に盃（9月）：8方向へ1マス。ただし直近3回の移動で使った向きへは移動できない
+  hanafuda('FS', '菊に盃', '盃', { steps: ALL8, slides: none, extraAttacks: none, month: 9, avoidRecent: 3 }, S_SAKAZUKI),
+  // 桜に幕（3月）：前方・前斜め右・後斜め左・後方へ1マス、または2マス先へ跳躍
+  hanafuda('FC', '桜に幕', '幕', { steps: oneOrTwo([[1, 0], [1, 1], [-1, -1], [-1, 0]]), slides: none, extraAttacks: none, month: 3, chiral: true }, S_BRIGHT),
+  // 芒に月（8月）：前斜め左・左右・後斜め右へ1マス、または2マス先へ跳躍
+  hanafuda('FM', '芒に月', '月', { steps: oneOrTwo([[1, -1], [0, -1], [0, 1], [-1, 1]]), slides: none, extraAttacks: none, month: 8, chiral: true }, S_BRIGHT),
+  // 猪（7月）：前後左右へ突進／鹿（10月）：桂馬跳び8方向／蝶（6月）：8方向ちょうど2マス先へ跳躍（チャトランガのラタ・アシュヴァ・ガジャと同じ）
+  hanafuda('FB', '猪', '猪', { steps: none, slides: ORTHO, extraAttacks: none, month: 7 }, S_ROOK),
+  hanafuda('FD', '鹿', '鹿', { steps: KNIGHT, slides: none, extraAttacks: none, month: 10 }, S_KNIGHT),
+  hanafuda('FL', '蝶', '蝶', { steps: GAJA, slides: none, extraAttacks: none, month: 6 }, S_GAJA),
+  // 素札：斜めへ1マス。月は駒ごとに 1〜12
+  hanafuda('FJ', '素札', '素', { steps: DIAG, slides: none, extraAttacks: none, monthly: true }, S_JUNK),
 ];
 
 export const PIECES: Record<PieceId, PieceDef> = Object.fromEntries(list.map((d) => [d.id, d])) as Record<PieceId, PieceDef>;
 
 /** 原作で王の役割を持つ駒（プリセットの王駒や旧保存データの移行に使う。地位の「王格」と同じ顔ぶれ） */
-export const NATIVE_KING_IDS: PieceId[] = ['OU', 'BK', 'WK', 'CK', 'AC', 'MS'];
+export const NATIVE_KING_IDS: PieceId[] = ['OU', 'BK', 'WK', 'CK', 'AC', 'MS', 'FS'];
 
 // ---- 王位（王駒であること）による補正 ----
 /** 王駒になった駒の最大HPに加算される値 */
@@ -409,12 +453,27 @@ export function pieceDef(kind: PieceId, rich: boolean): PieceDef {
 export function clearRichCache() {
   richCache.clear();
   countCache.clear();
+  mirrorCache.clear();
 }
 
 const countCache = new Map<string, PieceDef>();
-/** 持ち数 count のときの駒の定義（持ち数を持たない駒・初期値のままなら pieceDef と同じ） */
-export function pieceDefAt(kind: PieceId, rich: boolean, count: number | undefined): PieceDef {
+const mirrorCache = new Map<string, PieceDef>();
+const mirror = (vs: Vec[]): Vec[] => vs.map(([f, s]) => [f, -s] as Vec);
+/**
+ * 持ち数 count のときの駒の定義（持ち数を持たない駒・初期値のままなら pieceDef と同じ）。
+ * team を渡すと、左右非対称の駒は右チームで横の向きを反転した定義を返す（左チーム・省略時はそのまま）
+ */
+export function pieceDefAt(kind: PieceId, rich: boolean, count: number | undefined, team?: 0 | 1): PieceDef {
   const d = pieceDef(kind, rich);
+  if (d.chiral && team === 1) {
+    const key = `${kind}|${rich ? 1 : 0}`;
+    let m = mirrorCache.get(key);
+    if (!m) {
+      m = { ...d, steps: mirror(d.steps), slides: mirror(d.slides), extraAttacks: mirror(d.extraAttacks) };
+      mirrorCache.set(key, m);
+    }
+    return m;
+  }
   if (!d.countStart || count === undefined || count === d.countStart) return d;
   const key = `${kind}|${rich ? 1 : 0}|${count}`;
   let c = countCache.get(key);
@@ -438,6 +497,7 @@ export const PALETTE_GROUPS: { label: string; ids: PieceId[] }[] = [
   { label: 'チャトランガ', ids: ['CP', 'CA', 'CG', 'CR', 'CM', 'CK'] },
   { label: 'トランプ', ids: ['NU', 'RS', 'BS', 'EL', 'TW', 'TH', 'JK', 'AC'] },
   { label: '麻雀', ids: ['MD', 'MJ', 'MF', 'MW', 'MN', 'MS'] },
+  { label: '花札', ids: ['FJ', 'FL', 'FD', 'FB', 'FM', 'FC', 'FS'] },
 ];
 
 export const PLACEABLE_IDS: PieceId[] = PALETTE_GROUPS.flatMap((g) => g.ids);
@@ -458,6 +518,7 @@ export const STANDING: Partial<Record<PieceId, Standing>> = {
   JK: 'vice', TH: 'vice', TW: 'vice', EL: 'vice',
   RS: 'middle', BS: 'middle', NU: 'pawn',
   MS: 'royal', MN: 'vice', MJ: 'middle', MF: 'middle', MW: 'middle', MD: 'pawn',
+  FS: 'royal', FC: 'vice', FM: 'vice', FB: 'middle', FD: 'middle', FL: 'middle', FJ: 'pawn',
   KY: 'middle', KE: 'middle', HI: 'middle', KA: 'middle',
   BN: 'middle', BR: 'middle', BB: 'middle', WN: 'middle', WR: 'middle', WB: 'middle',
   CA: 'middle', CG: 'middle', CR: 'middle',
@@ -505,6 +566,18 @@ export function nakiDelta(n: number): number {
   if (n === 2) return 1;
   return 0;
 }
+// ---- 花札：月 ----
+/**
+ * 月：試合開始から seconds 秒ごとに 1月→2月→…→12月→1月 と回る（開始時は1月）。どちらのルールでも使う。
+ * 月が回ってきた瞬間、その月の花札の駒（敵味方とも）が duration 秒の強化を受ける（その月が過ぎても続く）。
+ * 強化中は攻撃力が atk、行動ゲージの溜まる速さが haste の割合だけ上がる。
+ */
+export const MONTH = { seconds: 1, duration: 3, atk: 0.1, haste: 0.1 };
+/** 時刻 time の月（1〜12） */
+export function monthAt(time: number): number {
+  return (Math.floor(time / MONTH.seconds) % 12) + 1;
+}
+
 /** 翻による攻撃力の倍率 */
 export function hanFactor(han: number): number {
   return Math.max(NAKI.minFactor, 1 + NAKI.atkPerHan * (han - 1));

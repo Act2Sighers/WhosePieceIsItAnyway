@@ -1,10 +1,10 @@
 import { Battle, SIM_DT, TECHNIQUE_NAME } from './core/battle';
 import { PRESETS, makePreset, migrateSetup, validateSetup, type PresetId } from './core/formations';
-import { COUNT_MAX, MAX_NON_KING, NATIVE_KING_IDS, PALETTE_GROUPS, PIECES, ROYAL_HP_BONUS, TILE_COLOR_LABEL, pieceDef, type PieceId } from './core/pieces';
+import { COUNT_MAX, MAX_NON_KING, NATIVE_KING_IDS, PALETTE_GROUPS, PIECES, ROYAL_HP_BONUS, TILE_COLOR_LABEL, monthAt, pieceDef, type PieceId } from './core/pieces';
 import { Rng, randomSeed } from './core/rng';
 import type { RuleSet, Team, TeamSetup, Unit } from './core/types';
 import { RICH, SPELLS, awakeningOf, promotionOf, promotionProgress, rulumMax } from './core/abilities';
-import { alliesAdjacent, defOf, attackMultiplier, chattyFactor, countDeficit, dayPhase, hanOf, isCounted, tileColorOf, liveTurrets, liveCogs, lunarFactor, onSunLine, royalTrait } from './core/rules';
+import { alliesAdjacent, defOf, attackMultiplier, chattyFactor, countDeficit, dayPhase, hanOf, isBlooming, isCounted, monthOf, tileColorOf, liveTurrets, liveCogs, lunarFactor, onSunLine, royalTrait } from './core/rules';
 import { BattleView, type LogEntry } from './ui/battleView';
 import { BOARD_STYLES, boardStyle, setBoardStyle, type BoardStyle } from './ui/boardStyle';
 import { CodexView, kindCard } from './ui/codexView';
@@ -163,6 +163,17 @@ function hanLine(u: Unit): string {
   return s;
 }
 
+const DIR_ARROW: Record<string, string> = { '1,0': '→', '-1,0': '←', '0,1': '↓', '0,-1': '↑', '1,1': '↘', '1,-1': '↗', '-1,1': '↙', '-1,-1': '↖' };
+/** ツールチップの月の行（花札の駒だけ）。菊に盃は直近の移動の向き（今は動けない向き）も出す */
+function monthLine(u: Unit): string {
+  const m = monthOf(u);
+  if (m === undefined || !battle) return '';
+  let s = `<br>${m}月`;
+  if (isBlooming(u, battle.time)) s += `（月の強化中・残り ${(u.bloomUntil! - battle.time).toFixed(1)}秒）`;
+  if (u.recentDirs?.length) s += `　直近の移動 ${u.recentDirs.map(([x, y]) => DIR_ARROW[`${x},${y}`]).join('')}（この向きへは動けない）`;
+  return s;
+}
+
 /** 戦闘中、(px, py) にいる駒の情報をツールチップに出す */
 function showUnitTip(ev: PointerEvent, px: number, py: number) {
   if (!view || !battle) return;
@@ -182,7 +193,7 @@ function showUnitTip(ev: PointerEvent, px: number, py: number) {
       `<br>HP ${u.hp} / ${u.maxHp}　攻撃 ${d.slides.length ? d.atk : d.stepAtk}　間隔 ${d.interval}s` +
       (battle.rule === 'rich' && battle.actionRate(u) !== 1 ? `（行動ゲージ ×${battle.actionRate(u).toFixed(2)}）` : '')) +
     (u.count !== undefined ? `<br>持ち数 ${u.count}${u.count >= COUNT_MAX ? '（最大）' : ''}` : '') +
-    hanLine(u) +
+    hanLine(u) + monthLine(u) +
     abilityLine(u) + (u.kind === 'TR' ? '<br>駒の数には数えない。桂馬跳びの位置の敵をランダムに撃つ' : '') +
     `<br>与ダメージ ${u.stats.damageDealt}　撃破 ${u.stats.kills}`;
   tooltip.classList.remove('hidden');
@@ -216,7 +227,7 @@ function refreshPanels() {
   panels.forEach((panel, i) => {
     const team = i as Team;
     const k = editor.kingOf(team);
-    const hint = rule === 'rich' ? 'パレットの「王冠」で別の駒に変更' : 'スタンダードルールでは玉将・キング・ラージャ・エース・一索のみ';
+    const hint = rule === 'rich' ? 'パレットの「王冠」で別の駒に変更' : 'スタンダードルールでは玉将・キング・ラージャ・エース・一索・菊に盃のみ';
     $<HTMLElement>('.king-info', panel).innerHTML = k
       ? `王駒：<b>${PIECES[k.kind].name}</b><span class="nw">（HP ${pieceDef(k.kind, rule === 'rich').hp}＋${ROYAL_HP_BONUS}）</span><small>${hint}</small>`
       : '王駒：<b>未指定</b><small>パレットの「王冠」で駒を王駒に指定</small>';
@@ -454,7 +465,13 @@ function renderRosters() {
   if (!battle) return;
   for (const r of rosters) r.render(battle);
   const st = $<HTMLElement>('#status');
-  st.textContent = `${battle.time.toFixed(1)}秒　残り 左${battle.alive(0).length}／右${battle.alive(1).length}${phaseText(battle)}`;
+  st.textContent = `${battle.time.toFixed(1)}秒　残り 左${battle.alive(0).length}／右${battle.alive(1).length}${monthText(battle)}${phaseText(battle)}`;
+}
+
+/** 花札：今の月（月を持つ駒が盤上にいなければ空） */
+function monthText(b: Battle): string {
+  if (!b.units.some((u) => u.alive && monthOf(u) !== undefined)) return '';
+  return `　🎴 ${monthAt(b.time)}月`;
 }
 
 /** 【夜の足音】【朝の眼差し】朝・夜の状態（どちらの持ち主もいなければ空） */

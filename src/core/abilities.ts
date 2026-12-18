@@ -282,15 +282,16 @@ export const PAWN_CLASS: PieceId[] = kindsOfStanding('pawn');
 export const DEATH_ABILITY_KINDS: PieceId[] = ['FU', 'BP', 'WP'];
 
 /** 【憧れ】の候補（チェスの駒は黒・白をランダムに選ぶ） */
-export const LONGING_POOL = ['HI', 'KA', 'GI', 'KI', 'OU', 'N', 'R', 'B', 'Q', 'K', 'CA', 'CG', 'CR', 'CM', 'CK', 'AC', 'JK', 'TH', 'TW', 'EL', 'MS', 'MN', 'MJ', 'MF', 'MW'] as const;
+export const LONGING_POOL = ['HI', 'KA', 'GI', 'KI', 'OU', 'N', 'R', 'B', 'Q', 'K', 'CA', 'CG', 'CR', 'CM', 'CK', 'AC', 'JK', 'TH', 'TW', 'EL', 'MS', 'MN', 'MJ', 'MF', 'MW', 'FC', 'FM', 'FB', 'FD', 'FL'] as const;
 
 export type LongingLook = 'Agile' | 'Charge' | 'Veteran' | 'Legend';
 
 /** 【憧れ】で置き換わった駒種に応じた歩兵ちゃんの見た目 */
-/** 動きからは決めない見た目（トランプ・麻雀の駒） */
+/** 動きからは決めない見た目（トランプ・麻雀・花札の駒） */
 const LONGING_LOOK: Partial<Record<PieceId, LongingLook>> = {
   AC: 'Legend', JK: 'Charge', TH: 'Veteran', TW: 'Veteran', EL: 'Agile',
   MS: 'Legend', MN: 'Veteran', MJ: 'Agile', MF: 'Charge', MW: 'Charge',
+  FC: 'Veteran', FM: 'Veteran', FB: 'Charge', FD: 'Agile', FL: 'Agile',
 };
 
 export function longingLook(kind: PieceId): LongingLook {

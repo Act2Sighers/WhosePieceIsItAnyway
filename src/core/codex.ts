@@ -8,7 +8,7 @@
 // 数値は RICH などから埋め込むので、調整すると説明も自動で変わる。
 import { LONGING_POOL, PAWN_CLASS, RICH, RULUM_MAX, SPELLS, awakeningOf, promotionOf, type SpellId } from './abilities';
 import {
-  COUNT_MAX, GROWTH, NAKI, PIECES, PLACEABLE_IDS, ROYAL_HP_BONUS, STANDING_LABEL, STANDING_ORDER, TILE_COLOR_LABEL, TILE_COLOR_OF, hanFactor, kindsOfStanding,
+  COUNT_MAX, GROWTH, MONTH, NAKI, PIECES, PLACEABLE_IDS, ROYAL_HP_BONUS, STANDING_LABEL, STANDING_ORDER, TILE_COLOR_LABEL, TILE_COLOR_OF, hanFactor, kindsOfStanding,
   type PieceId,
 } from './pieces';
 import type { Technique } from './types';
@@ -86,6 +86,13 @@ export const SUMMARY: Record<PieceId, Summary> = {
   MW: { role: '縦横に突進する。待機の代わりに鳴いて翻を上げる。', promo: 'まだ無い（未定）。', royal: 'まだ無い（未定）。' },
   MN: { role: '全方向へ1マス。待機の代わりに鳴いて翻を上げる。', promo: 'まだ無い（未定）。', royal: 'まだ無い（未定）。' },
   MS: { role: '全方向に突進する。麻雀の王。待機の代わりに鳴いて翻を上げる。', promo: 'まだ無い（未定）。', royal: 'まだ無い（未定）。' },
+  FJ: { role: '斜めへ1マス。月は駒ごとに1〜12月のどれか。', promo: 'まだ無い（未定）。', royal: 'まだ無い（未定）。' },
+  FL: { role: '全方向のちょうど2マス先へ跳ぶ。6月の札。', promo: 'まだ無い（未定）。', royal: 'まだ無い（未定）。' },
+  FD: { role: '桂馬跳びで8方向へ跳ぶ。10月の札。', promo: 'まだ無い（未定）。', royal: 'まだ無い（未定）。' },
+  FB: { role: '縦横に突進する。7月の札。', promo: 'まだ無い（未定）。', royal: 'まだ無い（未定）。' },
+  FM: { role: '前斜め左・左右・後斜め右へ1マスか2マス先へ跳ぶ（左右非対称）。8月の札。', promo: 'まだ無い（未定）。', royal: 'まだ無い（未定）。' },
+  FC: { role: '前・前斜め右・後斜め左・後ろへ1マスか2マス先へ跳ぶ（左右非対称）。3月の札。', promo: 'まだ無い（未定）。', royal: 'まだ無い（未定）。' },
+  FS: { role: '全方向へ1マス。ただし直近3回の移動で使った向きへは動けない。花札の王。9月の札。', promo: 'まだ無い（未定）。', royal: 'まだ無い（未定）。' },
 } as Record<PieceId, Summary>;
 
 // ---------------------------------------------------------------- 成り・王位覚醒（詳細）
@@ -552,6 +559,16 @@ const terms: Entry[] = [
       'どちらのルールでも使う。',
     ],
     refs: r('term', 'standing'),
+  },
+  {
+    id: 'month', name: '月',
+    text: [
+      `試合開始から ${MONTH.seconds} 秒ごとに 1月→2月→…→12月→1月 と回る（開始時は1月）。花札の駒が盤上にいる間は、戦闘画面に今の月を出す。`,
+      `花札の駒はそれぞれ月を持つ（${(['FS', 'FC', 'FM', 'FB', 'FD', 'FL'] as PieceId[]).map((k) => `${P(k)} ${PIECES[k].month}月`).join('・')}）。${P('FJ')}は駒ごとに1〜12月のどれかで、プリセット「花札風」では固定、それ以外ではランダム。`,
+      `自身の月が回ってきた瞬間、敵味方を問わずその月の花札の駒が ${MONTH.duration} 秒間の強化を受ける（その月が過ぎても続く）。強化中は攻撃力が ${pct(MONTH.atk)}、行動ゲージの溜まる速さが ${pct(MONTH.haste)} 上がる。`,
+      `【憧れ】で花札の駒になった歩兵も、その駒種の月を持つ。【調略】で寝返った駒は、月の強化を引き継がない。`,
+      'どちらのルールでも使う。',
+    ],
   },
   { id: 'pawn', name: 'ポーン格', text: [`地位の1つ。${PAWN_CLASS.map(P).join('・')}のこと。【灯の導き】の判定、「喚起」の対象、「星喰い」で消える駒などで区別される。`], refs: r('term', 'standing') },
   { id: 'rulum', name: '法力・法術', text: [`チャトランガの駒（と変身先）が持つ力。移動・攻撃するたびに1得る（法術を使った行動では得ない）。上限は駒ごとに決まっている（${rulumList}）。`, '法術は法力を払って使う特殊な行動。決まった法力を払う「小技」（成りで修得）と、上限まで溜まった法力を全て払う「大技」（王位覚醒で修得）がある。', '使った後は通常の行動間隔だけ待つ。移動を伴う法術は突進と同じく移動したマス数ぶんの硬直があり、大技はさらに1秒の硬直が加わる。'] },

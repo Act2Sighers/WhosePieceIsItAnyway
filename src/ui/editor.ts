@@ -1,5 +1,5 @@
 import { inDeployZone } from '../core/formations';
-import { MAX_NON_KING, pieceDefAt, type PieceId } from '../core/pieces';
+import { MAX_NON_KING, PIECES, pieceDefAt, type PieceId } from '../core/pieces';
 import type { Placement, Team, TeamSetup } from '../core/types';
 import { CELL, PAD, cellCenter, drawBoard, drawCrown, drawPiece } from './draw';
 import { lookCount } from './sprites';
@@ -67,16 +67,22 @@ export class Editor {
       this.crown(x, y);
       return;
     }
-    // 見た目が複数ある駒（ナンバーズ）は、置いたときにパターンをランダムに選ぶ
+    // 見た目が複数ある駒（ナンバーズ）は、置いたときにパターンをランダムに選ぶ。素札は月をランダムに選ぶ
     const n = lookCount(this.tool);
     const look = n > 0 ? Math.floor(Math.random() * n) : undefined;
+    const month = PIECES[this.tool].monthly ? 1 + Math.floor(Math.random() * 12) : undefined;
     if (hit) {
       hit.p.kind = this.tool; // 王駒の上に置いた場合は、王位を保ったまま駒の種類が変わる
       if (look !== undefined) hit.p.look = look;
       else delete hit.p.look;
+      if (month !== undefined) hit.p.month = month;
+      else delete hit.p.month;
     } else {
       if (this.nonKingCount(team) >= MAX_NON_KING) return;
-      this.setups[team].pieces.push(look !== undefined ? { kind: this.tool, x, y, look } : { kind: this.tool, x, y });
+      const p: Placement = { kind: this.tool, x, y };
+      if (look !== undefined) p.look = look;
+      if (month !== undefined) p.month = month;
+      this.setups[team].pieces.push(p);
     }
     this.onChange();
   }
@@ -116,7 +122,8 @@ export class Editor {
         const [cx, cy] = cellCenter(p.x, p.y);
         // 見た目のパターンがまだ決まっていない駒（ランダム編成のナンバーズなど）はここで決めて、戦闘にも引き継ぐ
         if (p.look === undefined && lookCount(p.kind) > 0) p.look = Math.floor(Math.random() * lookCount(p.kind));
-        drawPiece(ctx, p.kind, team, cx, cy, 60, { look: p.look });
+        if (p.month === undefined && PIECES[p.kind].monthly) p.month = 1 + Math.floor(Math.random() * 12);
+        drawPiece(ctx, p.kind, team, cx, cy, 60, { look: p.look, month: p.month });
         if (p.king) drawCrown(ctx, cx - CELL * 0.33, cy - CELL * 0.36, 16);
       }
     }
@@ -124,7 +131,7 @@ export class Editor {
       const hit = this.pieceAt(this.drag.x, this.drag.y);
       if (hit) {
         ctx.globalAlpha = 0.85;
-        drawPiece(ctx, hit.p.kind, hit.team, this.drag.px, this.drag.py, 60, { look: hit.p.look });
+        drawPiece(ctx, hit.p.kind, hit.team, this.drag.px, this.drag.py, 60, { look: hit.p.look, month: hit.p.month });
         ctx.globalAlpha = 1;
       }
     }
