@@ -86,11 +86,10 @@ function monthNote(kind: PieceId, onRef: (r: Ref) => void): HTMLElement {
   box.append(el('h4', undefined, '月'));
   const m = d.monthly ? '月は駒ごとに1〜12月のどれか（プリセット「花札風」では固定、それ以外はランダム）。' : `${d.month}月の札。`;
   const extra = [
-    d.chiral ? '左右非対称の動き。図は左チームから見たもので、右チームでは左右が逆になる（盤の中心で点対称）。' : '',
     d.avoidRecent ? `直近 ${d.avoidRecent} 回の移動で使った向きへは移動できない（攻撃は制限されない）。` : '',
   ].join('');
   box.append(el('p', undefined, esc(`${m}自身の月が回ってくると、しばらく攻撃力と行動ゲージの速さが上がる。${extra}`)));
-  const chips = refChips([{ cat: 'term', id: 'month' }], onRef);
+  const chips = refChips([{ cat: 'term', id: 'month' }, ...(d.chiral ? [{ cat: 'term' as const, id: 'direction' }] : [])], onRef);
   if (chips) box.append(chips);
   return box;
 }
@@ -117,7 +116,7 @@ function statsTable(kind: PieceId, rule: RuleSet, royal: boolean): HTMLElement {
   return t;
 }
 
-const LEGEND = '図の見方：右が前方／●1マス動く／○初回だけ2マス／→突進／×攻撃だけ';
+const LEGEND = '図の見方：右が前方・下が駒の右手／●1マス動く／○初回だけ2マス／→突進／×攻撃だけ';
 
 /** 参照のチップ（押すと図鑑のその項目へ） */
 function refChips(refs: Ref[], onRef: (r: Ref) => void): HTMLElement | null {
