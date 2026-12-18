@@ -29,7 +29,9 @@ export type PieceId =
   // 麻雀（原作の無いオリジナルの流派）：一索・九萬・三元牌・花牌・風牌・筒子、筒子の成り先の赤牌
   | 'MS' | 'MN' | 'MJ' | 'MF' | 'MW' | 'MD' | 'MR'
   // 花札（原作の無いオリジナルの流派）：菊に盃・桜に幕・芒に月・猪・鹿・蝶・素札
-  | 'FS' | 'FC' | 'FM' | 'FB' | 'FD' | 'FL' | 'FJ';
+  | 'FS' | 'FC' | 'FM' | 'FB' | 'FD' | 'FL' | 'FJ'
+  // 素札の成り先（赤短＝RedRibbon・青短＝BlueRibbon）
+  | 'FA' | 'FO';
 
 export type Family = 'shogi' | 'chess' | 'chaturanga' | 'trump' | 'mahjong' | 'hanafuda';
 
@@ -213,12 +215,14 @@ const S_FLOWERS = { ...S_BISHOP, atk: 13, stepAtk: 13 };
 const S_WINDS = { ...S_ROOK, atk: 13, stepAtk: 13 };
 const S_RED_FIVE = { hp: 90, atk: 12, stepAtk: 12, interval: 1.0, value: 24 };
 // ---- 花札（試験的な調整：スタンダードルールでの各流派プリセットとの勝率が五分前後になるように） ----
-// 素札（斜め4方向）は後ろ斜めにも下がれて前列で崩れにくく、桜に幕・芒に月は2マス先への跳躍で反撃を受けにくいので、低めにしている。
+// 桜に幕・芒に月は2マス先への跳躍で反撃を受けにくいので、低めにしている。
 /** 菊に盃（王駒でないときの素の性能） */
 const S_SAKAZUKI = { hp: 100, atk: 13, stepAtk: 13, interval: 1.0, value: 26 };
 /** 桜に幕・芒に月：4方向へ1マスか2マス先へ跳躍 */
 const S_BRIGHT = { hp: 95, atk: 12, stepAtk: 12, interval: 1.25, value: 28 };
 const S_JUNK = { hp: 60, atk: 9, stepAtk: 9, interval: 1.0, value: 10 };
+/** 赤短・青短：桜に幕・芒に月の1マス版 */
+const S_RIBBON = { hp: 85, atk: 12, stepAtk: 12, interval: 1.0, value: 22 };
 
 const SHOGI_ZONE = 1;
 const CHESS_ZONE = 1;
@@ -391,8 +395,11 @@ const list: PieceDef[] = [
   hanafuda('FB', '猪', '猪', { steps: none, slides: ORTHO, extraAttacks: none, month: 7 }, S_ROOK),
   hanafuda('FD', '鹿', '鹿', { steps: KNIGHT, slides: none, extraAttacks: none, month: 10 }, S_KNIGHT),
   hanafuda('FL', '蝶', '蝶', { steps: GAJA, slides: none, extraAttacks: none, month: 6 }, S_GAJA),
-  // 素札：斜めへ1マス。月は駒ごとに 1〜12
-  hanafuda('FJ', '素札', '素', { steps: DIAG, slides: none, extraAttacks: none, monthly: true }, S_JUNK),
+  // 素札：前へ1マス（最初だけ2マス）・斜め前を攻撃。最奥1列で赤短か青短に成る。月は駒ごとに 1〜12
+  hanafuda('FJ', '素札', '素', { steps: [F], slides: none, extraAttacks: FWD_DIAG, pawnDouble: true, promoteTo: ['FA', 'FO'], promoZone: 1, monthly: true }, S_JUNK),
+  // 赤短・青短（素札の成り。どちらになるかは半々）：桜に幕・芒に月の1マス版。月は元の素札のまま
+  hanafuda('FA', '赤短', '赤', { steps: [[1, 0], [1, 1], [-1, -1], [-1, 0]], slides: none, extraAttacks: none, promoted: true, monthly: true, chiral: true }, S_RIBBON),
+  hanafuda('FO', '青短', '青', { steps: [[1, -1], [0, -1], [0, 1], [-1, 1]], slides: none, extraAttacks: none, promoted: true, monthly: true, chiral: true }, S_RIBBON),
 ];
 
 export const PIECES: Record<PieceId, PieceDef> = Object.fromEntries(list.map((d) => [d.id, d])) as Record<PieceId, PieceDef>;
