@@ -68,6 +68,9 @@ export class Battle implements BoardLike {
   pendingCut: { axis: CutAxis; at: number; src: Unit; cells: [number, number][] } | null = null;
   /** 【鬼神の一撃】予告中の斬撃 */
   onslaughts: { src: Unit; lines: [number, number][][]; at: number; held: Unit[] }[] = [];
+  /** 同時に起きたことの途中（atOnce の入れ子の深さ）。この間の終局は保留し、終わってからまとめて判定する */
+  private atOnceDepth = 0;
+  private pendingEnds: { winner: Team | null; reason: string }[] = [];
 
   constructor(left: TeamSetup, right: TeamSetup, seed: number, rule: RuleSet = 'standard') {
     useBounds(this.bounds);
@@ -83,18 +86,18 @@ export class Battle implements BoardLike {
     }
     // 月が決まっていない素札は、ランダムな月にする
     for (const u of this.units) if (PIECES[u.kind].monthly && u.month === undefined) u.month = this.rng.int(12) + 1;
-    // 開始時点で王駒のみのチームがあれば即終局
-    for (const team of [0, 1] as const) {
-      if (!this.result && this.onlyKingLeft(team)) {
-        this.finish(team === 0 ? 1 : 0, `チェックメイト：${team === 0 ? '左' : '右'}チームが王駒のみ`);
+    // 開始時点で王駒のみのチームがあれば即終局（両チームなら引き分け）
+    this.atOnce(() => {
+      for (const team of [0, 1] as const) {
+        if (this.onlyKingLeft(team)) this.finish(team === 0 ? 1 : 0, `チェックメイト：${team === 0 ? '左' : '右'}チームが王駒のみ`);
       }
-    }
+    });
     for (const u of this.units) {
       u.cd = this.rng.range(0, START_JITTER);
       u.cdTotal = Math.max(u.cd, 0.01);
     }
     // 王位を得たときに発動する王位覚醒（試合開始時）
-    for (const u of [...this.units]) if (u.isKing) this.onCrowned(u);
+    for (const u of [...this.units]) if (u.isKing && !this.result) this.atOnce(() => this.onCrowned(u));
     // 使えるようになったらすぐ発動する成り（【灯篭】）
     if (rule === 'rich') {
       for (const u of this.units) this.activateReady(u);
@@ -545,14 +548,14 @@ export class Battle implements BoardLike {
     // 爆発待ちの駒
     for (const u of this.units) {
       if (u.alive && u.bombAt !== undefined && this.time >= u.bombAt) {
-        this.explode(u);
+        this.atOnce(() => this.explode(u));
         if (this.result) return;
       }
     }
 
     // 「星喰い」点滅していた盤の端が消える
     if (this.pendingCut && this.time >= this.pendingCut.at) {
-      this.resolveCut();
+      this.atOnce(() => this.resolveCut());
       if (this.result) return;
     }
 
@@ -561,7 +564,7 @@ export class Battle implements BoardLike {
       const due = this.onslaughts.filter((o) => this.time >= o.at);
       this.onslaughts = this.onslaughts.filter((o) => this.time < o.at);
       for (const o of due) {
-        this.onslaught(o.src, o.lines);
+        this.atOnce(() => this.onslaught(o.src, o.lines));
         if (this.result) return;
       }
     }
@@ -572,7 +575,7 @@ export class Battle implements BoardLike {
       if (!u.alive || u.bombAt !== undefined) u.channel = undefined;
       else if (this.time < u.channel.freeUntil) u.channel.dir = aimLightning(this, u, u.x, u.y, u.channel.dir);
       else if (this.time >= u.channel.fireAt) {
-        this.fireLightning(u);
+        this.atOnce(() => this.fireLightning(u));
         if (this.result) return;
       }
     }
@@ -635,21 +638,23 @@ export class Battle implements BoardLike {
       if (this.result) break;
       if (!canAct(u)) continue;
       const act = chooseAction(this, u);
-      this.execute(u, act);
-      if (u.count !== undefined && (GROWTH.mode === 'action' || (GROWTH.mode === 'deed' && act.kind !== 'wait'))) {
-        u.growActs = (u.growActs ?? 0) + 1;
-        if (u.growActs >= GROWTH.every) {
-          u.growActs = 0;
-          this.grow(u);
+      this.atOnce(() => {
+        this.execute(u, act);
+        if (u.count !== undefined && (GROWTH.mode === 'action' || (GROWTH.mode === 'deed' && act.kind !== 'wait'))) {
+          u.growActs = (u.growActs ?? 0) + 1;
+          if (u.growActs >= GROWTH.every) {
+            u.growActs = 0;
+            this.grow(u);
+          }
         }
-      }
-      if (!this.result && this.rule === 'rich') {
-        // 回数・法力で発動する成り（【開発】【発見】【神託】）
-        this.tryPromote(u);
-        this.checkDevotion();
-      }
+        if (this.rule === 'rich') {
+          // 回数・法力で発動する成り（【開発】【発見】【神託】）
+          this.tryPromote(u);
+          this.checkDevotion();
+        }
+      });
     }
-    if (!this.result && this.rule === 'rich') this.checkAwakenings();
+    if (!this.result && this.rule === 'rich') this.atOnce(() => this.checkAwakenings());
     if (!this.result && this.time >= TIME_LIMIT) {
       this.finish(null, '時間切れ');
     }
@@ -1950,7 +1955,31 @@ export class Battle implements BoardLike {
     return !this.units.some((u) => isCounted(u) && u.team === team && !u.isKing) && this.kings(team).length <= 1;
   }
 
+  /**
+   * fn の中で起きたことを「同時」とみなす（1回の行動・1回の爆発・稲妻・斬撃など）。
+   * その間に負けの条件を満たしても終局は保留し、最後に判定する：両チームとも満たしていれば引き分け（相打ち）
+   */
+  private atOnce(fn: () => void) {
+    this.atOnceDepth++;
+    try {
+      fn();
+    } finally {
+      this.atOnceDepth--;
+    }
+    if (this.atOnceDepth > 0 || !this.pendingEnds.length) return;
+    const ends = this.pendingEnds;
+    this.pendingEnds = [];
+    const losers = new Set(ends.filter((e) => e.winner !== null).map((e) => (e.winner === 0 ? 1 : 0)));
+    if (losers.size === 2) this.finish(null, '相打ち：両チームが同時に負けの条件を満たした');
+    else this.finish(ends[0].winner, ends[0].reason);
+  }
+
   private finish(winner: Team | null, reason: string) {
+    if (this.result) return;
+    if (this.atOnceDepth > 0) {
+      this.pendingEnds.push({ winner, reason });
+      return;
+    }
     this.result = { winner, reason, time: this.time };
     // 溜め中・予告中のもの（【無縫の稲妻】【鬼神の一撃】）は終局で取り消す（予告が盤に残らないように）
     for (const u of this.units) u.channel = undefined;
