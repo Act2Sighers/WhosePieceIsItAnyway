@@ -27,6 +27,9 @@ const TYPICAL: Partial<Record<PieceId, string>> = {
   RS: 'trump_RedSuits(Heart)', BS: 'trump_BlackSuits(Spade)', NU: 'trump_Numbers(Count2)',
   MS: 'mahjong_Sparrow', MN: 'mahjong_NineCraks', MJ: 'mahjong_Jianpai(Green)',
   MW: 'mahjong_Winds(East)', MF: 'mahjong_Flowers(Spring)', MD: 'mahjong_Dots_1', MR: 'mahjong_RedFive(Dots)',
+  FS: 'hanafuda_Sakazuki', FC: 'hanafuda_Curtain', FM: 'hanafuda_FullMoon',
+  FB: 'hanafuda_Boar', FD: 'hanafuda_Deer', FL: 'hanafuda_Butterfly', FJ: 'hanafuda_Junk',
+  FA: 'hanafuda_RedRibbon(prom)', FO: 'hanafuda_BlueRibbon(prom)',
 };
 /**
  * typical で見た目を複数持つ駒（パターン番号 look → ファイル名）。
