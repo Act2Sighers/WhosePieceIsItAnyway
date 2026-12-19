@@ -82,11 +82,23 @@ export function makePreset(id: PresetId, team: Team, rng: Rng, king?: PieceId, r
       for (const p of s.pieces) if (p.kind === 'RS' || p.kind === 'BS') p.look = (team === 0 ? p.y < 4 : p.y > 4) ? 0 : 1;
       return s;
     }
-    case 'mahjong':
+    case 'mahjong': {
       // チェスと同じく線対称（王格と副将格を入れ替えた並び）
-      return fromRows(team,
+      const s = fromRows(team,
         ['MW', 'MJ', 'MF', 'MN', 'MS', null, 'MF', 'MJ', 'MW'],
         ['MD', 'MD', 'MD', 'MD', 'MD', 'MD', 'MD', 'MD', 'MD'], king);
+      // 絵柄（番号は src/ui/sprites.ts の TYPICAL_LOOKS の並び）。駒から見て左手側は、左チームは上・右チームは下
+      for (const p of s.pieces) {
+        const leftHand = team === 0 ? p.y < 4 : p.y > 4;
+        if (p.kind === 'MJ') p.look = leftHand ? 1 : 2; // 左手側は發、右手側は中
+        else if (p.kind === 'MW') p.look = team === 0 ? 2 : 0; // 左チームは西、右チームは東
+        // 花牌：盤の右上は春・右下は夏・左下は秋・左上は冬
+        else if (p.kind === 'MF') p.look = team === 1 ? (p.y < 4 ? 0 : 1) : (p.y > 4 ? 2 : 3);
+        // 筒子：駒から見て右手側から左手側へ一筒〜九筒
+        else if (p.kind === 'MD') p.look = team === 0 ? 8 - p.y : p.y;
+      }
+      return s;
+    }
     case 'hanafuda': {
       // 盤の中心に対して点対称（右チームは上下を逆にする）。素札の月は固定で、菊に盃・桜に幕・芒に月の月（9・3・8）を除いた残り
       const back: PieceId[] = ['FB', 'FD', 'FL', 'FC', 'FS', 'FM', 'FL', 'FD', 'FB'];

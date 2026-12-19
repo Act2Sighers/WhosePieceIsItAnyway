@@ -25,15 +25,29 @@ const TYPICAL: Partial<Record<PieceId, string>> = {
   CR: 'chaturanga_Ratha', CM: 'chaturanga_Mantri', CK: 'chaturanga_Raja',
   AC: 'trump_Ace(Count1)', JK: 'trump_Joker', TH: 'trump_Thirteen', TW: 'trump_Twelve', EL: 'trump_Eleven',
   RS: 'trump_RedSuits(Heart)', BS: 'trump_BlackSuits(Spade)', NU: 'trump_Numbers(Count2)',
+  MS: 'mahjong_Sparrow', MN: 'mahjong_NineCraks', MJ: 'mahjong_Jianpai(Green)',
+  MW: 'mahjong_Winds(East)', MF: 'mahjong_Flowers(Spring)', MD: 'mahjong_Dots_1', MR: 'mahjong_RedFive(Dots)',
 };
 /**
  * typical で見た目を複数持つ駒（パターン番号 look → ファイル名）。
  * 編成で look が決まっていればそれ、無ければ駒ごとにランダム（uid から選ぶ）。図鑑やパレットでは TYPICAL の代表の絵。
- * 0 番は駒から見て左手側、1 番は右手側（プリセット「トランプ風」の並び）
+ * 番号の並びはプリセット（src/core/formations.ts）が使うので、順番を変えるときはそちらも合わせる。
+ * 成り・変身で駒の種類が変わった後は編成の look を使わない（成り先は uid からランダム）
  */
 const TYPICAL_LOOKS: Partial<Record<PieceId, string[]>> = {
+  // 0 ハート・スペード／1 ダイヤ・クローバー
   RS: ['trump_RedSuits(Heart)', 'trump_RedSuits(Diamond)'],
   BS: ['trump_BlackSuits(Spade)', 'trump_BlackSuits(Club)'],
+  // 0 白／1 發／2 中
+  MJ: ['mahjong_Jianpai(White)', 'mahjong_Jianpai(Green)', 'mahjong_Jianpai(Red)'],
+  // 0 東／1 南／2 西／3 北
+  MW: ['mahjong_Winds(East)', 'mahjong_Winds(South)', 'mahjong_Winds(West)', 'mahjong_Winds(North)'],
+  // 0 春／1 夏／2 秋／3 冬
+  MF: ['mahjong_Flowers(Spring)', 'mahjong_Flowers(Summer)', 'mahjong_Flowers(Autumn)', 'mahjong_Flowers(Winter)'],
+  // 0〜8 → 一筒〜九筒（番号に意味は無い差分だが、プリセットでは見栄えのため順に並べる）
+  MD: Array.from({ length: 9 }, (_, i) => `mahjong_Dots_${i + 1}`),
+  // 赤牌：筒子・索子・萬子の絵から等確率（編成では置けないので、いつも uid から選ぶ）
+  MR: ['mahjong_RedFive(Dots)', 'mahjong_RedFive(Bams)', 'mahjong_RedFive(Craks)'],
 };
 /**
  * typical で持ち数ごとに絵が変わる駒（持ち数 → ファイル名）。
@@ -281,7 +295,8 @@ export function resolveSprite(
   }
   const c = countSprite(kind, count);
   if (c) return { sprite: c, counted: true };
-  return { sprite: typicalFor(kind, promoted, variant, look) };
+  // 編成の look は置いた駒の種類のもの。成り・変身の後（筒子 → 赤牌など）は使わない
+  return { sprite: typicalFor(kind, promoted, variant, kind === original ? look : undefined) };
 }
 
 /** 画像の不透明部分を単色で塗ったシルエット（縁取り・被弾表現用） */
