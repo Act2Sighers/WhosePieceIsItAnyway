@@ -23,15 +23,25 @@ const TYPICAL: Partial<Record<PieceId, string>> = {
   KA: 'shogi_Bishop', UM: 'shogi_Horse(prom)',
   CP: 'chaturanga_Padati', CA: 'chaturanga_Ashva', CG: 'chaturanga_Gaja',
   CR: 'chaturanga_Ratha', CM: 'chaturanga_Mantri', CK: 'chaturanga_Raja',
-  AC: 'trump_Ace', JK: 'trump_Joker', TH: 'trump_Thirteen', TW: 'trump_Twelve', EL: 'trump_Eleven',
-  RS: 'trump_RedSuits', BS: 'trump_BlackSuits', NU: 'trump_Numbers(Eight)',
+  AC: 'trump_Ace(Count1)', JK: 'trump_Joker', TH: 'trump_Thirteen', TW: 'trump_Twelve', EL: 'trump_Eleven',
+  RS: 'trump_RedSuits(Heart)', BS: 'trump_BlackSuits(Spade)', NU: 'trump_Numbers(Count2)',
 };
 /**
  * typical で見た目を複数持つ駒（パターン番号 look → ファイル名）。
  * 編成で look が決まっていればそれ、無ければ駒ごとにランダム（uid から選ぶ）。図鑑やパレットでは TYPICAL の代表の絵。
+ * 0 番は駒から見て左手側、1 番は右手側（プリセット「トランプ風」の並び）
  */
 const TYPICAL_LOOKS: Partial<Record<PieceId, string[]>> = {
-  NU: ['Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'].map((n) => `trump_Numbers(${n})`),
+  RS: ['trump_RedSuits(Heart)', 'trump_RedSuits(Diamond)'],
+  BS: ['trump_BlackSuits(Spade)', 'trump_BlackSuits(Club)'],
+};
+/**
+ * typical で持ち数ごとに絵が変わる駒（持ち数 → ファイル名）。
+ * この絵を使うときは、絵に持ち数が描かれているので駒の右上の持ち数の札は出さない（unique など、絵が無いときは出す）
+ */
+const TYPICAL_COUNTS: Partial<Record<PieceId, (count: number) => string>> = {
+  AC: (n) => `trump_Ace(Count${n})`,
+  NU: (n) => `trump_Numbers(Count${n})`,
 };
 /** 見た目のパターンの数（無ければ 0） */
 export function lookCount(kind: PieceId): number {
@@ -47,6 +57,11 @@ const UNIQUE: Partial<Record<PieceId, string>> = {
 /**
  * 成り先・召喚物などの unique 画像（駒の種類 → ファイル名）。
  * 末尾に _1, _2 … と番号の付いたファイルがあれば、それらを同じ用途の別パターンとして扱う（例：shogi_Fruit_1, shogi_Fruit_2）。
+ *
+ * ファイル名の決まり：
+ *   _1, _2 …     … どれを使っても同じ意味の別パターン。等確率で選ぶ（番号に意味は無い）
+ *   (名前)       … 意味のある差分。どれを使うかはコードが状況で決める
+ *                  （(prom) 成り、(Heart) スート、(Count5) 持ち数、(Normal) 裏面 など）
  */
 const UNIQUE_EXTRA: Partial<Record<PieceId, string>> = {
   TO: 'shogi_Hohei-Chan_PromotedPawn', NY: 'shogi_Kyosha-Chan_PromotedLance',
@@ -226,6 +241,15 @@ export interface Resolved {
   sprite?: Sprite;
   /** 画像の下に添える成り先の名前（unique 表示で成ったとき） */
   label?: string;
+  /** 持ち数の描かれた絵か（そのときは持ち数の札を出さない） */
+  counted?: boolean;
+}
+
+/** 持ち数ごとの typical の絵（count が無ければ持ち数の初期値の絵） */
+function countSprite(kind: PieceId, count?: number): Sprite | undefined {
+  const f = TYPICAL_COUNTS[kind];
+  const n = count ?? PIECES[kind].countStart;
+  return f && n !== undefined ? sprites.get(`typical/${f(n)}`) : undefined;
 }
 
 /**
@@ -238,7 +262,7 @@ export interface Resolved {
  */
 export function resolveSprite(
   kind: PieceId, original: PieceId = kind, promoted = kind !== original,
-  skin?: { image: string; label: boolean }, variant?: number, look?: number,
+  skin?: { image: string; label: boolean }, variant?: number, look?: number, count?: number,
 ): Resolved {
   if (style === 'unique' && skin) {
     // 能力で見た目が変わった駒（【憧れ】の歩兵ちゃん、聖骸、開拓地、カウレヤカ、爆発待ち）
@@ -255,6 +279,8 @@ export function resolveSprite(
     const u = f ? sprites.get(`unique/${f}`) : undefined;
     if (u) return { sprite: u, label: kind !== original ? shortName(kind) : undefined };
   }
+  const c = countSprite(kind, count);
+  if (c) return { sprite: c, counted: true };
   return { sprite: typicalFor(kind, promoted, variant, look) };
 }
 

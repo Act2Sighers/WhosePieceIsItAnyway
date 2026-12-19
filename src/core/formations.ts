@@ -78,8 +78,8 @@ export function makePreset(id: PresetId, team: Team, rng: Rng, king?: PieceId, r
       // 盤の中心に対して点対称（右チームは上下を逆にする）
       const back: PieceId[] = ['RS', 'BS', 'TW', 'JK', 'AC', 'TH', 'EL', 'BS', 'RS'];
       const s = fromRows(team, team === 0 ? back : [...back].reverse(), Array(9).fill('NU'), king);
-      // ナンバーズの札は、左チームは下から上へ、右チームは上から下へ 2〜10 と並べる
-      for (const p of s.pieces) if (p.kind === 'NU') p.look = team === 0 ? 8 - p.y : p.y;
+      // スートの絵柄：駒から見て左手側（左チームは上、右チームは下）はハート・スペード、右手側はダイヤ・クローバー
+      for (const p of s.pieces) if (p.kind === 'RS' || p.kind === 'BS') p.look = (team === 0 ? p.y < 4 : p.y > 4) ? 0 : 1;
       return s;
     }
     case 'mahjong':

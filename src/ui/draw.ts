@@ -152,8 +152,9 @@ export function drawPiece(
   cx: number, cy: number, size: number, opts: PieceDrawOpts = {},
 ) {
   const original = opts.original ?? kind;
-  const { sprite: sp, label } = resolveSprite(kind, original, opts.promoted ?? kind !== original, opts.skin, opts.variant, opts.look);
-  const count = opts.count ?? PIECES[kind].countStart;
+  const { sprite: sp, label, counted } = resolveSprite(kind, original, opts.promoted ?? kind !== original, opts.skin, opts.variant, opts.look, opts.count);
+  // 持ち数の描かれた絵（typical のエース・ナンバーズ）なら札は出さない
+  const count = counted ? undefined : opts.count ?? PIECES[kind].countStart;
   const month = opts.month ?? PIECES[kind].month;
   if (!sp) {
     drawPiecePlaceholder(ctx, kind, team, cx, cy, size);

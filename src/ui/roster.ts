@@ -9,7 +9,7 @@ import type { Team, Unit } from '../core/types';
 import { pieceIcon } from './codexView';
 import { hpColor } from './draw';
 
-const iconOpts = (u: Unit) => ({ original: u.stats.originalKind, promoted: u.stats.promotedAt !== null, skin: u.skin, variant: u.uid, look: u.look, month: u.month });
+const iconOpts = (u: Unit) => ({ original: u.stats.originalKind, promoted: u.stats.promotedAt !== null, skin: u.skin, variant: u.uid, look: u.look, month: u.month, count: u.count });
 
 export class RosterView {
   private sig = '';
@@ -52,7 +52,8 @@ export class RosterView {
     const fallen = mine.filter((u) => !u.alive && this.initial.has(u.uid) && counted(u));
 
     const sig = [
-      alive.map((u) => `${u.uid}:${u.kind}:${u.skin?.image ?? ''}:${u.isKing ? 1 : 0}`).join(','),
+      // 持ち数で絵が変わる駒（typical のエース・ナンバーズ）があるので持ち数も含める
+      alive.map((u) => `${u.uid}:${u.kind}:${u.skin?.image ?? ''}:${u.isKing ? 1 : 0}:${u.count ?? ''}`).join(','),
       [...extras.entries()].map(([k, e]) => `${k}${e.n}`).join(','),
       fallen.map((u) => `${u.uid}:${u.kind}:${u.skin?.image ?? ''}`).join(','),
     ].join('|');
