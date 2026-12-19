@@ -1,7 +1,7 @@
 import { BOARD_SIZE, PIECES, type PieceId, type TileColor } from '../core/pieces';
 import type { Team } from '../core/types';
 import { drawBoardBase, drawBoardLines } from './boardStyle';
-import { resolveSprite, shortName, tinted, type Sprite } from './sprites';
+import { resolveSprite, shortName, tiltPieces, tinted, type Sprite } from './sprites';
 
 export const CELL = 72;
 export const PAD = 22;
@@ -170,7 +170,7 @@ export function drawPiece(
   ctx.imageSmoothingEnabled = !sp.pixel;
   ctx.imageSmoothingQuality = 'high';
   ctx.translate(Math.round(cx), Math.round(cy));
-  if (sp.rotate) ctx.rotate(team === 0 ? Math.PI / 2 : -Math.PI / 2);
+  if (sp.rotate && tiltPieces()) ctx.rotate(team === 0 ? Math.PI / 2 : -Math.PI / 2);
   // キャラクター画像は右（斜め手前）向きに描かれているので、右チームは左右反転して前方を向かせる
   if (!sp.pixel && team === 1) ctx.scale(-1, 1);
   const x0 = -w / 2, y0 = -h / 2;

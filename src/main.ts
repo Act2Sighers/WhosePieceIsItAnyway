@@ -11,7 +11,7 @@ import { CodexView, kindCard } from './ui/codexView';
 import { CANVAS_PX, CELL, PAD, drawCrown, drawPiece, setupCanvas } from './ui/draw';
 import { Editor, type Tool } from './ui/editor';
 import { RosterView } from './ui/roster';
-import { TITLE_URL, loadSprites, pieceStyle, setPieceStyle } from './ui/sprites';
+import { TITLE_URL, loadSprites, pieceStyle, setPieceStyle, setTiltPieces, tiltPieces } from './ui/sprites';
 
 await loadSprites();
 if (TITLE_URL) {
@@ -325,6 +325,21 @@ drawPaletteIcons();
   sel.value = pieceStyle();
   sel.addEventListener('change', () => {
     setPieceStyle(sel.value === 'typical' ? 'typical' : 'unique');
+    drawPaletteIcons();
+    if (infoKind) {
+      const k = infoKind;
+      infoKind = null;
+      showInfo(k);
+    }
+  });
+}
+
+// 駒を傾けるかの切り替え（盤面は毎フレーム描き直すので、パレットと駒の情報だけ描き直す）
+{
+  const box = $<HTMLInputElement>('#tilt');
+  box.checked = tiltPieces();
+  box.addEventListener('change', () => {
+    setTiltPieces(box.checked);
     drawPaletteIcons();
     if (infoKind) {
       const k = infoKind;

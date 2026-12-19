@@ -113,7 +113,7 @@ export interface Sprite {
   h: number;
   /** ドット絵（拡大時にぼかさない）か */
   pixel: boolean;
-  /** 前方へ回転させるか（typical の将棋駒） */
+  /** 前方へ90度傾けるか（typical の将棋・トランプ・麻雀・花札。「駒を傾ける」が外れていれば傾けない） */
   rotate: boolean;
 }
 
@@ -154,7 +154,7 @@ export async function loadSprites(): Promise<void> {
       sprites.set(key, {
         src, w: src.width, h: src.height,
         pixel: !unique,
-        rotate: !unique && key.startsWith('typical/shogi_'),
+        rotate: !unique && /^typical\/(shogi|trump|mahjong|hanafuda)_/.test(key),
       });
       resolve();
     };
@@ -202,6 +202,18 @@ export function pieceStyle(): PieceStyle { return style; }
 export function setPieceStyle(s: PieceStyle) {
   style = s;
   try { localStorage.setItem(STYLE_KEY, s); } catch { /* 保存できなくても動作には影響しない */ }
+}
+
+// ---------------- 駒を傾けるか ----------------
+// 将棋・トランプ・麻雀・花札の typical 画像を、チームの前方へ90度傾けて描くか（チェス・チャトランガ・unique は元から傾けない）
+const TILT_KEY = 'wpiia.tilt';
+let tilt = (() => {
+  try { return localStorage.getItem(TILT_KEY) !== '0'; } catch { return true; }
+})();
+export function tiltPieces(): boolean { return tilt; }
+export function setTiltPieces(on: boolean) {
+  tilt = on;
+  try { localStorage.setItem(TILT_KEY, on ? '1' : '0'); } catch { /* 保存できなくても動作には影響しない */ }
 }
 
 /** 表示用の短い駒名（「黒の」「白の」を省く） */
