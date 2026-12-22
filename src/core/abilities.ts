@@ -568,7 +568,7 @@ export function promotionGain(rule: RuleSet, kind: PieceId): number {
 
 /**
  * 【献身】の対象＝味方の王駒（いなければ null）。守る側の能力なので、自身が王位を持っている間は使えない。
- * 二人王冠モードで契約できる王駒が2体いれば、近い方（同じ距離なら残りHPの少ない方）
+ * 二人王冠ルールで契約できる王駒が2体いれば、近い方（同じ距離なら残りHPの少ない方）
  */
 export function devotionTarget(_rule: RuleSet, u: Unit, units: readonly Unit[]): Unit | null {
   if (u.isKing) return null;

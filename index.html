@@ -6,7 +6,23 @@
     <title>Whose Piece Is It, Anyway?</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
-  <body>
+  <body class="scene-title">
+    <!-- タイトル画面：遊び方を選ぶ -->
+    <section id="title-screen" class="title-screen">
+      <img id="title-logo" class="title-logo" alt="" hidden />
+      <h1 class="title-text">Whose Piece Is It, Anyway?</h1>
+      <div class="title-menu" data-menu="top">
+        <button type="button" data-act="story">ストーリーモード</button>
+        <button type="button" data-act="spectate">観戦モード（今までのスタイル）</button>
+      </div>
+      <div class="title-menu hidden" data-menu="story">
+        <button type="button" data-act="new">はじめから</button>
+        <button type="button" data-act="continue">つづきから</button>
+        <button type="button" data-act="back">もどる</button>
+      </div>
+      <p id="title-msg" class="title-msg" role="status"></p>
+    </section>
+
     <header class="topbar">
       <div class="brand">
         <img id="logo" alt="" hidden />
@@ -14,7 +30,8 @@
         <span class="subtitle">将棋 vs チェス リアルタイム観戦シミュレータ（試作版）</span>
       </div>
       <div class="top-actions">
-        <button id="open-codex" class="codex-button" type="button">駒図鑑</button>
+        <button id="to-title" type="button">タイトルへ</button>
+        <button id="open-codex" class="codex-button spectate-only" type="button">駒図鑑</button>
         <label class="setting"><span class="setting-label">盤面</span>
           <select id="board-style" aria-label="盤面"></select>
         </label>
@@ -62,7 +79,7 @@
               <option value="rich">リッチ</option>
             </select>
           </label>
-          <label class="rule-select" title="1チームに王駒を2体まで指定できるお遊び用のモード（同名の駒は不可。数値は通常のまま）">
+          <label class="rule-select" title="1チームに王駒を2体まで指定できるお遊び用のルール（同名の駒は不可。数値は通常のまま）">
             <input id="crowns" type="checkbox">二人王冠
           </label>
           <label class="rule-select" title="将棋・トランプ・麻雀・花札の原作駒の画像を、チームの進む向きへ90度傾けて表示する。外すと全ての駒を画像本来の向きで表示する">
@@ -117,6 +134,33 @@
         </div>
       </section>
     </main>
+
+    <!-- ストーリーモード：フィールド -->
+    <section id="story-screen" class="story-screen">
+      <div class="field-wrap"><canvas id="field"></canvas></div>
+      <div class="story-side">
+        <div class="panel">
+          <h3>現在地</h3>
+          <div id="field-map" class="field-map"></div>
+          <div id="field-where" class="field-where"></div>
+        </div>
+        <div class="panel">
+          <h3>移動</h3>
+          <div id="dpad" class="dpad"></div>
+          <p class="hint">押し続けると、少し待ってから連続で進みます。</p>
+        </div>
+        <div class="panel story-actions">
+          <button id="story-save" type="button">セーブ</button>
+          <span id="story-msg" class="story-msg" role="status"></span>
+        </div>
+      </div>
+      <div id="story-dialog" class="dialog-overlay hidden" role="dialog" aria-modal="true">
+        <div class="dialog-box">
+          <p class="dialog-text"></p>
+          <div class="dialog-buttons"></div>
+        </div>
+      </div>
+    </section>
 
     <div id="codex" class="codex-overlay hidden"></div>
 

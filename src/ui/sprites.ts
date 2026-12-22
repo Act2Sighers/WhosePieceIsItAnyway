@@ -314,6 +314,11 @@ export function resolveSprite(
   return { sprite: typicalFor(kind, promoted, variant, kind === original ? look : undefined) };
 }
 
+/** unique 画像を名前で取り出す（ストーリーモードの操作キャラクターなど、駒の種類に結びつかない絵） */
+export function uniqueSprite(name: string, variant?: number): Sprite | undefined {
+  return spriteNamed(`unique/${name}`, variant);
+}
+
 /** 画像の不透明部分を単色で塗ったシルエット（縁取り・被弾表現用） */
 export function tinted(sp: Sprite, color: string): HTMLCanvasElement {
   let m = tints.get(sp);

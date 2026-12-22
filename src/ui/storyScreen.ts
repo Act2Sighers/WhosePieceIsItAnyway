@@ -1,0 +1,211 @@
+// ストーリーモードの画面（フィールド・移動ボタン・セーブ・確認の窓）。
+import { FIELD, FIELD_START, step, type FieldMap } from '../story/field';
+import { hasStorySave, sameProgress, writeStory, type StoryProgress } from '../story/save';
+import { CANVAS_PX, setupCanvas } from './draw';
+import { FieldView, boardLabel } from './fieldView';
+
+/** 押しっぱなしにしたとき、連続で進み始めるまでの時間（最初の1マスは押した瞬間に進む） */
+const HOLD_DELAY = 1.5;
+/** 連続で進むときの間隔 */
+const HOLD_INTERVAL = 0.35;
+
+/** 移動ボタンの並び（画面の上下左右・斜め。中央は空き） */
+const DIRS: ([number, number, string, string] | null)[] = [
+  [-1, -1, '↖', '左上'], [0, -1, '↑', '上'], [1, -1, '↗', '右上'],
+  [-1, 0, '←', '左'], null, [1, 0, '→', '右'],
+  [-1, 1, '↙', '左下'], [0, 1, '↓', '下'], [1, 1, '↘', '右下'],
+];
+
+interface DialogButton { label: string; primary?: boolean; act?: () => void }
+
+const nowSec = () => performance.now() / 1000;
+
+export class StoryScreen {
+  private progress: StoryProgress = { field: { ...FIELD_START } };
+  /** 最後にセーブした（または読み込んだ）ときの進行。まだセーブしていなければ null */
+  private saved: StoryProgress | null = null;
+  private readonly view: FieldView;
+  private readonly ctx: CanvasRenderingContext2D;
+  private hold: { dx: number; dy: number; pointerId: number; next: number } | null = null;
+  private msgTimer = 0;
+
+  constructor(private readonly root: HTMLElement, private readonly map: FieldMap = FIELD) {
+    this.view = new FieldView(map);
+    this.ctx = setupCanvas(this.q<HTMLCanvasElement>('#field'), CANVAS_PX, CANVAS_PX);
+    this.buildPad();
+    this.buildMap();
+    this.q<HTMLButtonElement>('#story-save').addEventListener('click', () => this.requestSave());
+    // 窓の外へ出た・別のタブへ移ったときは、押しっぱなしを止める
+    window.addEventListener('blur', () => { this.hold = null; });
+    document.addEventListener('visibilitychange', () => { this.hold = null; });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !this.dialogEl().classList.contains('hidden')) this.closeDialog();
+    });
+  }
+
+  private q<T extends HTMLElement>(sel: string): T {
+    return this.root.querySelector(sel) as T;
+  }
+
+  /** 始める。saved を渡すと、それを最後のセーブとして扱う（「つづきから」） */
+  start(progress: StoryProgress, fromSave: boolean) {
+    this.progress = { field: { ...progress.field } };
+    this.saved = fromSave ? { field: { ...progress.field } } : null;
+    this.hold = null;
+    this.closeDialog();
+    this.setMessage('');
+    this.view.reset(this.progress.field, nowSec());
+    this.updateMap();
+  }
+
+  /** セーブしていない進行があるか */
+  get unsaved(): boolean {
+    return !this.saved || !sameProgress(this.saved, this.progress);
+  }
+
+  /** タイトルへ戻る。セーブしていない進行があれば確認してから leave を呼ぶ */
+  requestLeave(leave: () => void) {
+    this.hold = null;
+    if (!this.unsaved) return leave();
+    this.openDialog('セーブしていない進行があります。タイトルへ戻ると、前回のセーブ以降の進行は失われます。', [
+      { label: 'タイトルへ戻る', primary: true, act: leave },
+      { label: 'やめる' },
+    ]);
+  }
+
+  /** セーブ。セーブデータが既にあれば、上書きしてよいか確認する（上書きには2回の操作が要る） */
+  private requestSave() {
+    this.hold = null;
+    if (!hasStorySave()) return this.save();
+    this.openDialog('セーブデータが既にあります。上書きしますか？', [
+      { label: '上書きする', primary: true, act: () => this.save() },
+      { label: 'やめる' },
+    ]);
+  }
+
+  private save() {
+    if (writeStory(this.progress)) {
+      this.saved = { field: { ...this.progress.field } };
+      this.setMessage('セーブしました');
+    } else {
+      this.setMessage('セーブできませんでした（ブラウザの保存領域が使えません）');
+    }
+  }
+
+  private setMessage(text: string) {
+    const el = this.q<HTMLElement>('#story-msg');
+    el.textContent = text;
+    clearTimeout(this.msgTimer);
+    if (text) this.msgTimer = window.setTimeout(() => { el.textContent = ''; }, 4000);
+  }
+
+  // ---------------- 確認の窓 ----------------
+  private dialogEl() { return this.q<HTMLElement>('#story-dialog'); }
+
+  private openDialog(text: string, buttons: DialogButton[]) {
+    const d = this.dialogEl();
+    d.querySelector('.dialog-text')!.textContent = text;
+    const row = d.querySelector('.dialog-buttons')!;
+    row.replaceChildren(...buttons.map((b) => {
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.textContent = b.label;
+      if (b.primary) el.className = 'primary';
+      el.addEventListener('click', () => {
+        this.closeDialog();
+        b.act?.();
+      });
+      return el;
+    }));
+    d.classList.remove('hidden');
+    // 誤って続けて押さないよう、最初は「やめる」側に合わせておく
+    (row.lastElementChild as HTMLButtonElement | null)?.focus();
+  }
+
+  private closeDialog() {
+    this.dialogEl().classList.add('hidden');
+  }
+
+  // ---------------- 移動 ----------------
+  private buildPad() {
+    const pad = this.q<HTMLElement>('#dpad');
+    for (const d of DIRS) {
+      if (!d) {
+        const c = document.createElement('span');
+        c.className = 'dpad-center';
+        pad.append(c);
+        continue;
+      }
+      const [dx, dy, glyph, name] = d;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'dpad-button';
+      b.textContent = glyph;
+      b.setAttribute('aria-label', `${name}へ進む`);
+      b.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        this.press(dx, dy, e.pointerId);
+      });
+      const release = (e: PointerEvent) => {
+        if (this.hold?.pointerId === e.pointerId) this.hold = null;
+      };
+      b.addEventListener('pointerup', release);
+      b.addEventListener('pointercancel', release);
+      b.addEventListener('pointerleave', release);
+      b.addEventListener('contextmenu', (e) => e.preventDefault());
+      // キーボードでボタンを押したとき（Enter・スペース）も1マス進む
+      b.addEventListener('click', (e) => {
+        if (e.detail === 0) this.move(dx, dy);
+      });
+      pad.append(b);
+    }
+  }
+
+  private press(dx: number, dy: number, pointerId: number) {
+    if (!this.dialogEl().classList.contains('hidden')) return;
+    this.move(dx, dy);
+    this.hold = { dx, dy, pointerId, next: nowSec() + HOLD_DELAY };
+  }
+
+  private move(dx: number, dy: number) {
+    const r = step(this.progress.field, dx, dy, this.map);
+    this.view.onStep(r, this.progress.field, dx, dy, nowSec());
+    if (r.changedBoard) this.updateMap();
+  }
+
+  // ---------------- 現在地の小さな地図 ----------------
+  private buildMap() {
+    const el = this.q<HTMLElement>('#field-map');
+    el.style.gridTemplateColumns = `repeat(${this.map.cols}, 1fr)`;
+    for (let by = 0; by < this.map.rows; by++) {
+      for (let bx = 0; bx < this.map.cols; bx++) {
+        const b = this.map.board(bx, by);
+        const c = document.createElement('span');
+        c.className = b ? 'field-map-cell' : 'field-map-cell empty';
+        if (b) {
+          c.dataset.board = b.id;
+          c.textContent = String.fromCharCode(b.id.charCodeAt(0) + 0xfee0);
+        }
+        el.append(c);
+      }
+    }
+  }
+
+  private updateMap() {
+    const id = this.progress.field.board;
+    this.q<HTMLElement>('#field-map').querySelectorAll<HTMLElement>('.field-map-cell').forEach((c) => c.classList.toggle('current', c.dataset.board === id));
+    this.q<HTMLElement>('#field-where').textContent = `${boardLabel(id)}にいます`;
+  }
+
+  /** 毎フレーム呼ぶ */
+  render() {
+    const now = nowSec();
+    if (this.hold && now >= this.hold.next) {
+      this.move(this.hold.dx, this.hold.dy);
+      // 処理が遅れても一度にまとめて進まないようにする
+      this.hold.next = Math.max(this.hold.next + HOLD_INTERVAL, now + HOLD_INTERVAL * 0.5);
+    }
+    this.view.render(this.ctx, this.progress.field, now);
+  }
+}

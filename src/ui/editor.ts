@@ -15,9 +15,9 @@ export class Editor {
 
   /** 王冠を付けられる駒か（スタンダードルールでは原作の王だけ） */
   canCrown: (kind: PieceId) => boolean = () => true;
-  /** 1チームの王冠の数の上限（二人王冠モードなら 2） */
+  /** 1チームの王冠の数の上限（二人王冠ルールなら 2） */
   crowns: 1 | 2 = 1;
-  /** 各チームで最後に王冠を付けた駒（二人王冠モードで3体目に付けたとき、もう一方の王冠を移す） */
+  /** 各チームで最後に王冠を付けた駒（二人王冠ルールで3体目に付けたとき、もう一方の王冠を移す） */
   private lastCrowned: [Placement | null, Placement | null] = [null, null];
   /** 操作が決まりに反して何もしなかったときに呼ぶ（理由を画面に出す） */
   onRefuse: (msg: string) => void = () => {};
@@ -74,7 +74,7 @@ export class Editor {
 
   /**
    * (x,y) の駒を王駒にする（同じチームの他の駒からは王位を外す）。
-   * 二人王冠モードでは2体まで付けられ、3体目に付けると先に付けた方の王冠が移る。王駒が2体のときに王駒を選ぶと王冠を外す。
+   * 二人王冠ルールでは2体まで付けられ、3体目に付けると先に付けた方の王冠が移る。王駒が2体のときに王駒を選ぶと王冠を外す。
    * 同名の駒を2体とも王駒にはできない
    */
   crown(x: number, y: number) {
@@ -121,7 +121,7 @@ export class Editor {
     const look = n > 0 ? Math.floor(Math.random() * n) : undefined;
     const month = PIECES[this.tool].monthly ? 1 + Math.floor(Math.random() * 12) : undefined;
     if (hit) {
-      // 二人王冠モードで、もう1体の王駒と同名になる置き換えはしない
+      // 二人王冠ルールで、もう1体の王駒と同名になる置き換えはしない
       if (hit.p.king && this.kingsOf(team).some((k) => k !== hit.p && k.kind === this.tool)) {
         this.onRefuse('同名の駒を2体とも王駒にはできません');
         return;

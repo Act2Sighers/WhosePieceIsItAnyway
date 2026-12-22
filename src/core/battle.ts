@@ -167,7 +167,7 @@ export class Battle implements BoardLike {
     return this.units.find((u) => u.team === team && u.isKing);
   }
 
-  /** team の生き残っている王駒（二人王冠モードでは2体になりうる） */
+  /** team の生き残っている王駒（二人王冠ルールでは2体になりうる） */
   kings(team: Team): Unit[] {
     return this.units.filter((u) => u.team === team && u.isKing && isCounted(u));
   }
@@ -1331,7 +1331,7 @@ export class Battle implements BoardLike {
     if (t.kind === 'TR' && t.summoner) t.summoner.turretReadyAt = this.time + RICH.turretCooldown;
     this.recordFall(fx, fy);
     this.emit({ type: 'death', uid: t.uid, by: by.uid, time: this.time });
-    // 王駒が倒れて、生き残っている王駒がいなければ終局（二人王冠モードでは、もう1体が残っていれば続く）
+    // 王駒が倒れて、生き残っている王駒がいなければ終局（二人王冠ルールでは、もう1体が残っていれば続く）
     if (t.isKing && !this.kings(team).length) {
       this.finish(foe, `チェックメイト：王駒（${defOf(t).name}）撃破`);
       return;
@@ -1914,7 +1914,7 @@ export class Battle implements BoardLike {
 
   /** 【インナー・ボム】王位を譲る相手：駒の価値と残りHPの多さ（どちらも0〜1）の合計が最大の味方 */
   private pickHeir(t: Unit): Unit | null {
-    // 二人王冠モード：もう1体の王駒と、それと同名（配置したときの駒種が同じ）の駒には譲らない
+    // 二人王冠ルール：もう1体の王駒と、それと同名（配置したときの駒種が同じ）の駒には譲らない
     const other = this.kings(t.team).filter((k) => k !== t).map((k) => k.stats.originalKind);
     const cands = this.units.filter((a) => a !== t && a.team === t.team && isCounted(a) && !a.isKing
       && !other.includes(a.stats.originalKind) && !PIECES[a.kind].immobile);
@@ -1949,7 +1949,7 @@ export class Battle implements BoardLike {
 
   /**
    * 王駒以外の駒が残っておらず、生き残りが王駒1体だけか（負けの条件）。
-   * 二人王冠モードで王駒が2体とも残っていれば、王駒だけでも戦い続ける
+   * 二人王冠ルールで王駒が2体とも残っていれば、王駒だけでも戦い続ける
    */
   onlyKingLeft(team: Team): boolean {
     return !this.units.some((u) => isCounted(u) && u.team === team && !u.isKing) && this.kings(team).length <= 1;

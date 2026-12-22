@@ -429,7 +429,7 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
     : AI.risk / aggression;
   const threat = threatMap(ctx, u);
 
-  // 二人王冠モードでは王駒が2体いることがある：守るのはどちらも、狙うのは近い方
+  // 二人王冠ルールでは王駒が2体いることがある：守るのはどちらも、狙うのは近い方
   const myKings = ctx.units.filter((k) => k.alive && k.team === u.team && k.isKing);
   const enemyKings = enemies.filter((k) => k.isKing);
 

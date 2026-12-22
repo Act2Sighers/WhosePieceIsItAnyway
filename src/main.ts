@@ -11,6 +11,9 @@ import { CodexView, kindCard } from './ui/codexView';
 import { CANVAS_PX, CELL, PAD, drawCrown, drawPiece, setupCanvas } from './ui/draw';
 import { Editor, type Tool } from './ui/editor';
 import { RosterView } from './ui/roster';
+import { StoryScreen } from './ui/storyScreen';
+import { FIELD_START } from './story/field';
+import { loadStory } from './story/save';
 import { TITLE_URL, loadSprites, pieceStyle, setPieceStyle, setTiltPieces, tiltPieces } from './ui/sprites';
 
 await loadSprites();
@@ -19,6 +22,11 @@ if (TITLE_URL) {
   logo.src = TITLE_URL;
   logo.hidden = false;
   document.querySelector<HTMLElement>('header h1')!.classList.add('visually-hidden');
+  const big = document.querySelector<HTMLImageElement>('#title-logo')!;
+  big.src = TITLE_URL;
+  big.alt = 'Whose Piece Is It, Anyway?';
+  big.hidden = false;
+  document.querySelector<HTMLElement>('.title-text')!.classList.add('visually-hidden');
 }
 
 const STORAGE_KEY = 'wpiia.setups.v1';
@@ -40,7 +48,7 @@ let rule: RuleSet = (() => {
   try { return localStorage.getItem(RULE_KEY) === 'standard' ? 'standard' : 'rich'; } catch { return 'rich'; }
 })();
 let battleRule: RuleSet = rule;
-/** 二人王冠モード（1チームに王駒を2体まで）なら 2 */
+/** 二人王冠ルール（1チームに王駒を2体まで）なら 2 */
 let crowns: 1 | 2 = (() => {
   try { return localStorage.getItem(CROWNS_KEY) === '2' ? 2 : 1; } catch { return 1; }
 })();
@@ -50,7 +58,7 @@ function loadSetups(): [TeamSetup, TeamSetup] {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const s = (JSON.parse(raw) as [TeamSetup, TeamSetup]).map(migrateSetup) as [TeamSetup, TeamSetup];
-      // 二人王冠モードでないときに王駒が2体ある保存データは、後の王冠を外す
+      // 二人王冠ルールでないときに王駒が2体ある保存データは、後の王冠を外す
       if (crowns === 1) for (const t of s) t.pieces.filter((p) => p.king).slice(1).forEach((p) => { p.king = false; });
       if (!validateSetup(0, s[0], 'rich', crowns) && !validateSetup(1, s[1], 'rich', crowns)) return s;
     }
@@ -231,7 +239,7 @@ panels.forEach((panel, i) => {
     const ks = editor.kingsOf(team);
     const king = id === 'empty' ? ks[0]?.kind : undefined;
     const s = makePreset(id, team, new Rng(randomSeed()), king, rule, crowns);
-    // 二人王冠モードの「王駒のみ」は、2体目の王駒もその隣に残す
+    // 二人王冠ルールの「王駒のみ」は、2体目の王駒もその隣に残す
     if (id === 'empty' && crowns === 2 && ks[1]) s.pieces.push({ ...s.pieces[0], kind: ks[1].kind, y: s.pieces[0].y + 1, look: undefined, month: undefined });
     editor.replace(team, s);
   });
@@ -242,7 +250,7 @@ function refreshPanels() {
     const team = i as Team;
     const ks = editor.kingsOf(team);
     const hint = (rule === 'rich' ? 'パレットの「王冠」で別の駒に変更' : 'スタンダードルールでは玉将・キング・ラージャ・エース・一索・菊に盃のみ')
-      + (crowns === 2 ? '。二人王冠モード：王冠は2体まで（同名の駒は不可）' : '');
+      + (crowns === 2 ? '。二人王冠ルール：王冠は2体まで（同名の駒は不可）' : '');
     $<HTMLElement>('.king-info', panel).innerHTML = ks.length
       ? `王駒：${ks.map((k) => `<b>${PIECES[k.kind].name}</b>`).join('・')}<span class="nw">（HP ${ks.map((k) => pieceDef(k.kind, rule === 'rich').hp).join('・')}＋${ROYAL_HP_BONUS}）</span><small>${hint}</small>`
       : '王駒：<b>未指定</b><small>パレットの「王冠」で駒を王駒に指定</small>';
@@ -310,7 +318,7 @@ for (const g of PALETTE_GROUPS) {
   drawCrown(setupCanvas(cc, 32, 32), 5, 8, 22);
   cb.append(cc, document.createTextNode('王冠（王駒に指定）'));
   cb.style.gridColumn = 'span 2';
-  cb.title = 'クリックした駒をそのチームの王駒にします（二人王冠モードでは2体まで。王駒が2体のときに王駒をクリックすると王冠を外します）';
+  cb.title = 'クリックした駒をそのチームの王駒にします（二人王冠ルールでは2体まで。王駒が2体のときに王駒をクリックすると王冠を外します）';
   cb.addEventListener('click', () => selectTool('crown'));
   toolButtons.set('crown', cb);
   buttons.append(b, cb);
@@ -432,7 +440,7 @@ function abilityLine(u: import('./core/types').Unit): string {
   });
 }
 
-// 二人王冠モードの切り替え
+// 二人王冠ルールの切り替え
 {
   const box = $<HTMLInputElement>('#crowns');
   box.checked = crowns === 2;
@@ -455,7 +463,8 @@ function addLog(e: LogEntry) {
 
 function setMode(m: Mode) {
   mode = m;
-  document.body.className = `mode-${m}`;
+  document.body.classList.remove('mode-editor', 'mode-battle');
+  document.body.classList.add(`mode-${m}`);
   tooltip.classList.add('hidden');
 }
 
@@ -531,13 +540,79 @@ function phaseText(b: Battle): string {
   return `　${(nextIsNight && night) || (!nextIsNight && !morning) ? '夜' : '朝'}まで ${wait.toFixed(1)} 秒`;
 }
 
+// ---------------- 画面（タイトル／観戦／ストーリー） ----------------
+// 「観戦モード」「ストーリーモード」はタイトル画面で選ぶ遊び方。二人王冠ルールなどの観戦の中の設定とは別
+type Scene = 'title' | 'spectate' | 'story';
+let scene: Scene = 'title';
+const story = new StoryScreen($<HTMLElement>('#story-screen'));
+const SUBTITLE: Record<Exclude<Scene, 'title'>, string> = {
+  spectate: '観戦モード：将棋 vs チェス リアルタイム観戦シミュレータ（試作版）',
+  story: 'ストーリーモード（試作版）',
+};
+
+function setScene(s: Scene) {
+  scene = s;
+  document.body.classList.remove('scene-title', 'scene-spectate', 'scene-story');
+  document.body.classList.add(`scene-${s}`);
+  if (s !== 'title') $<HTMLElement>('.subtitle').textContent = SUBTITLE[s];
+  tooltip.classList.add('hidden');
+  if (s === 'title') showTitleMenu('top');
+  window.scrollTo(0, 0);
+}
+
+function showTitleMenu(menu: 'top' | 'story') {
+  document.querySelectorAll<HTMLElement>('.title-menu').forEach((m) => m.classList.toggle('hidden', m.dataset.menu !== menu));
+  $<HTMLElement>('#title-msg').textContent = '';
+  $<HTMLButtonElement>(`.title-menu[data-menu="${menu}"] button`).focus({ preventScroll: true });
+}
+
+$<HTMLElement>('#title-screen').addEventListener('click', (e) => {
+  const act = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-act]')?.dataset.act;
+  const msg = $<HTMLElement>('#title-msg');
+  switch (act) {
+    case 'story': return showTitleMenu('story');
+    case 'back': return showTitleMenu('top');
+    case 'spectate': return setScene('spectate');
+    case 'new':
+      // セーブデータがあっても警告はしない（上書きの確認はセーブするときに行う）
+      story.start({ field: { ...FIELD_START } }, false);
+      return setScene('story');
+    case 'continue': {
+      const r = loadStory();
+      if (r.ok) {
+        story.start(r.progress, true);
+        return setScene('story');
+      }
+      msg.textContent = r.reason === 'none' ? 'セーブデータが見つかりません。'
+        : r.reason === 'broken' ? 'セーブデータを読み込めませんでした（壊れているか、今の版では読めない形式です）。'
+          : 'ブラウザの保存領域が使えないため、セーブデータを確認できません。';
+      return;
+    }
+  }
+});
+
+$<HTMLButtonElement>('#to-title').addEventListener('click', () => {
+  if (scene === 'story') return story.requestLeave(() => setScene('title'));
+  // 観戦中の戦闘は確認せずに終える（編成は自動保存されている）
+  if (mode === 'battle') {
+    battle = null;
+    view = null;
+    setMode('editor');
+  }
+  setScene('title');
+});
+
 // ---------------- メインループ ----------------
 let last = performance.now();
 let rosterTimer = 0;
 function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
-  if (mode === 'editor') {
+  if (scene === 'story') {
+    story.render();
+  } else if (scene !== 'spectate') {
+    // タイトル画面では何も描かない
+  } else if (mode === 'editor') {
     editor.render(ctx);
   } else if (battle && view) {
     if (running) {
@@ -565,6 +640,7 @@ function frame(now: number) {
 }
 
 setMode('editor');
+setScene('title');
 refreshPanels();
 selectTool('FU');
 requestAnimationFrame(frame);

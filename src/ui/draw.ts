@@ -190,6 +190,27 @@ export function drawPiece(
   if (month && !opts.noLabel) drawMonthBadge(ctx, month, cx, cy, size, !!opts.bloom, opts.bloomPop ?? 0);
 }
 
+/**
+ * 絵を1枚、縁取り付きで描く（ストーリーモードの操作キャラクター用）。
+ * scaleX は横の縮尺（1 で絵のまま、-1 で左右反転。その間は上下の軸で回っている途中の見た目）
+ */
+export function drawCharacter(ctx: CanvasRenderingContext2D, sp: Sprite, cx: number, cy: number, size: number, scaleX: number, outline: string) {
+  const raw = size / Math.max(sp.w, sp.h);
+  const scale = sp.pixel && raw >= 1 ? Math.floor(raw) : raw;
+  const w = sp.w * scale, h = sp.h * scale;
+  const o = sp.pixel ? Math.max(1, scale) : Math.max(1.5, size * 0.025);
+  ctx.save();
+  ctx.imageSmoothingEnabled = !sp.pixel;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.translate(cx, cy);
+  // 真横を向いた瞬間に消えないよう、ごく薄い幅は残す
+  ctx.scale(Math.sign(scaleX || 1) * Math.max(0.02, Math.abs(scaleX)), 1);
+  const m = ctx.getTransform();
+  const dev = Math.hypot(m.c, m.d) || 1;
+  ctx.drawImage(composite(sp, outline, true, w, h, o, dev), -w / 2 - o, -h / 2 - o, w + 2 * o, h + 2 * o);
+  ctx.restore();
+}
+
 /** 月の札（駒の右上）。月の強化を受けている間は桃色に光る */
 function drawMonthBadge(ctx: CanvasRenderingContext2D, month: number, cx: number, cy: number, size: number, bloom: boolean, pop: number) {
   const text = `${month}月`;

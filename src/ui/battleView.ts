@@ -486,7 +486,7 @@ export class BattleView {
           const u = this.unit(e.uid), k = this.unit(e.by);
           const v = this.v(e.uid);
           v.deathT = Math.max(v.hitT ?? 0, e.time + 0.06);
-          // 二人王冠モードで王駒が倒れても試合が続くときは、王駒だったことを添える
+          // 二人王冠ルールで王駒が倒れても試合が続くときは、王駒だったことを添える
           const royal = u.isKing && !this.battle.result ? '（王駒）' : '';
           this.onLog({ time: e.time, text: `${this.label(k)} が ${this.label(u)}${royal} を撃破`, cls: k.team === 0 ? 'l' : 'r' });
           break;
