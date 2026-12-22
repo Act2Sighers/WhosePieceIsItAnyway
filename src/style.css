@@ -373,6 +373,7 @@ table.stats td { padding: 1px 0; }
 .field-wrap { min-width: 0; }
 canvas#field { width: 100%; height: auto; display: block; border-radius: 6px; touch-action: manipulation; }
 .story-side { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
+.field-area { text-align: center; font-weight: bold; font-size: 15px; margin-bottom: 8px; color: var(--accent); }
 .field-map { display: grid; gap: 4px; width: 132px; margin: 0 auto 8px; }
 .field-map-cell { aspect-ratio: 1; display: flex; align-items: center; justify-content: center; border-radius: 4px; background: #3a3e48; color: var(--muted); font-size: 13px; font-weight: bold; }
 .field-map-cell.empty { background: none; }
@@ -417,5 +418,4 @@ canvas#field { width: 100%; height: auto; display: block; border-radius: 6px; to
 @media (max-width: 520px) {
   .story-screen { padding: 8px 8px 20px; gap: 8px; }
   .dpad { grid-template-columns: repeat(3, 56px); grid-auto-rows: 56px; }
-  .field-map { width: 108px; }
 }

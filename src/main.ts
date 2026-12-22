@@ -13,7 +13,7 @@ import { Editor, type Tool } from './ui/editor';
 import { RosterView } from './ui/roster';
 import { StoryScreen } from './ui/storyScreen';
 import { FIELD_START } from './story/field';
-import { loadStory } from './story/save';
+import { loadStory, purgeOldStorySave } from './story/save';
 import { TITLE_URL, loadSprites, pieceStyle, setPieceStyle, setTiltPieces, tiltPieces } from './ui/sprites';
 
 await loadSprites();
@@ -544,6 +544,8 @@ function phaseText(b: Battle): string {
 // 「観戦モード」「ストーリーモード」はタイトル画面で選ぶ遊び方。二人王冠ルールなどの観戦の中の設定とは別
 type Scene = 'title' | 'spectate' | 'story';
 let scene: Scene = 'title';
+// 今の版で読めない古いストーリーのセーブデータ（区域の無い仮のマップのもの）は片付ける
+purgeOldStorySave();
 const story = new StoryScreen($<HTMLElement>('#story-screen'));
 const SUBTITLE: Record<Exclude<Scene, 'title'>, string> = {
   spectate: '観戦モード：将棋 vs チェス リアルタイム観戦シミュレータ（試作版）',

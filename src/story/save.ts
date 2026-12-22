@@ -1,10 +1,15 @@
 // ストーリーモードのセーブデータ（ブラウザの localStorage に1つだけ持つ）。
 // 観戦モードの編成の保存（wpiia.setups.v1）とは別のキー。
-import { FIELD, FIELD_N, type FieldState } from './field';
+import { AREAS, FIELD_N, isAreaId, type FieldState } from './field';
 
 const SAVE_KEY = 'wpiia.story.save';
-/** セーブデータの形式の版。形式を変えたら上げて、古い版の読み替えを loadStory() に足す */
-const SAVE_VERSION = 1;
+/**
+ * セーブデータの形式の版。形式を変えたら上げる。
+ * 古い版を読み替えられないとき（マップが変わって位置が意味を失うときなど）は、起動時に purgeOldStorySave() で片付ける。
+ *   1：仮のマップ（9枚の盤面だけ）の位置
+ *   2：区域（拠点・最初の場所・将棋編）付きの位置
+ */
+const SAVE_VERSION = 2;
 
 export interface StorySave {
   v: number;
@@ -16,6 +21,24 @@ export interface StorySave {
 /** ストーリーモードの進行（セーブする中身） */
 export interface StoryProgress {
   field: FieldState;
+}
+
+/**
+ * 今の版で読めない古いセーブデータを消す（起動時に呼ぶ）。消したら true。
+ * 版1は区域の無い仮のマップの位置で、今のマップに当てはめると本来行けない場所に閉じ込められることがあるため読み替えない
+ */
+export function purgeOldStorySave(): boolean {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (raw === null) return false;
+    let v: unknown;
+    try { v = (JSON.parse(raw) as StorySave).v; } catch { return false; }
+    if (typeof v === 'number' && v < SAVE_VERSION) {
+      localStorage.removeItem(SAVE_KEY);
+      return true;
+    }
+  } catch { /* 保存領域が使えなければ何もしない */ }
+  return false;
 }
 
 /** セーブデータがあるか（読めるかどうかは問わない） */
@@ -54,17 +77,18 @@ export function writeStory(p: StoryProgress): boolean {
 function validField(f: unknown): f is FieldState {
   if (!f || typeof f !== 'object') return false;
   const o = f as Record<string, unknown>;
-  if (typeof o.board !== 'string' || !Number.isInteger(o.x) || !Number.isInteger(o.y)) return false;
+  if (!isAreaId(o.area) || typeof o.board !== 'string' || !Number.isInteger(o.x) || !Number.isInteger(o.y)) return false;
   if (o.facing !== 'left' && o.facing !== 'right') return false;
   const x = o.x as number, y = o.y as number;
   if (x < 0 || y < 0 || x >= FIELD_N || y >= FIELD_N) return false;
   // マップが変わって、保存した位置が無くなった・障害物になったときも読めないものとして扱う
-  const w = FIELD.toWorld(o.board, x, y);
-  return !!w && FIELD.walkable(w);
+  const map = AREAS[o.area].map;
+  const w = map.toWorld(o.board, x, y);
+  return !!w && map.walkable(w);
 }
 
 /** 進行が同じか（セーブ後に動いていないかの判定用） */
 export function sameProgress(a: StoryProgress, b: StoryProgress): boolean {
   const f = a.field, g = b.field;
-  return f.board === g.board && f.x === g.x && f.y === g.y && f.facing === g.facing;
+  return f.area === g.area && f.board === g.board && f.x === g.x && f.y === g.y && f.facing === g.facing;
 }

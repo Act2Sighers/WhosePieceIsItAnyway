@@ -1,5 +1,5 @@
 // ストーリーモードのフィールドの描画（盤面・障害物・操作キャラクター・盤面の切り替わりの演出）。
-import { FIELD, FIELD_N, type FieldMap, type FieldState, type MoveResult, type WorldPos } from '../story/field';
+import { AREAS, FIELD_N, placeLabel, type Cell, type FieldMap, type FieldState, type MoveResult, type WorldPos } from '../story/field';
 import { drawBoardBase, drawBoardLines } from './boardStyle';
 import { CANVAS_PX, CELL, PAD, BOARD_PX, TEAM_COLOR, drawCharacter } from './draw';
 import { uniqueSprite } from './sprites';
@@ -21,15 +21,13 @@ const FLIP_T = 0.28;
 const BUMP_T = 0.16;
 /** 盤面の名前を大きく出しておく時間 */
 const BANNER_T = 1.4;
+/** 別の区域へ移ったときに、暗転から明けるまでの時間 */
+const FADE_T = 0.45;
 
 const easeOut = (t: number) => 1 - (1 - t) ** 3;
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const clamp01 = (t: number) => Math.max(0, Math.min(1, t));
 
-/** 全角の盤面名（Ａ〜Ｉ） */
-export function boardLabel(id: string): string {
-  return `盤面${String.fromCharCode(id.charCodeAt(0) + 0xfee0)}`;
-}
 
 interface Tween { from: number; to: number; start: number; dur: number }
 const tween = (v: number, now: number): Tween => ({ from: v, to: v, start: now, dur: 0 });
@@ -50,11 +48,12 @@ export class FieldView {
   private banner: { text: string; start: number } | null = null;
   private moveStart = -1;
   private lastNow = 0;
-
-  constructor(private readonly map: FieldMap = FIELD) {}
+  private fadeStart = -1;
+  private map: FieldMap = AREAS.base.map;
 
   /** 位置・向きを演出なしで合わせる（開始・再開時） */
   reset(state: FieldState, now: number) {
+    this.map = AREAS[state.area].map;
     const w = this.map.toWorld(state.board, state.x, state.y)!;
     const [x, y] = this.worldPx(w);
     const [cx, cy] = this.boardOrigin(w);
@@ -64,8 +63,9 @@ export class FieldView {
     this.camY = tween(cy, now);
     this.angle = this.angleTarget = state.facing === 'left' ? Math.PI : 0;
     this.bump = null;
-    this.banner = { text: boardLabel(state.board), start: now };
+    this.banner = { text: placeLabel(state.area, state.board), start: now };
     this.lastNow = now;
+    this.moveStart = -1;
   }
 
   /** 1マス進んだ（または進めなかった）ことを演出に反映する */
@@ -73,6 +73,14 @@ export class FieldView {
     this.angleTarget = state.facing === 'left' ? Math.PI : 0;
     if (!r.moved) {
       this.bump = { dx, dy, start: now };
+      return;
+    }
+    if (r.changedArea) {
+      // 別の区域：暗転から明けて、出入口のマスに立っている
+      const facing = this.angle;
+      this.reset(state, now);
+      this.angle = facing;
+      this.fadeStart = now;
       return;
     }
     const [fx, fy] = [valueOf(this.px, now, easeOut), valueOf(this.py, now, easeOut)];
@@ -85,7 +93,7 @@ export class FieldView {
       const [cx, cy] = this.boardOrigin(r.to);
       this.camX = { from: valueOf(this.camX, now, easeInOut), to: cx, start: now, dur: PAN_T };
       this.camY = { from: valueOf(this.camY, now, easeInOut), to: cy, start: now, dur: PAN_T };
-      this.banner = { text: boardLabel(state.board), start: now };
+      this.banner = { text: placeLabel(state.area, state.board), start: now };
     }
   }
 
@@ -126,7 +134,10 @@ export class FieldView {
         drawBoardBase(ctx, x0, y0, BOARD_PX, CELL);
         drawBoardLines(ctx, x0, y0, BOARD_PX, CELL);
         for (let y = 0; y < FIELD_N; y++) {
-          for (let x = 0; x < FIELD_N; x++) if (b.blocked[y][x]) drawObstacle(ctx, x0 + x * CELL, y0 + y * CELL, CELL);
+          for (let x = 0; x < FIELD_N; x++) {
+            const c = b.cells[y][x];
+            if (c) drawStones(ctx, c, x0 + x * CELL, y0 + y * CELL, CELL, (by * FIELD_N + y) * 131 + (bx * FIELD_N + x) * 17);
+          }
         }
       }
     }
@@ -158,6 +169,15 @@ export class FieldView {
       ctx.arc(cx, cy - hop, CELL * 0.3, 0, Math.PI * 2);
       ctx.fill();
     }
+    // 別の区域へ移った直後の暗転
+    if (this.fadeStart >= 0) {
+      const t = (now - this.fadeStart) / FADE_T;
+      if (t >= 1) this.fadeStart = -1;
+      else {
+        ctx.fillStyle = `rgba(10,11,13,${1 - easeOut(t)})`;
+        ctx.fillRect(0, 0, CANVAS_PX, CANVAS_PX);
+      }
+    }
     ctx.restore();
 
     // 今いる盤面の名前（上の余白）。切り替わった直後は大きく出す
@@ -166,14 +186,15 @@ export class FieldView {
     ctx.font = 'bold 12px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(boardLabel(state.board), CANVAS_PX / 2, PAD / 2);
+    ctx.fillText(placeLabel(state.area, state.board), CANVAS_PX / 2, PAD / 2);
     if (this.banner) {
       const t = (now - this.banner.start) / BANNER_T;
       if (t >= 1) this.banner = null;
       else {
         const a = t < 0.15 ? t / 0.15 : t > 0.7 ? (1 - t) / 0.3 : 1;
         ctx.globalAlpha = a;
-        const w = 220, h = 54, y = PAD + CELL * 0.9;
+        ctx.font = 'bold 26px system-ui, sans-serif';
+        const w = Math.max(220, ctx.measureText(this.banner.text).width + 48), h = 54, y = PAD + CELL * 0.9;
         ctx.fillStyle = 'rgba(20,22,26,0.78)';
         roundRect(ctx, CANVAS_PX / 2 - w / 2, y - h / 2, w, h, 10);
         ctx.fill();
@@ -199,27 +220,62 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.closePath();
 }
 
-/** 障害物（仮の見た目：石のブロック） */
-function drawObstacle(ctx: CanvasRenderingContext2D, x: number, y: number, s: number) {
-  const m = 3;
-  ctx.fillStyle = '#4b4741';
-  roundRect(ctx, x + m, y + m, s - 2 * m, s - 2 * m, 6);
-  ctx.fill();
-  ctx.fillStyle = '#625d55';
-  roundRect(ctx, x + m, y + m, s - 2 * m, (s - 2 * m) * 0.42, 6);
-  ctx.fill();
-  ctx.strokeStyle = '#2b2925';
-  ctx.lineWidth = 2;
-  roundRect(ctx, x + m, y + m, s - 2 * m, s - 2 * m, 6);
-  ctx.stroke();
-  // ひび
-  ctx.strokeStyle = 'rgba(30,28,25,0.6)';
-  ctx.lineWidth = 1.5;
+/** 決まった種から同じ並びを返す乱数（碁石の置き方を毎回同じにする） */
+function seeded(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** 碁石1つ（少し上から見た円盤） */
+function drawStone(ctx: CanvasRenderingContext2D, white: boolean, cx: number, cy: number, r: number) {
+  const ry = r * 0.62;
+  // 厚み（側面）
+  ctx.fillStyle = white ? '#b9b5aa' : '#050506';
   ctx.beginPath();
-  ctx.moveTo(x + s * 0.32, y + s * 0.5);
-  ctx.lineTo(x + s * 0.45, y + s * 0.62);
-  ctx.lineTo(x + s * 0.4, y + s * 0.78);
-  ctx.moveTo(x + s * 0.62, y + s * 0.2);
-  ctx.lineTo(x + s * 0.7, y + s * 0.34);
+  ctx.ellipse(cx, cy + r * 0.16, r, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // 上面
+  const g = ctx.createRadialGradient(cx - r * 0.35, cy - ry * 0.45, r * 0.08, cx, cy, r * 1.05);
+  if (white) {
+    g.addColorStop(0, '#ffffff');
+    g.addColorStop(0.55, '#ecebe4');
+    g.addColorStop(1, '#c9c6bb');
+  } else {
+    g.addColorStop(0, '#6a6d73');
+    g.addColorStop(0.35, '#2a2c30');
+    g.addColorStop(1, '#0b0c0e');
+  }
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, r, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = white ? 'rgba(120,115,100,0.55)' : 'rgba(0,0,0,0.7)';
+  ctx.lineWidth = 1;
   ctx.stroke();
+}
+
+/** 積み上げられた碁石（1 黒・2 白）。下の段から3・2・1個の山にする */
+function drawStones(ctx: CanvasRenderingContext2D, cell: Cell, x: number, y: number, s: number, seed: number) {
+  const white = cell === 2;
+  const rnd = seeded(seed);
+  const r = s * 0.2;
+  // 山の影
+  ctx.fillStyle = 'rgba(0,0,0,0.22)';
+  ctx.beginPath();
+  ctx.ellipse(x + s / 2, y + s * 0.8, s * 0.46, s * 0.14, 0, 0, Math.PI * 2);
+  ctx.fill();
+  const rows: [number, number][] = [[3, 0.72], [2, 0.52], [1, 0.32]];
+  for (const [n, fy] of rows) {
+    for (let i = 0; i < n; i++) {
+      const fx = 0.5 + (i - (n - 1) / 2) * 0.3;
+      const jx = (rnd() - 0.5) * s * 0.06, jy = (rnd() - 0.5) * s * 0.04;
+      drawStone(ctx, white, x + s * fx + jx, y + s * fy + jy, r * (0.94 + rnd() * 0.1));
+    }
+  }
 }

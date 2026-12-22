@@ -1,13 +1,13 @@
 // ストーリーモードの画面（フィールド・移動ボタン・セーブ・確認の窓）。
-import { FIELD, FIELD_START, step, type FieldMap } from '../story/field';
+import { AREAS, FIELD_START, placeLabel, step } from '../story/field';
 import { hasStorySave, sameProgress, writeStory, type StoryProgress } from '../story/save';
 import { CANVAS_PX, setupCanvas } from './draw';
-import { FieldView, boardLabel } from './fieldView';
+import { FieldView } from './fieldView';
 
 /** 押しっぱなしにしたとき、連続で進み始めるまでの時間（最初の1マスは押した瞬間に進む） */
-const HOLD_DELAY = 1.5;
+const HOLD_DELAY = 0.8;
 /** 連続で進むときの間隔 */
-const HOLD_INTERVAL = 0.35;
+const HOLD_INTERVAL = 0.2;
 
 /** 移動ボタンの並び（画面の上下左右・斜め。中央は空き） */
 const DIRS: ([number, number, string, string] | null)[] = [
@@ -29,11 +29,13 @@ export class StoryScreen {
   private hold: { dx: number; dy: number; pointerId: number; next: number } | null = null;
   private msgTimer = 0;
 
-  constructor(private readonly root: HTMLElement, private readonly map: FieldMap = FIELD) {
-    this.view = new FieldView(map);
+  /** 小さな地図を作った区域 */
+  private mapArea = '';
+
+  constructor(private readonly root: HTMLElement) {
+    this.view = new FieldView();
     this.ctx = setupCanvas(this.q<HTMLCanvasElement>('#field'), CANVAS_PX, CANVAS_PX);
     this.buildPad();
-    this.buildMap();
     this.q<HTMLButtonElement>('#story-save').addEventListener('click', () => this.requestSave());
     // 窓の外へ出た・別のタブへ移ったときは、押しっぱなしを止める
     window.addEventListener('blur', () => { this.hold = null; });
@@ -169,18 +171,24 @@ export class StoryScreen {
   }
 
   private move(dx: number, dy: number) {
-    const r = step(this.progress.field, dx, dy, this.map);
+    const r = step(this.progress.field, dx, dy);
     this.view.onStep(r, this.progress.field, dx, dy, nowSec());
     if (r.changedBoard) this.updateMap();
   }
 
   // ---------------- 現在地の小さな地図 ----------------
   private buildMap() {
+    const area = AREAS[this.progress.field.area];
+    const map = area.map;
+    this.mapArea = area.id;
+    this.q<HTMLElement>('#field-area').textContent = area.name;
     const el = this.q<HTMLElement>('#field-map');
-    el.style.gridTemplateColumns = `repeat(${this.map.cols}, 1fr)`;
-    for (let by = 0; by < this.map.rows; by++) {
-      for (let bx = 0; bx < this.map.cols; bx++) {
-        const b = this.map.board(bx, by);
+    el.replaceChildren();
+    el.style.gridTemplateColumns = `repeat(${map.cols}, 1fr)`;
+    el.style.width = `${map.cols * 44}px`;
+    for (let by = 0; by < map.rows; by++) {
+      for (let bx = 0; bx < map.cols; bx++) {
+        const b = map.board(bx, by);
         const c = document.createElement('span');
         c.className = b ? 'field-map-cell' : 'field-map-cell empty';
         if (b) {
@@ -193,9 +201,10 @@ export class StoryScreen {
   }
 
   private updateMap() {
+    if (this.mapArea !== this.progress.field.area) this.buildMap();
     const id = this.progress.field.board;
     this.q<HTMLElement>('#field-map').querySelectorAll<HTMLElement>('.field-map-cell').forEach((c) => c.classList.toggle('current', c.dataset.board === id));
-    this.q<HTMLElement>('#field-where').textContent = `${boardLabel(id)}にいます`;
+    this.q<HTMLElement>('#field-where').textContent = `${placeLabel(this.progress.field.area, id)}にいます`;
   }
 
   /** 毎フレーム呼ぶ */

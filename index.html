@@ -35,7 +35,7 @@
         <label class="setting"><span class="setting-label">盤面</span>
           <select id="board-style" aria-label="盤面"></select>
         </label>
-        <label class="setting"><span class="setting-label">駒の表示</span>
+        <label class="setting spectate-only"><span class="setting-label">駒の表示</span>
           <select id="piece-style" aria-label="駒の表示">
             <option value="unique">キャラクター</option>
             <option value="typical">原作駒</option>
@@ -141,6 +141,7 @@
       <div class="story-side">
         <div class="panel">
           <h3>現在地</h3>
+          <div id="field-area" class="field-area"></div>
           <div id="field-map" class="field-map"></div>
           <div id="field-where" class="field-where"></div>
         </div>
