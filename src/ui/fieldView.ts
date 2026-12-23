@@ -1,5 +1,6 @@
 // ストーリーモードのフィールドの描画（盤面・障害物・操作キャラクター・盤面の切り替わりの演出）。
-import { AREAS, FIELD_N, placeLabel, type Cell, type FieldMap, type FieldState, type MoveResult, type WorldPos } from '../story/field';
+import type { StageId } from '../story/stages';
+import { AREAS, FIELD_N, gateStoneStage, placeLabel, type Cell, type FieldMap, type FieldState, type MoveResult, type WorldPos } from '../story/field';
 import { drawBoardBase, drawBoardLines } from './boardStyle';
 import { CANVAS_PX, CELL, PAD, BOARD_PX, TEAM_COLOR, drawCharacter } from './draw';
 import { uniqueSprite } from './sprites';
@@ -21,6 +22,8 @@ const FLIP_T = 0.28;
 const BUMP_T = 0.16;
 /** 盤面の名前を大きく出しておく時間 */
 const BANNER_T = 1.4;
+/** 白い碁石が退いて消えるまでの時間 */
+const CLEAR_T = 0.9;
 /** 別の区域へ移ったときに、暗転から明けるまでの時間 */
 const FADE_T = 0.45;
 
@@ -49,6 +52,8 @@ export class FieldView {
   private moveStart = -1;
   private lastNow = 0;
   private fadeStart = -1;
+  /** 退いている途中の白い碁石（ステージ → 始まった時刻） */
+  private vanishing = new Map<StageId, number>();
   private map: FieldMap = AREAS.base.map;
 
   /** 位置・向きを演出なしで合わせる（開始・再開時） */
@@ -66,6 +71,11 @@ export class FieldView {
     this.banner = { text: placeLabel(state.area, state.board), start: now };
     this.lastNow = now;
     this.moveStart = -1;
+  }
+
+  /** ステージが解放された：出入口を塞いでいた白い碁石を退かせる */
+  onUnlock(stages: StageId[], now: number) {
+    for (const s of stages) this.vanishing.set(s, now);
   }
 
   /** 1マス進んだ（または進めなかった）ことを演出に反映する */
@@ -106,7 +116,7 @@ export class FieldView {
     return [Math.floor(w.wx / FIELD_N) * STRIDE, Math.floor(w.wy / FIELD_N) * STRIDE];
   }
 
-  render(ctx: CanvasRenderingContext2D, state: FieldState, now: number) {
+  render(ctx: CanvasRenderingContext2D, state: FieldState, unlocked: ReadonlySet<StageId>, now: number) {
     const dt = Math.min(0.1, Math.max(0, now - this.lastNow));
     this.lastNow = now;
     // 向き：目標の角度へ一定の速さで回る
@@ -136,7 +146,21 @@ export class FieldView {
         for (let y = 0; y < FIELD_N; y++) {
           for (let x = 0; x < FIELD_N; x++) {
             const c = b.cells[y][x];
-            if (c) drawStones(ctx, c, x0 + x * CELL, y0 + y * CELL, CELL, (by * FIELD_N + y) * 131 + (bx * FIELD_N + x) * 17);
+            if (!c) continue;
+            const seed = (by * FIELD_N + y) * 131 + (bx * FIELD_N + x) * 17;
+            const gate = c === 2 ? gateStoneStage(state.area, b.id, x, y) : null;
+            if (gate && unlocked.has(gate)) {
+              // 解放されたステージの出入口：退いている途中なら薄れながら沈む。退いた後は描かない
+              const st = this.vanishing.get(gate);
+              const t = st === undefined ? 1 : (now - st) / CLEAR_T;
+              if (t >= 1) continue;
+              ctx.save();
+              ctx.globalAlpha = 1 - easeOut(t);
+              drawStones(ctx, c, x0 + x * CELL, y0 + y * CELL + CELL * 0.25 * easeOut(t), CELL, seed);
+              ctx.restore();
+              continue;
+            }
+            drawStones(ctx, c, x0 + x * CELL, y0 + y * CELL, CELL, seed);
           }
         }
       }

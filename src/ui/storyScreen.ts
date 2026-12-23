@@ -1,6 +1,7 @@
 // ストーリーモードの画面（フィールド・移動ボタン・セーブ・確認の窓）。
 import { AREAS, FIELD_START, placeLabel, step } from '../story/field';
-import { hasStorySave, sameProgress, writeStory, type StoryProgress } from '../story/save';
+import { cloneProgress, hasStorySave, sameProgress, writeStory, type StoryProgress } from '../story/save';
+import { stageById, stageTitle, unlockedStages, type StageId } from '../story/stages';
 import { CANVAS_PX, setupCanvas } from './draw';
 import { FieldView } from './fieldView';
 
@@ -21,7 +22,9 @@ interface DialogButton { label: string; primary?: boolean; act?: () => void }
 const nowSec = () => performance.now() / 1000;
 
 export class StoryScreen {
-  private progress: StoryProgress = { field: { ...FIELD_START } };
+  private progress: StoryProgress = { field: { ...FIELD_START }, cleared: [] };
+  /** 解放されているステージ（クリアしたステージから決まる） */
+  private unlocked: Set<StageId> = unlockedStages(new Set());
   /** 最後にセーブした（または読み込んだ）ときの進行。まだセーブしていなければ null */
   private saved: StoryProgress | null = null;
   private readonly view: FieldView;
@@ -51,8 +54,9 @@ export class StoryScreen {
 
   /** 始める。saved を渡すと、それを最後のセーブとして扱う（「つづきから」） */
   start(progress: StoryProgress, fromSave: boolean) {
-    this.progress = { field: { ...progress.field } };
-    this.saved = fromSave ? { field: { ...progress.field } } : null;
+    this.progress = cloneProgress(progress);
+    this.saved = fromSave ? cloneProgress(progress) : null;
+    this.unlocked = unlockedStages(new Set(this.progress.cleared));
     this.hold = null;
     this.closeDialog();
     this.setMessage('');
@@ -87,7 +91,7 @@ export class StoryScreen {
 
   private save() {
     if (writeStory(this.progress)) {
-      this.saved = { field: { ...this.progress.field } };
+      this.saved = cloneProgress(this.progress);
       this.setMessage('セーブしました');
     } else {
       this.setMessage('セーブできませんでした（ブラウザの保存領域が使えません）');
@@ -171,9 +175,38 @@ export class StoryScreen {
   }
 
   private move(dx: number, dy: number) {
-    const r = step(this.progress.field, dx, dy);
+    if (!this.dialogEl().classList.contains('hidden')) return;
+    const r = step(this.progress.field, dx, dy, this.unlocked);
     this.view.onStep(r, this.progress.field, dx, dy, nowSec());
     if (r.changedBoard) this.updateMap();
+    if (r.stage) this.enterStage(r.stage);
+  }
+
+  // ---------------- ステージ ----------------
+  /**
+   * ステージの出入口から外へ進もうとした。ステージの中身はまだ無いので、名前を出すだけ。
+   * 解放の流れを確かめられるよう、試験用に「クリアしたことにする」を置いている（ステージができたら外す）
+   */
+  private enterStage(id: StageId) {
+    this.hold = null;
+    const s = stageById(id);
+    const done = this.progress.cleared.includes(id);
+    this.openDialog(`ステージ ${stageTitle(s)}${done ? '（クリア済み）' : ''}\nステージの中身はまだありません。`, [
+      ...(done ? [] : [{ label: 'クリアしたことにする（試験用）', act: () => this.clearStage(id) }]),
+      { label: 'もどる' },
+    ]);
+  }
+
+  private clearStage(id: StageId) {
+    if (this.progress.cleared.includes(id)) return;
+    const before = this.unlocked;
+    this.progress.cleared.push(id);
+    this.unlocked = unlockedStages(new Set(this.progress.cleared));
+    const opened = [...this.unlocked].filter((s) => !before.has(s));
+    this.view.onUnlock(opened, nowSec());
+    this.setMessage(opened.length
+      ? `${id} をクリア：${opened.map((s) => stageTitle(stageById(s))).join('、')} が解放された`
+      : `${id} をクリア`);
   }
 
   // ---------------- 現在地の小さな地図 ----------------
@@ -215,6 +248,6 @@ export class StoryScreen {
       // 処理が遅れても一度にまとめて進まないようにする
       this.hold.next = Math.max(this.hold.next + HOLD_INTERVAL, now + HOLD_INTERVAL * 0.5);
     }
-    this.view.render(this.ctx, this.progress.field, now);
+    this.view.render(this.ctx, this.progress.field, this.unlocked, now);
   }
 }

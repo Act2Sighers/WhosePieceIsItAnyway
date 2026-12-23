@@ -407,7 +407,7 @@ canvas#field { width: 100%; height: auto; display: block; border-radius: 6px; to
   padding: 16px;
 }
 .dialog-box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; width: min(420px, 100%); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); }
-.dialog-text { margin: 0 0 16px; line-height: 1.6; font-size: 14px; }
+.dialog-text { margin: 0 0 16px; line-height: 1.6; font-size: 14px; white-space: pre-line; }
 .dialog-buttons { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
 .dialog-buttons button { padding: 7px 16px; }
 @media (max-width: 1000px) {

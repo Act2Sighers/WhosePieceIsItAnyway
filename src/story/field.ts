@@ -6,8 +6,10 @@
 // （区域を1つの大きな空間として扱うので、斜めに進んで角から隣の盤面へ出ることもできる）。
 // 区域どうしは盤面の端の出入口でつながる（LINKS）。
 //
-// 盤面は文字で書く：□ 何も無いマス、■ 黒い碁石（積み上げたもの）、○ 白い碁石（積み上げたもの）。
-// 碁石のマスには進めない。
+// 盤面は文字で書く：□ 何も無いマス、■ 黒い碁石（積み上げたもの）、＃ 白い碁石（積み上げたもの）。
+// 碁石のマスには進めない。当面、黒い碁石は固定の壁、白い碁石は条件によって後で退けられる壁として使う
+// （ステージの出入口を塞ぐ白い碁石は、前のステージをクリアすると退く。src/story/stages.ts）。
+import { STAGES, stageAt, type StageId } from './stages';
 
 /** 盤面の一辺のマス数 */
 export const FIELD_N = 9;
@@ -25,7 +27,7 @@ export interface FieldBoard {
 /** 文字の盤面 → マスの表 */
 function parse(rows: string[]): Cell[][] {
   if (rows.length !== FIELD_N || rows.some((r) => [...r].length !== FIELD_N)) throw new Error('盤面は9×9で書く');
-  return rows.map((r) => [...r].map((c): Cell => (c === '■' ? 1 : c === '○' ? 2 : 0)));
+  return rows.map((r) => [...r].map((c): Cell => (c === '■' ? 1 : c === '＃' || c === '○' ? 2 : 0)));
 }
 
 /** 時計回りに90度回転 */
@@ -170,8 +172,11 @@ const ORIGIN = parse([
 
 // ---------------- ワールド「将棋編」 ----------------
 // ＡＢ（Ａの右とＢの左はそのままつながる）
+// 盤面の端の出入口からステージに入る（src/story/stages.ts）：
+//   Ａの左＝1-1-1、Ａの上の左通路＝1-2-A、Ａの上の右通路＝1-2-B、
+//   Ｂの右の下通路＝1-EX-1、Ｂの右の上通路＝1-EX-2、Ｂの上＝1-EX-3
 const SHOGI_A = parse([
-  '■■□□■□□■■',
+  '■■＃＃■＃＃■■',
   '■□□□□□□□■',
   '□□□□□□□□■',
   '□□□□□□□□□',
@@ -182,10 +187,10 @@ const SHOGI_A = parse([
   '■■■□□□■■■',
 ]);
 const SHOGI_B = parse([
-  '■■■□□□■■■',
+  '■■■＃＃＃■■■',
   '■□□□□□□□■',
-  '■□□□□□□□□',
-  '□□□□□□□□□',
+  '■□□□□□□□＃',
+  '□□□□□□□□＃',
   '□□□□□□□□■',
   '□□□□□□□□□',
   '■□□□□□□□□',
@@ -274,6 +279,8 @@ export const FIELD_START: FieldState = { area: 'base', board: 'A', x: 4, y: 4, f
 export interface MoveResult {
   /** 進めたか（向きだけ変わることもある） */
   moved: boolean;
+  /** ステージの出入口から外へ進もうとした（その場からは動かない） */
+  stage?: StageId;
   /** 別の盤面へ移ったか（別の区域へ移ったときも true） */
   changedBoard: boolean;
   /** 別の区域へ移ったか */
@@ -288,14 +295,14 @@ export interface MoveResult {
  * 斜めは行き先のマスだけを見る（横と縦のマスが碁石でも、斜めのマスが空いていれば進める）。
  * 区域の端の出入口から外へ出ると、つながっている区域の出入口のマスへ移る。
  */
-export function step(state: FieldState, dx: number, dy: number): MoveResult {
+export function step(state: FieldState, dx: number, dy: number, unlocked: ReadonlySet<StageId> = new Set()): MoveResult {
   if (dx > 0) state.facing = 'right';
   else if (dx < 0) state.facing = 'left';
   const map = AREAS[state.area].map;
   const from = map.toWorld(state.board, state.x, state.y)!;
   const to = { wx: from.wx + dx, wy: from.wy + dy };
   const stay: MoveResult = { moved: false, changedBoard: false, changedArea: false, from, to: from };
-  if (map.walkable(to)) {
+  if (cellAt(state.area, to, unlocked) === 0) {
     const l = map.locate(to)!;
     const changedBoard = l.board !== state.board;
     state.board = l.board;
@@ -310,6 +317,9 @@ export function step(state: FieldState, dx: number, dy: number): MoveResult {
   if (outX === outY) return stay; // 角から斜めに外へは出られない
   const side: Side = outX ? (nx < 0 ? 'left' : 'right') : (ny < 0 ? 'top' : 'bottom');
   const along = outX ? ny : nx;
+  // ステージの出入口（解放されていれば、出入口のマスに立てているので外へ進もうとできる）
+  const st = stageAt(state.area, state.board, side, along);
+  if (st) return unlocked.has(st.id) ? { ...stay, stage: st.id } : stay;
   const src: Gate = { area: state.area, board: state.board, side };
   const dst = linkFrom(src);
   if (!dst) return stay;
@@ -322,6 +332,27 @@ export function step(state: FieldState, dx: number, dy: number): MoveResult {
   state.x = x;
   state.y = y;
   return { moved: true, changedBoard: true, changedArea: true, from, to: AREAS[dst.area].map.toWorld(dst.board, x, y)! };
+}
+
+/**
+ * 今のマスの中身（盤面の外なら null）。ステージの出入口を塞ぐ白い碁石は、そのステージが解放されていれば何も無いマスになる
+ */
+export function cellAt(area: AreaId, p: WorldPos, unlocked: ReadonlySet<StageId>): Cell | null {
+  const map = AREAS[area].map;
+  const c = map.cell(p);
+  if (c !== 2) return c;
+  const l = map.locate(p)!;
+  const st = gateStoneStage(area, l.board, l.x, l.y);
+  return st && unlocked.has(st) ? 0 : 2;
+}
+
+/** その白い碁石が塞いでいるステージの出入口（出入口でなければ null） */
+export function gateStoneStage(area: AreaId, board: string, x: number, y: number): StageId | null {
+  for (const s of STAGES) {
+    if (s.area !== area || s.board !== board) continue;
+    if (s.cells.some((a) => { const [ex, ey] = edgeCell(s.side, a); return ex === x && ey === y; })) return s.id;
+  }
+  return null;
 }
 
 /** 表示用の場所の名前（盤面が1枚だけの区域は区域名だけ） */

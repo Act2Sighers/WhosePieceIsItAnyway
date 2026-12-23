@@ -577,7 +577,7 @@ $<HTMLElement>('#title-screen').addEventListener('click', (e) => {
     case 'spectate': return setScene('spectate');
     case 'new':
       // セーブデータがあっても警告はしない（上書きの確認はセーブするときに行う）
-      story.start({ field: { ...FIELD_START } }, false);
+      story.start({ field: { ...FIELD_START }, cleared: [] }, false);
       return setScene('story');
     case 'continue': {
       const r = loadStory();
