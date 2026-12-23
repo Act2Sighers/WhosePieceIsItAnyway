@@ -5,6 +5,7 @@ import { drawCharacter, TEAM_COLOR } from '../ui/draw';
 import { drawObject, drawShadow, roundRect } from '../ui/fieldArt';
 import { uniqueSprite } from '../ui/sprites';
 import { PLAYER_LOOK } from '../ui/fieldView';
+import { routePath } from '../story/routes';
 
 /** 図の寸法 */
 export interface Geo {
@@ -181,6 +182,9 @@ export function renderArea(ctx: CanvasRenderingContext2D, g: Geo, data: StoryDat
     const x = og[0] + ob.x * z, y = og[1] + ob.y * z;
     drawEditorObject(ctx, ob, x, y, z, o.missingImage);
   }
+
+  // 選んでいるオブジェクトの移動ルートの道筋（障害物は考えない）
+  if (selObj?.route) drawRoute(ctx, g, area, selObj, origin);
 
   // 開始位置
   if (data.start.area === area.id) {
@@ -362,4 +366,62 @@ function drawEditorObjectBody(ctx: CanvasRenderingContext2D, ob: StoryObject, x:
     ctx.fillText('通', x + 3, y + z * 0.3);
     ctx.restore();
   }
+}
+
+/** 移動ルートの道筋：始まりの丸から、動く順に線と矢印。繰り返すルートで元に戻らないときは終わりに × */
+function drawRoute(ctx: CanvasRenderingContext2D, g: Geo, area: StoryArea, o: StoryObject, origin: Map<string, [number, number]>) {
+  const z = g.z;
+  const loc = {
+    toWorld(board: string, x: number, y: number) {
+      const p = area.layout.flatMap((r, by) => r.map((id, bx) => [id, bx, by] as const)).find((t) => t[0] === board);
+      return p ? { wx: p[1] * BOARD_N + x, wy: p[2] * BOARD_N + y } : null;
+    },
+    locate(w: { wx: number; wy: number }) {
+      if (w.wx < 0 || w.wy < 0) return null;
+      const bx = Math.floor(w.wx / BOARD_N), by = Math.floor(w.wy / BOARD_N);
+      const board = area.layout[by]?.[bx] ?? null;
+      return board === null ? null : { board, x: w.wx - bx * BOARD_N, y: w.wy - by * BOARD_N };
+    },
+  };
+  const { path, returns } = routePath(loc, o, o.route!);
+  if (path.length < 1) return;
+  const px = (w: { wx: number; wy: number }): [number, number] => {
+    const l = loc.locate(w)!;
+    const og = origin.get(l.board)!;
+    return [og[0] + (l.x + 0.5) * z, og[1] + (l.y + 0.5) * z];
+  };
+  ctx.save();
+  ctx.strokeStyle = 'rgba(80,220,255,0.95)';
+  ctx.fillStyle = 'rgba(80,220,255,0.95)';
+  ctx.lineWidth = Math.max(2, z * 0.08);
+  ctx.lineJoin = 'round';
+  ctx.setLineDash([]);
+  for (let i = 1; i < path.length; i++) {
+    const [x0, y0] = px(path[i - 1]), [x1, y1] = px(path[i]);
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+    // 矢印
+    const ang = Math.atan2(y1 - y0, x1 - x0), mx = (x0 + x1) / 2, my = (y0 + y1) / 2, a = z * 0.16;
+    ctx.beginPath();
+    ctx.moveTo(mx + Math.cos(ang) * a, my + Math.sin(ang) * a);
+    ctx.lineTo(mx + Math.cos(ang + 2.5) * a, my + Math.sin(ang + 2.5) * a);
+    ctx.lineTo(mx + Math.cos(ang - 2.5) * a, my + Math.sin(ang - 2.5) * a);
+    ctx.closePath();
+    ctx.fill();
+  }
+  const [sx, sy] = px(path[0]);
+  ctx.beginPath();
+  ctx.arc(sx, sy, z * 0.12, 0, Math.PI * 2);
+  ctx.fill();
+  if (o.route!.loop && !returns && path.length > 1) {
+    const [ex, ey] = px(path[path.length - 1]), k = z * 0.14;
+    ctx.strokeStyle = '#ff7a7a';
+    ctx.beginPath();
+    ctx.moveTo(ex - k, ey - k); ctx.lineTo(ex + k, ey + k);
+    ctx.moveTo(ex + k, ey - k); ctx.lineTo(ex - k, ey + k);
+    ctx.stroke();
+  }
+  ctx.restore();
 }

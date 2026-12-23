@@ -1,4 +1,4 @@
-// ストーリーエディター（段階1：マップ／段階2：イベント）。
+// ストーリーエディター（段階1：マップ／段階2：イベント／段階3：移動ルート）。
 // 区域・盤面の並び・オブジェクト（碁石・画像・透明）・出入口・開始位置、オブジェクトのイベント・出現条件、
 // キャラクター（立ち絵）・フラグを作り、テストプレイで確かめ、提出する。
 // 編集中のデータはブラウザに自動で下書きとして残す（wpiia.editor.draft）。
@@ -17,6 +17,7 @@ import { boardOrigin, edgeAt, geometry, hitTest, renderArea, type Geo, type Hit,
 import { button, el, field, fill, type Kid } from './dom';
 import { allEventIds, condEditor, countRefs, EventEditor, renameRefs, triggerSummary } from './eventEditor';
 import { newEvent, walkCommands, type StoryEvent } from '../story/eventTypes';
+import { DEFAULT_SPEED as DEFAULT_ROUTE_SPEED, DIR_GLYPH, SPEED_PRESETS, type Route, type RouteStep } from '../story/routes';
 import { downloadText, hashText, lastSubmission, submitStory } from './remote';
 
 type Tool = 'select' | 'black' | 'white' | 'image' | 'none' | 'erase' | 'start' | 'gate';
@@ -910,6 +911,7 @@ export class StoryEditor {
         button('↓', () => this.nudgeObject(o.id, 0, 1)), button('→', () => this.nudgeObject(o.id, 1, 0))),
     );
     out.push(...this.objectEventsPart(o));
+    out.push(...this.objectRoutePart(o));
     out.push(el('div', { class: 'ed-row' }, button('このオブジェクトを消す', () => this.deleteObject(o.id), 'danger')));
     return out;
   }
@@ -938,6 +940,57 @@ export class StoryEditor {
           button('↓', () => this.moveEvent(o.id, i, 1), 'small', i === evs.length - 1)))),
       el('div', { class: 'ed-row' }, button('イベントを足す', () => this.editEvent(o, -1))),
       evs.length > 1 ? el('p', { class: 'hint', text: '同じ時に起きるイベントが複数あるときは、上のものから順に起きます（話しかけるイベントは、起こせるもののうち一番上の1つ）。' }) : null,
+    ];
+  }
+
+  // ---------------- 移動ルート（段階3） ----------------
+  private objectRoutePart(o: StoryObject): Kid[] {
+    const head = el('h4', { class: 'ed-sub-head', text: '移動ルート' });
+    const r = o.route;
+    if (!r) {
+      return [head, el('div', { class: 'ed-row' }, button('移動ルートを付ける', () => this.editObject(o.id, (q) => { q.route = { loop: true, speed: DEFAULT_ROUTE_SPEED, steps: [] }; })))];
+    }
+    const edit = (fn: (rr: Route) => void) => this.editObject(o.id, (q) => { if (q.route) fn(q.route); });
+    const addStep = (st: RouteStep) => edit((rr) => {
+      const last = rr.steps[rr.steps.length - 1];
+      // 同じ向きへ続けて動くときは、マスの数を増やす
+      if (st.type === 'move' && last?.type === 'move' && last.dx === st.dx && last.dy === st.dy && last.n < 99) last.n++;
+      else rr.steps.push(st);
+    });
+    const num = (value: number, min: number, max: number, set: (v: number) => void) => el('input', { type: 'number', class: 'ed-num', value, min, max, onchange: (e: Event) => {
+      const v = Math.round(Number((e.target as HTMLInputElement).value));
+      set(Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : min);
+    } });
+    const speedKnown = SPEED_PRESETS.some(([v]) => v === r.speed);
+    const pad = el('div', { class: 'route-pad' }, ...[[-1, -1], [0, -1], [1, -1], [-1, 0], null, [1, 0], [-1, 1], [0, 1], [1, 1]].map((d) => d
+      ? button(DIR_GLYPH[`${d[0]},${d[1]}`], () => addStep({ type: 'move', dx: d[0], dy: d[1], n: 1 }), 'route-dir')
+      : button('待つ', () => addStep({ type: 'wait', ms: 1000 }), 'route-wait')));
+    return [
+      head,
+      field('繰り返し', el('select', { onchange: (e: Event) => edit((rr) => { rr.loop = (e.target as HTMLSelectElement).value === 'loop'; }) },
+        el('option', { value: 'loop', text: '最後まで進んだら最初から繰り返す', selected: r.loop }),
+        el('option', { value: 'once', text: '1回だけ（最後の位置で止まる）', selected: !r.loop }))),
+      field('速さ（1マス動くのにかかる時間）', el('div', { class: 'ed-row' },
+        el('select', { onchange: (e: Event) => { const v = (e.target as HTMLSelectElement).value; if (v) edit((rr) => { rr.speed = +v; }); } },
+          ...SPEED_PRESETS.map(([v, l]) => el('option', { value: v, text: `${l}（${v}ms）`, selected: v === r.speed })),
+          speedKnown ? null : el('option', { value: '', text: `その他（${r.speed}ms）`, selected: true })),
+        num(r.speed, 50, 10000, (v) => edit((rr) => { rr.speed = v; })), 'ms')),
+      el('div', { class: 'ed-label', text: '歩（上から順に）' }),
+      r.steps.length ? el('ol', { class: 'route-steps' }, ...r.steps.map((st, i) => el('li', {},
+        st.type === 'move' ? el('span', { class: 'route-step' }, `${DIR_GLYPH[`${st.dx},${st.dy}`]} へ`, num(st.n, 1, 99, (v) => edit((rr) => { (rr.steps[i] as { n: number }).n = v; })), 'マス')
+          : st.type === 'wait' ? el('span', { class: 'route-step' }, '待つ', num(st.ms, 0, 600000, (v) => edit((rr) => { (rr.steps[i] as { ms: number }).ms = v; })), 'ms')
+            : el('span', { class: 'route-step' }, el('select', { onchange: (e: Event) => edit((rr) => { (rr.steps[i] as { facing: string }).facing = (e.target as HTMLSelectElement).value; }) },
+              el('option', { value: 'left', text: '左を向く', selected: st.facing === 'left' }), el('option', { value: 'right', text: '右を向く', selected: st.facing === 'right' }))),
+        el('span', { class: 'route-step-buttons' },
+          button('↑', () => edit((rr) => { [rr.steps[i - 1], rr.steps[i]] = [rr.steps[i], rr.steps[i - 1]]; }), 'small', i === 0),
+          button('↓', () => edit((rr) => { [rr.steps[i + 1], rr.steps[i]] = [rr.steps[i], rr.steps[i + 1]]; }), 'small', i === r.steps.length - 1),
+          button('×', () => edit((rr) => { rr.steps.splice(i, 1); }), 'small'))))) : el('div', { class: 'ed-note', text: 'まだ歩がありません。下のボタンで足してください。' }),
+      el('div', { class: 'route-add' }, pad, el('div', { class: 'route-add-side' },
+        button('左を向く', () => addStep({ type: 'face', facing: 'left' }), 'small'),
+        button('右を向く', () => addStep({ type: 'face', facing: 'right' }), 'small'),
+        el('p', { class: 'hint', text: '矢印で1マス動く歩を足します（同じ向きが続くとマスの数が増えます）。図の水色の線が道筋です。' }))),
+      el('p', { class: 'hint', text: 'プレイヤーがこの区域にいる間だけ進みます（進み具合はセーブに残ります）。ぶつかるオブジェクトは、プレイヤーや他のぶつかるオブジェクトのいるマスへは、空くまで待ってから進みます。盤面の無い所へ出る移動は飛ばします。左右へ動くと、その向きを向きます。「他のオブジェクトの自律的な動きを止める」イベントの間は止まります。' }),
+      el('div', { class: 'ed-row' }, button('移動ルートを外す', () => this.editObject(o.id, (q) => { delete q.route; }), 'small danger')),
     ];
   }
 
@@ -1291,6 +1344,7 @@ export class StoryEditor {
       p('■ 開始位置：「はじめから」で操作キャラクターが立つマスです。'),
       p('■ イベント：オブジェクトを選び、右の「イベントを足す」で作ります。起動条件（話しかける・範囲に入る・初めて訪れたとき・条件を満たしたら自動で）と実行の条件を決め、処理（テキスト・立ち絵・オブジェクトの操作・ウェイト・フラグ・条件分岐）を上から並べます。処理の一覧の「◆」を押すと、そこに処理を足せます。見た目の要らない仕掛けには「透明」なオブジェクトを使うと便利です。'),
       p('■ 出現：オブジェクトは「最初は置かない」にしておき、イベントで置くことができます。出現条件を付けると、条件を満たす間だけあります。'),
+      p('■ 移動ルート：オブジェクトを選び、右の「移動ルート」で付けます。矢印で動く歩を、「待つ」「左／右を向く」で他の歩を足します。図の水色の線が道筋です。プレイヤーがその区域にいる間だけ動き、ふさがっているマスへは空くまで待ちます。'),
       p('■ キャラクター・フラグ：上の「キャラクター」で立ち絵に使うキャラクターと差分を、「フラグ」で ON／OFF の印を作ります。'),
       p('■ テストプレイ：今のデータでそのまま歩いて確かめられます（セーブはされません）。'),
       p('■ 下書き：編集内容はこのブラウザに自動で保存されます。別のブラウザ・端末には引き継がれないので、必要なら「書き出し」でファイルにしてください（「読み込み」で戻せます）。'),

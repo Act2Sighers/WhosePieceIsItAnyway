@@ -4,7 +4,8 @@ import { boardGlyph, type StoryObject } from '../story/data';
 import { EventRunner } from '../story/eventRunner';
 import type { StoryEvent } from '../story/eventTypes';
 import type { FieldState, World } from '../story/field';
-import { StoryRuntime } from '../story/runtime';
+import { RouteRunner } from '../story/routes';
+import { newProgress, StoryRuntime } from '../story/runtime';
 import { cloneProgress, hasStorySave, sameProgress, writeStory, type StoryProgress } from '../story/save';
 import { stageById, stageTitle, type StageId } from '../story/stages';
 import { CANVAS_PX, setupCanvas } from './draw';
@@ -37,16 +38,17 @@ function buildDom(root: HTMLElement, testPlay: boolean) {
   root.innerHTML = `
     <div class="field-wrap"><canvas class="field-canvas"></canvas></div>
     <div class="story-side">
+      <!-- 移動ボタンを一番上に置く（区域が変わって小さな地図の大きさが変わっても、ボタンの位置が動かないように） -->
+      <div class="panel">
+        <h3>移動</h3>
+        <div class="dpad"></div>
+        <p class="hint">押し続けると、少し待ってから連続で進みます。</p>
+      </div>
       <div class="panel">
         <h3>現在地</h3>
         <div class="field-area"></div>
         <div class="field-map"></div>
         <div class="field-where"></div>
-      </div>
-      <div class="panel">
-        <h3>移動</h3>
-        <div class="dpad"></div>
-        <p class="hint">押し続けると、少し待ってから連続で進みます。</p>
       </div>
       <div class="panel story-actions">
         <button class="story-save" type="button">${testPlay ? 'テストプレイを終える' : 'セーブ'}</button>
@@ -66,6 +68,7 @@ export class StoryScreen {
   /** 進行の状態（フラグ・クリアしたステージ・起きたイベントなど） */
   private rt: StoryRuntime;
   private runner: EventRunner;
+  private routes: RouteRunner;
   /** 「範囲に入る」イベントのうち、今その範囲の中にいるもの（入ったときだけ起こすため） */
   private inside = new Set<string>();
   /** 最後にセーブした（または読み込んだ）ときの進行。まだセーブしていなければ null */
@@ -81,9 +84,10 @@ export class StoryScreen {
   constructor(private readonly root: HTMLElement, private readonly world: World, opts: StoryScreenOptions = {}) {
     buildDom(root, !!opts.testPlay);
     this.field = world.start();
-    this.rt = new StoryRuntime({ field: this.field, cleared: [], flags: [], done: [], visited: [], objects: {} });
+    this.rt = new StoryRuntime(newProgress(this.field));
     this.view = new FieldView(world);
     this.runner = this.newRunner();
+    this.routes = this.newRoutes();
     const canvas = this.q<HTMLCanvasElement>('.field-canvas');
     this.ctx = setupCanvas(canvas, CANVAS_PX, CANVAS_PX);
     // イベント中：画面を押すとテキストを進める
@@ -118,6 +122,15 @@ export class StoryScreen {
     });
   }
 
+  private newRoutes(): RouteRunner {
+    return new RouteRunner({
+      rt: this.rt,
+      area: () => this.world.area(this.field.area),
+      player: () => this.field,
+      moved: (o, from, ms) => this.view.onObjectFx(o.id, { type: 'move', from, dur: ms / 1000, ease: 'linear', walk: true }, nowSec()),
+    });
+  }
+
   /** 今の進行（セーブする形） */
   private get progress(): StoryProgress {
     return this.rt.toProgress(this.field);
@@ -132,6 +145,7 @@ export class StoryScreen {
     this.field = { ...progress.field };
     this.rt = new StoryRuntime(cloneProgress(progress));
     this.runner = this.newRunner();
+    this.routes = this.newRoutes();
     this.saved = fromSave ? cloneProgress(progress) : null;
     this.hold = null;
     this.closeDialog();
@@ -399,6 +413,8 @@ export class StoryScreen {
       this.hold.next = Math.max(this.hold.next + HOLD_INTERVAL, now + HOLD_INTERVAL * 0.5);
     }
     if (this.runner.update(now)) this.checkTriggers();
+    // 移動ルート：「他のオブジェクトの自律的な動きを止める」イベントの間と、確認の窓が開いている間は止める
+    this.routes.update(now, !!this.runner.running?.freeze || !this.dialogEl().classList.contains('hidden'));
     this.view.render(this.ctx, this.field, this.rt, now);
     drawEventLayer(this.ctx, this.runner.stage, now);
   }

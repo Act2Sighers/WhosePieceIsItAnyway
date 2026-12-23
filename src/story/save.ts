@@ -1,6 +1,7 @@
 // ストーリーモードのセーブデータ（ブラウザの localStorage に1つだけ持つ）。
 // 観戦モードの編成の保存（wpiia.setups.v1）とは別のキー。
 import type { FieldState, World } from './field';
+import type { RouteProgress } from './routes';
 import { newProgress, StoryRuntime, type ObjState, type StoryProgress } from './runtime';
 import { isStageId, type StageId } from './stages';
 
@@ -14,8 +15,9 @@ const SAVE_KEY = 'wpiia.story.save';
  *   2：区域（拠点・最初の場所・将棋編）付きの位置
  *   3：クリアしたステージを足した（版2はクリアしたステージ無しとして読む）
  *   4：フラグ・起きたイベント・訪れた場所・イベントで変わったオブジェクトを足した（版3まではどれも無しとして読む）
+ *   5：移動ルートの進み具合と、オブジェクトの向きを足した（版4までは無しとして読む）
  */
-const SAVE_VERSION = 4;
+const SAVE_VERSION = 5;
 /** 読み替えられる一番古い版（これより古いものは起動時に消す） */
 const OLDEST_READABLE = 2;
 
@@ -30,6 +32,7 @@ export interface StorySave {
   done?: string[];
   visited?: string[];
   objects?: Record<string, ObjState>;
+  routes?: Record<string, RouteProgress>;
 }
 
 /**
@@ -80,7 +83,16 @@ export function loadStory(world: World): LoadResult {
         if (v.gone === true) o.gone = true;
         if (v.shown === true) o.shown = true;
         if (typeof v.board === 'string' && Number.isInteger(v.x) && Number.isInteger(v.y)) { o.board = v.board; o.x = v.x; o.y = v.y; }
+        if (v.facing === 'left' || v.facing === 'right') o.facing = v.facing;
         progress.objects[k] = o;
+      }
+    }
+    if (s.routes && typeof s.routes === 'object') {
+      for (const [k, v] of Object.entries(s.routes)) {
+        if (!v || typeof v !== 'object' || !world.object(k)) continue;
+        const r: RouteProgress = { step: Number.isInteger(v.step) && v.step >= 0 ? v.step : 0, moved: Number.isInteger(v.moved) && v.moved >= 0 ? v.moved : 0 };
+        if (v.done === true) r.done = true;
+        progress.routes[k] = r;
       }
     }
     if (!validField(world, s.field, progress)) return { ok: false, reason: 'broken' };
@@ -94,7 +106,7 @@ export function loadStory(world: World): LoadResult {
 export function writeStory(p: StoryProgress): boolean {
   const s: StorySave = {
     v: SAVE_VERSION, savedAt: new Date().toISOString(), field: { ...p.field }, cleared: [...p.cleared],
-    flags: [...p.flags], done: [...p.done], visited: [...p.visited], objects: p.objects,
+    flags: [...p.flags], done: [...p.done], visited: [...p.visited], objects: p.objects, routes: p.routes,
   };
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify(s));
@@ -119,5 +131,5 @@ export function sameProgress(a: StoryProgress, b: StoryProgress): boolean {
   const same = (x: string[], y: string[]) => x.length === y.length && x.every((s) => y.includes(s));
   return f.area === g.area && f.board === g.board && f.x === g.x && f.y === g.y && f.facing === g.facing
     && same(a.cleared, b.cleared) && same(a.flags, b.flags) && same(a.done, b.done) && same(a.visited, b.visited)
-    && JSON.stringify(a.objects) === JSON.stringify(b.objects);
+    && JSON.stringify(a.objects) === JSON.stringify(b.objects) && JSON.stringify(a.routes) === JSON.stringify(b.routes);
 }

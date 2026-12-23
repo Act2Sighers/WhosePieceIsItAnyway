@@ -194,13 +194,17 @@ export class FieldView {
       const bp0 = this.map.boardPos(o.board) ?? [0, 0];
       const seed = ((bp0[1] * FIELD_N + o.y) * 131 + (bp0[0] * FIELD_N + o.x) * 17);
       let alpha = 1, sink = 0;
+      // 移動ルートで歩いている途中は、1マスごとに小さく跳ねる
+      if (active?.type === 'move' && active.walk) sink = -Math.sin(Math.PI * t) * CELL * 0.08;
+      const facing = view.facing(o);
+      const shown = facing === (o.facing ?? 'right') ? o : { ...o, facing };
       if (active?.type === 'vanish') { alpha = 1 - easeOut(t); sink = CELL * 0.25 * easeOut(t); }
       else if (active?.type === 'appear') { alpha = easeOut(t); sink = CELL * 0.25 * (1 - easeOut(t)); }
       draws.push({ y: y + CELL / 2, draw: () => {
-        if (alpha >= 1 && sink === 0) { drawObject(ctx, o, x, y, CELL, seed); return; }
+        if (alpha >= 1 && sink === 0) { drawObject(ctx, shown, x, y, CELL, seed); return; }
         ctx.save();
         ctx.globalAlpha = alpha;
-        drawObject(ctx, o, x, y + sink, CELL, seed);
+        drawObject(ctx, shown, x, y + sink, CELL, seed);
         ctx.restore();
       } });
     }

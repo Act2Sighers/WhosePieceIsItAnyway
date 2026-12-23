@@ -3,6 +3,7 @@
 import type { StoryObject } from './data';
 import type { Cond } from './eventTypes';
 import type { FieldState } from './field';
+import type { RouteProgress } from './routes';
 import { unlockedStages, type StageId } from './stages';
 
 /** イベントで変わったオブジェクトの状態（変えたところだけ） */
@@ -14,6 +15,8 @@ export interface ObjState {
   board?: string;
   x?: number;
   y?: number;
+  /** 向き（画像のオブジェクト。移動ルートで変わる） */
+  facing?: 'left' | 'right';
 }
 
 /** ストーリーモードの進行（セーブする中身） */
@@ -27,12 +30,14 @@ export interface StoryProgress {
   done: string[];
   /** 訪れた区域（'区域'）・盤面（'区域/盤面'） */
   visited: string[];
-  /** イベントで変わったオブジェクト（「この先ずっと」のもの） */
+  /** イベント・移動ルートで変わったオブジェクト（「この先ずっと」のもの） */
   objects: Record<string, ObjState>;
+  /** 移動ルートの進み具合 */
+  routes: Record<string, RouteProgress>;
 }
 
 export function newProgress(field: FieldState, cleared: StageId[] = [], flags: string[] = []): StoryProgress {
-  return { field: { ...field }, cleared: [...cleared], flags: [...flags], done: [], visited: [], objects: {} };
+  return { field: { ...field }, cleared: [...cleared], flags: [...flags], done: [], visited: [], objects: {}, routes: {} };
 }
 
 export function cloneProgress(p: StoryProgress): StoryProgress {
@@ -43,6 +48,7 @@ export function cloneProgress(p: StoryProgress): StoryProgress {
 export interface ObjectView {
   present(o: StoryObject): boolean;
   pos(o: StoryObject): { board: string; x: number; y: number };
+  facing(o: StoryObject): 'left' | 'right';
 }
 
 export class StoryRuntime implements ObjectView {
@@ -52,6 +58,7 @@ export class StoryRuntime implements ObjectView {
   readonly done: Set<string>;
   readonly visited: Set<string>;
   private readonly saved: Map<string, ObjState>;
+  private readonly routes: Map<string, RouteProgress>;
   /** 区域を出たら元に戻る変化 */
   private readonly temp = new Map<string, ObjState>();
 
@@ -62,6 +69,7 @@ export class StoryRuntime implements ObjectView {
     this.done = new Set(p.done);
     this.visited = new Set(p.visited);
     this.saved = new Map(Object.entries(p.objects).map(([k, v]) => [k, { ...v }]));
+    this.routes = new Map(Object.entries(p.routes ?? {}).map(([k, v]) => [k, { ...v }]));
   }
 
   /** セーブする形にする */
@@ -69,6 +77,7 @@ export class StoryRuntime implements ObjectView {
     return {
       field: { ...field }, cleared: [...this.cleared], flags: [...this.flags].sort(), done: [...this.done].sort(), visited: [...this.visited].sort(),
       objects: Object.fromEntries([...this.saved.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([k, v]) => [k, { ...v }])),
+      routes: Object.fromEntries([...this.routes.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([k, v]) => [k, { ...v }])),
     };
   }
 
@@ -105,6 +114,20 @@ export class StoryRuntime implements ObjectView {
   pos(o: StoryObject): { board: string; x: number; y: number } {
     const st = this.state(o);
     return { board: st?.board ?? o.board, x: st?.x ?? o.x, y: st?.y ?? o.y };
+  }
+
+  facing(o: StoryObject): 'left' | 'right' {
+    return this.state(o)?.facing ?? o.facing ?? 'right';
+  }
+
+  /** 移動ルートの進み具合（無ければ作る。書き換えるとそのまま残る） */
+  routeProgress(id: string): RouteProgress {
+    let p = this.routes.get(id);
+    if (!p) {
+      p = { step: 0, moved: 0 };
+      this.routes.set(id, p);
+    }
+    return p;
   }
 
   /** イベントでオブジェクトを変える（keep ならセーブに残る。そうでなければ区域を出ると元に戻る） */

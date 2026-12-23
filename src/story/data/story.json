@@ -1,5 +1,5 @@
 {
-  "format": 2,
+  "format": 3,
   "start": {"area":"base","board":"A","x":4,"y":4,"facing":"right"},
   "areas": [
     {

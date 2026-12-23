@@ -87,7 +87,7 @@ export class EventStage {
 export type ObjectFx =
   | { type: 'appear'; dur: number }
   | { type: 'vanish'; dur: number }
-  | { type: 'move'; from: { board: string; x: number; y: number }; dur: number; ease: MoveEase };
+  | { type: 'move'; from: { board: string; x: number; y: number }; dur: number; ease: MoveEase; walk?: boolean };
 
 export interface RunnerHooks {
   world: World;

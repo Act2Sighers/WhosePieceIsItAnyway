@@ -9,13 +9,15 @@ import {
   EventFormatError, parseCharacters, parseConds, parseEvent, parseFlags, walkCommands,
   type Character, type Cond, type FlagDef, type StoryEvent,
 } from './eventTypes';
+import { parseRoute, routePath, type Route } from './routes';
 
 /**
  * 形式の版
  *   1：マップ（区域・盤面の並び・オブジェクト・出入口・開始位置）
  *   2：イベント・出現条件・キャラクター・フラグを足した（版1はそれらが空のものとして読む）
+ *   3：オブジェクトの移動ルートを足した（版2までは移動ルートが無いものとして読む）
  */
-export const STORY_FORMAT = 2;
+export const STORY_FORMAT = 3;
 /** 盤面の一辺のマス数 */
 export const BOARD_N = 9;
 
@@ -49,6 +51,8 @@ export interface StoryObject {
   /** 出現条件（すべて満たすときだけある） */
   appear?: Cond[];
   events?: StoryEvent[];
+  /** 移動ルート */
+  route?: Route;
 }
 
 export interface StoryArea {
@@ -131,7 +135,7 @@ export function parseStory(input: unknown): StoryData {
   const fail = (msg: string): never => { throw new StoryFormatError(msg); };
   if (!isObj(raw)) fail('ストーリーデータではありません');
   const r = raw as Record<string, unknown>;
-  if (r.format !== 1 && r.format !== STORY_FORMAT) fail(`形式の版が違います（${String(r.format)}。読めるのは ${STORY_FORMAT} まで）`);
+  if (!(typeof r.format === 'number' && Number.isInteger(r.format) && r.format >= 1 && r.format <= STORY_FORMAT)) fail(`形式の版が違います（${String(r.format)}。読めるのは ${STORY_FORMAT} まで）`);
   try {
     return parseBody(r, fail);
   } catch (e) {
@@ -174,6 +178,8 @@ function parseBody(r: Record<string, unknown>, fail: (msg: string) => never): St
       }
       if (typeof o.solid === 'boolean') out.solid = o.solid;
       if (o.hidden === true) out.hidden = true;
+      const route = parseRoute(o.route);
+      if (route) out.route = route;
       const where = `オブジェクト「${o.id}」`;
       const appear = parseConds(o.appear, where);
       if (appear.length) out.appear = appear;
@@ -295,6 +301,7 @@ export function checkStory(d: StoryData): StoryIssue[] {
     }
   }
   checkEvents(d, out);
+  checkRoutes(d, out);
   // イベントで取り除く・動かすオブジェクト（出入口を塞いでいても、後で退くもの）
   const movable = new Set<string>();
   for (const ar of d.areas) for (const o of ar.objects) for (const e of o.events ?? []) for (const c of walkCommands(e.commands)) if (c.type === 'remove' || c.type === 'move') movable.add(c.target);
@@ -375,4 +382,37 @@ function checkEvents(d: StoryData, out: StoryIssue[]) {
       }
     }
   }
+}
+
+/** 移動ルートの気になる点 */
+function checkRoutes(d: StoryData, out: StoryIssue[]) {
+  for (const a of d.areas) {
+    const fa = areaLocator(a);
+    for (const o of a.objects) {
+      if (!o.route) continue;
+      const w = `${a.name}のオブジェクト「${o.name ?? o.id}」の移動ルート`;
+      const r = routePath(fa, o, o.route);
+      if (r.skipped) out.push({ level: 'warning', text: `${w}に、盤面の無い所へ出る移動が ${r.skipped} マスあります（その分は動かずに飛ばします）` });
+      if (o.route.loop && !r.returns) out.push({ level: 'info', text: `${w}は1周しても元の位置に戻りません（繰り返すたびにずれていきます）` });
+      if (!o.route.steps.some((s) => s.type === 'move')) out.push({ level: 'info', text: `${w}には動く歩がありません` });
+    }
+  }
+}
+
+/** 区域の全体の座標と、盤面のマスとの読み替え（src/story/field.ts の FieldArea と同じ決まり。循環を避けるためここにも置く） */
+function areaLocator(a: StoryArea) {
+  const pos = new Map<string, [number, number]>();
+  a.layout.forEach((row, by) => row.forEach((id, bx) => { if (id !== null) pos.set(id, [bx, by]); }));
+  return {
+    toWorld(board: string, x: number, y: number) {
+      const p = pos.get(board);
+      return p ? { wx: p[0] * BOARD_N + x, wy: p[1] * BOARD_N + y } : null;
+    },
+    locate(w: { wx: number; wy: number }) {
+      if (w.wx < 0 || w.wy < 0) return null;
+      const bx = Math.floor(w.wx / BOARD_N), by = Math.floor(w.wy / BOARD_N);
+      const board = a.layout[by]?.[bx] ?? null;
+      return board === null ? null : { board, x: w.wx - bx * BOARD_N, y: w.wy - by * BOARD_N };
+    },
+  };
 }
