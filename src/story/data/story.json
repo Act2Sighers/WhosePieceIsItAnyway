@@ -135,7 +135,10 @@
         {"id":"base-I-58","board":"I","x":5,"y":8,"kind":"black"},
         {"id":"base-I-68","board":"I","x":6,"y":8,"kind":"black"},
         {"id":"base-I-78","board":"I","x":7,"y":8,"kind":"black"},
-        {"id":"base-I-88","board":"I","x":8,"y":8,"kind":"black"}
+        {"id":"base-I-88","board":"I","x":8,"y":8,"kind":"black"},
+        {"id":"obj1","board":"A","x":2,"y":2,"kind":"image","image":"shogi_Fruit_1"},
+        {"id":"obj2","board":"A","x":3,"y":3,"kind":"image","image":"shogi_Gyokusho-Chan"},
+        {"id":"obj3","board":"A","x":2,"y":3,"kind":"image","image":"shogi_Hisha-Chan"}
       ]
     },
     {
