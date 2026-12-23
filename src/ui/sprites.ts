@@ -118,6 +118,8 @@ export interface Sprite {
 }
 
 const sprites = new Map<string, Sprite>();
+/** unique 画像の元の大きさのもの（立ち絵用） */
+const fullImages = new Map<string, HTMLImageElement>();
 const tints = new WeakMap<Sprite, Map<string, HTMLCanvasElement>>();
 
 /** キャラクター画像は大きいので、読み込み時に表示に十分な大きさまで縮めておく */
@@ -150,6 +152,7 @@ export async function loadSprites(): Promise<void> {
     const img = new Image();
     img.onload = () => {
       const unique = !key.startsWith('typical/');
+      if (unique) fullImages.set(key.slice(7), img);
       const src = unique ? shrink(img, UNIQUE_PX) : img;
       sprites.set(key, {
         src, w: src.width, h: src.height,
@@ -344,4 +347,51 @@ export const SPRITE_FILES = { TYPICAL, UNIQUE, UNIQUE_EXTRA };
 /** unique 画像の名前の一覧（ファイル名から拡張子を除いたもの。番号付きの別パターンもそれぞれ1つ） */
 export function uniqueNames(): string[] {
   return [...byKey.keys()].filter((k) => k.startsWith('unique/')).map((k) => k.slice(7)).sort();
+}
+
+export interface PortraitImage {
+  /** 高さ h に縮めた画像 */
+  img: HTMLCanvasElement;
+  /** その黒いシルエット（暗くするのに重ねる） */
+  dark: HTMLCanvasElement;
+}
+const portraitCache = new Map<string, PortraitImage>();
+
+/** 立ち絵用：unique 画像を元の大きさから高さ h（画素）に縮めたもの。見つからなければ undefined */
+export function portraitImage(name: string, h: number): PortraitImage | undefined {
+  const img = fullImages.get(name);
+  if (!img || !img.naturalHeight) return undefined;
+  h = Math.max(8, Math.round(Math.min(h, img.naturalHeight)));
+  const key = `${name}|${h}`;
+  let p = portraitCache.get(key);
+  if (p) return p;
+  let src: HTMLImageElement | HTMLCanvasElement = img;
+  let w = img.naturalWidth, ch = img.naturalHeight;
+  while (ch / 2 >= h) {
+    const c = document.createElement('canvas');
+    c.width = Math.round(w / 2);
+    c.height = Math.round(ch / 2);
+    const x = c.getContext('2d')!;
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(src, 0, 0, c.width, c.height);
+    src = c; w = c.width; ch = c.height;
+  }
+  const out = document.createElement('canvas');
+  out.width = Math.round(w * h / ch);
+  out.height = h;
+  const ox = out.getContext('2d')!;
+  ox.imageSmoothingQuality = 'high';
+  ox.drawImage(src, 0, 0, out.width, out.height);
+  const dark = document.createElement('canvas');
+  dark.width = out.width;
+  dark.height = out.height;
+  const dx = dark.getContext('2d')!;
+  dx.drawImage(out, 0, 0);
+  dx.globalCompositeOperation = 'source-in';
+  dx.fillStyle = '#000';
+  dx.fillRect(0, 0, dark.width, dark.height);
+  p = { img: out, dark };
+  if (portraitCache.size > 40) portraitCache.delete(portraitCache.keys().next().value!);
+  portraitCache.set(key, p);
+  return p;
 }

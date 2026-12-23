@@ -154,6 +154,24 @@ export function renderArea(ctx: CanvasRenderingContext2D, g: Geo, data: StoryDat
     drawBoardLines(ctx, ox, oy, B, z);
   }));
 
+  // 選んでいるオブジェクトの「範囲に入る」イベントの範囲
+  const selObj = o.selection?.type === 'object' ? area.objects.find((x) => x.id === (o.selection as { id: string }).id) : undefined;
+  for (const ev of selObj?.events ?? []) {
+    const t = ev.trigger;
+    if (t.type !== 'enter') continue;
+    const og = origin.get(t.board);
+    if (!og) continue;
+    ctx.save();
+    ctx.fillStyle = 'rgba(255,179,71,0.18)';
+    ctx.strokeStyle = 'rgba(255,179,71,0.9)';
+    ctx.setLineDash([5, 3]);
+    ctx.lineWidth = 2;
+    const rx = og[0] + t.x1 * z, ry = og[1] + t.y1 * z, rw = (t.x2 - t.x1 + 1) * z, rh = (t.y2 - t.y1 + 1) * z;
+    ctx.fillRect(rx, ry, rw, rh);
+    ctx.strokeRect(rx + 1, ry + 1, rw - 2, rh - 2);
+    ctx.restore();
+  }
+
   // オブジェクト（画面の上のものから順に）
   const sel = o.selection;
   const objs = [...area.objects].sort((a, b) => (origin.get(a.board)?.[1] ?? 0) + a.y * z - ((origin.get(b.board)?.[1] ?? 0) + b.y * z));
@@ -291,6 +309,32 @@ function tag(ctx: CanvasRenderingContext2D, text: string, cx: number, y: number,
 
 /** エディターでのオブジェクト：透明なものは点線の枠、画像が見つからないものは赤い枠も付ける */
 export function drawEditorObject(ctx: CanvasRenderingContext2D, ob: StoryObject, x: number, y: number, z: number, missingImage: (name: string) => boolean) {
+  // 最初は置かない・出現条件のあるものは薄く描く
+  const faint = ob.hidden || !!ob.appear?.length;
+  ctx.save();
+  if (faint) ctx.globalAlpha = 0.45;
+  drawEditorObjectBody(ctx, ob, x, y, z, missingImage);
+  ctx.restore();
+  const badge = (text: string, bx: number, color: string) => {
+    const r = Math.max(6, z * 0.17);
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(bx, y + r + 1, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1b1406';
+    ctx.font = `bold ${Math.round(r * 1.3)}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, bx, y + r + 1.5);
+    ctx.restore();
+  };
+  // イベントを持つもの：右上に「E」、最初は置かない・出現条件のあるもの：左上に「条」
+  if (ob.events?.length) badge('E', x + z - Math.max(6, z * 0.17) - 1, '#ffb347');
+  if (faint) badge(ob.hidden ? '隠' : '条', x + Math.max(6, z * 0.17) + 1, '#9fd3ff');
+}
+
+function drawEditorObjectBody(ctx: CanvasRenderingContext2D, ob: StoryObject, x: number, y: number, z: number, missingImage: (name: string) => boolean) {
   const seed = Math.round(x * 7 + y * 131);
   if (ob.kind === 'none') {
     ctx.save();

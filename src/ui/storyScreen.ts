@@ -1,10 +1,14 @@
 // ストーリーモードの画面（フィールド・移動ボタン・セーブ・確認の窓）。
 // ゲームのストーリーモードと、ストーリーエディターのテストプレイで使う（画面の部品はここで組み立てる）。
-import { boardGlyph } from '../story/data';
-import type { World } from '../story/field';
+import { boardGlyph, type StoryObject } from '../story/data';
+import { EventRunner } from '../story/eventRunner';
+import type { StoryEvent } from '../story/eventTypes';
+import type { FieldState, World } from '../story/field';
+import { StoryRuntime } from '../story/runtime';
 import { cloneProgress, hasStorySave, sameProgress, writeStory, type StoryProgress } from '../story/save';
-import { stageById, stageTitle, unlockedStages, type StageId } from '../story/stages';
+import { stageById, stageTitle, type StageId } from '../story/stages';
 import { CANVAS_PX, setupCanvas } from './draw';
+import { drawEventLayer, layoutEventText } from './eventView';
 import { FieldView } from './fieldView';
 
 /** 押しっぱなしにしたとき、連続で進み始めるまでの時間（最初の1マスは押した瞬間に進む） */
@@ -58,9 +62,12 @@ function buildDom(root: HTMLElement, testPlay: boolean) {
 }
 
 export class StoryScreen {
-  private progress: StoryProgress;
-  /** 解放されているステージ（クリアしたステージから決まる） */
-  private unlocked: Set<StageId> = unlockedStages(new Set());
+  private field: FieldState;
+  /** 進行の状態（フラグ・クリアしたステージ・起きたイベントなど） */
+  private rt: StoryRuntime;
+  private runner: EventRunner;
+  /** 「範囲に入る」イベントのうち、今その範囲の中にいるもの（入ったときだけ起こすため） */
+  private inside = new Set<string>();
   /** 最後にセーブした（または読み込んだ）ときの進行。まだセーブしていなければ null */
   private saved: StoryProgress | null = null;
   private readonly view: FieldView;
@@ -73,9 +80,16 @@ export class StoryScreen {
 
   constructor(private readonly root: HTMLElement, private readonly world: World, opts: StoryScreenOptions = {}) {
     buildDom(root, !!opts.testPlay);
-    this.progress = { field: world.start(), cleared: [] };
+    this.field = world.start();
+    this.rt = new StoryRuntime({ field: this.field, cleared: [], flags: [], done: [], visited: [], objects: {} });
     this.view = new FieldView(world);
-    this.ctx = setupCanvas(this.q<HTMLCanvasElement>('.field-canvas'), CANVAS_PX, CANVAS_PX);
+    this.runner = this.newRunner();
+    const canvas = this.q<HTMLCanvasElement>('.field-canvas');
+    this.ctx = setupCanvas(canvas, CANVAS_PX, CANVAS_PX);
+    // イベント中：画面を押すとテキストを進める
+    canvas.addEventListener('pointerdown', (e) => {
+      if (e.button === 0) this.runner.tap(nowSec());
+    });
     this.buildPad();
     this.q<HTMLButtonElement>('.story-save').addEventListener('click', () => {
       if (opts.testPlay) opts.testPlay.onExit();
@@ -85,8 +99,28 @@ export class StoryScreen {
     window.addEventListener('blur', () => { this.hold = null; });
     document.addEventListener('visibilitychange', () => { this.hold = null; });
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && this.root.isConnected && !this.dialogEl().classList.contains('hidden')) this.closeDialog();
+      if (!this.root.isConnected || this.root.offsetParent === null) return;
+      if (e.key === 'Escape' && !this.dialogEl().classList.contains('hidden')) this.closeDialog();
+      else if ((e.key === 'Enter' || e.key === ' ' || e.key === 'z') && this.runner.busy && !e.repeat) {
+        e.preventDefault();
+        this.runner.tap(nowSec());
+      }
     });
+  }
+
+  private newRunner(): EventRunner {
+    return new EventRunner({
+      world: this.world,
+      rt: this.rt,
+      area: () => this.world.area(this.field.area),
+      layout: layoutEventText,
+      objectFx: (id, fx) => this.view.onObjectFx(id, fx, nowSec()),
+    });
+  }
+
+  /** 今の進行（セーブする形） */
+  private get progress(): StoryProgress {
+    return this.rt.toProgress(this.field);
   }
 
   private q<T extends HTMLElement>(sel: string): T {
@@ -95,14 +129,17 @@ export class StoryScreen {
 
   /** 始める。saved を渡すと、それを最後のセーブとして扱う（「つづきから」） */
   start(progress: StoryProgress, fromSave: boolean) {
-    this.progress = cloneProgress(progress);
+    this.field = { ...progress.field };
+    this.rt = new StoryRuntime(cloneProgress(progress));
+    this.runner = this.newRunner();
     this.saved = fromSave ? cloneProgress(progress) : null;
-    this.unlocked = unlockedStages(new Set(this.progress.cleared));
     this.hold = null;
     this.closeDialog();
     this.setMessage('');
-    this.view.reset(this.progress.field, nowSec());
+    this.view.reset(this.field, nowSec());
     this.updateMap();
+    this.inside = this.enterEvents().inside;
+    this.checkTriggers();
   }
 
   /** セーブしていない進行があるか */
@@ -123,6 +160,7 @@ export class StoryScreen {
   /** セーブ。セーブデータが既にあれば、上書きしてよいか確認する（上書きには2回の操作が要る） */
   private requestSave() {
     this.hold = null;
+    if (this.runner.busy) return this.setMessage('イベントの途中はセーブできません');
     if (!hasStorySave()) return this.save();
     this.openDialog('セーブデータが既にあります。上書きしますか？', [
       { label: '上書きする', primary: true, act: () => this.save() },
@@ -131,8 +169,9 @@ export class StoryScreen {
   }
 
   private save() {
-    if (writeStory(this.progress)) {
-      this.saved = cloneProgress(this.progress);
+    const p = this.progress;
+    if (writeStory(p)) {
+      this.saved = p;
       this.setMessage('セーブしました');
     } else {
       this.setMessage('セーブできませんでした（ブラウザの保存領域が使えません）');
@@ -210,17 +249,89 @@ export class StoryScreen {
   }
 
   private press(dx: number, dy: number, pointerId: number) {
-    if (!this.dialogEl().classList.contains('hidden')) return;
+    if (!this.dialogEl().classList.contains('hidden') || this.runner.busy) return;
     this.move(dx, dy);
     this.hold = { dx, dy, pointerId, next: nowSec() + HOLD_DELAY };
   }
 
   private move(dx: number, dy: number) {
-    if (!this.dialogEl().classList.contains('hidden')) return;
-    const r = this.world.step(this.progress.field, dx, dy, this.unlocked);
-    this.view.onStep(r, this.progress.field, dx, dy, nowSec());
+    // イベントの間はプレイヤーは動けない
+    if (!this.dialogEl().classList.contains('hidden') || this.runner.busy) return;
+    // 進もうとした先に「話しかける」イベントのあるオブジェクトがあれば、進まずにイベントを起こす
+    const ahead = this.world.ahead(this.field, dx, dy);
+    if (ahead) {
+      for (const o of this.world.area(this.field.area).objectsAt(ahead.board, ahead.x, ahead.y, this.rt)) {
+        const ev = (o.events ?? []).find((e) => e.trigger.type === 'interact' && this.canRun(e));
+        if (!ev) continue;
+        if (dx !== 0) this.field.facing = dx < 0 ? 'left' : 'right';
+        const here = this.world.area(this.field.area).toWorld(this.field.board, this.field.x, this.field.y)!;
+        this.view.onStep({ moved: false, changedBoard: false, changedArea: false, from: here, to: here }, this.field, dx, dy, nowSec());
+        this.hold = null;
+        this.runner.enqueue(ev, o);
+        return;
+      }
+    }
+    const r = this.world.step(this.field, dx, dy, this.rt, this.rt.unlocked);
+    if (r.changedArea) this.rt.clearTemp();
+    this.view.onStep(r, this.field, dx, dy, nowSec());
     if (r.changedBoard) this.updateMap();
     if (r.stage) this.enterStage(r.stage);
+    if (r.moved) {
+      if (r.changedArea) this.inside.clear();
+      this.checkTriggers();
+    }
+  }
+
+  // ---------------- イベントの起動 ----------------
+  /** 起こせるか（条件を満たし、1回だけのものはまだ起きていない） */
+  private canRun(e: StoryEvent): boolean {
+    if (this.runner.isQueued(e)) return false;
+    const onceOnly = e.once || e.trigger.type === 'visit' || e.trigger.type === 'auto' || (e.trigger.type === 'enter' && !e.trigger.repeat);
+    if (onceOnly && this.rt.done.has(e.id)) return false;
+    return this.rt.condsOk(e.conds);
+  }
+
+  /** 今いる区域にあるオブジェクトと、そのイベント（オブジェクトが今あるものだけ） */
+  private areaEvents(): { obj: StoryObject; ev: StoryEvent }[] {
+    const out: { obj: StoryObject; ev: StoryEvent }[] = [];
+    for (const obj of this.world.area(this.field.area).objects) {
+      if (!obj.events || !this.rt.present(obj)) continue;
+      for (const ev of obj.events) out.push({ obj, ev });
+    }
+    return out;
+  }
+
+  /** 「範囲に入る」イベント：今その範囲の中にいるものと、新しく入ったもの */
+  private enterEvents(): { inside: Set<string>; entered: { obj: StoryObject; ev: StoryEvent }[] } {
+    const inside = new Set<string>(), entered: { obj: StoryObject; ev: StoryEvent }[] = [];
+    const f = this.field;
+    for (const x of this.areaEvents()) {
+      const t = x.ev.trigger;
+      if (t.type !== 'enter' || t.board !== f.board || f.x < t.x1 || f.x > t.x2 || f.y < t.y1 || f.y > t.y2) continue;
+      inside.add(x.ev.id);
+      if (!this.inside.has(x.ev.id)) entered.push(x);
+    }
+    return { inside, entered };
+  }
+
+  /** 起動条件を調べ、起きるイベントを順に並べる（初めて訪れた区域 → 盤面 → 範囲に入る → 自動） */
+  private checkTriggers() {
+    if (this.runner.busy) return;
+    const f = this.field, rt = this.rt;
+    const list: { obj: StoryObject; ev: StoryEvent }[] = [];
+    const all = this.areaEvents();
+    const areaKey = f.area, boardKey = `${f.area}/${f.board}`;
+    const newArea = !rt.visited.has(areaKey), newBoard = !rt.visited.has(boardKey);
+    rt.visited.add(areaKey);
+    rt.visited.add(boardKey);
+    if (newArea) for (const x of all) if (x.ev.trigger.type === 'visit' && x.ev.trigger.scope === 'area' && this.canRun(x.ev)) list.push(x);
+    if (newBoard) for (const x of all) if (x.ev.trigger.type === 'visit' && x.ev.trigger.scope === 'board' && rt.pos(x.obj).board === f.board && this.canRun(x.ev)) list.push(x);
+    const { inside, entered } = this.enterEvents();
+    this.inside = inside;
+    for (const x of entered) if (this.canRun(x.ev)) list.push(x);
+    for (const x of all) if (x.ev.trigger.type === 'auto' && this.canRun(x.ev)) list.push(x);
+    for (const x of list) this.runner.enqueue(x.ev, x.obj);
+    if (list.length) this.hold = null;
   }
 
   // ---------------- ステージ ----------------
@@ -231,7 +342,7 @@ export class StoryScreen {
   private enterStage(id: StageId) {
     this.hold = null;
     const s = stageById(id);
-    const done = this.progress.cleared.includes(id);
+    const done = this.rt.cleared.has(id);
     this.openDialog(`ステージ ${stageTitle(s)}${done ? '（クリア済み）' : ''}\nステージの中身はまだありません。`, [
       ...(done ? [] : [{ label: 'クリアしたことにする（試験用）', act: () => this.clearStage(id) }]),
       { label: 'もどる' },
@@ -239,12 +350,11 @@ export class StoryScreen {
   }
 
   private clearStage(id: StageId) {
-    if (this.progress.cleared.includes(id)) return;
-    const before = this.unlocked;
-    this.progress.cleared.push(id);
-    this.unlocked = unlockedStages(new Set(this.progress.cleared));
-    const opened = [...this.unlocked].filter((s) => !before.has(s));
-    this.view.onUnlock(opened, nowSec());
+    if (this.rt.cleared.has(id)) return;
+    const before = this.rt.unlocked;
+    this.rt.clear(id);
+    const opened = [...this.rt.unlocked].filter((s) => !before.has(s));
+    this.checkTriggers();
     this.setMessage(opened.length
       ? `${id} をクリア：${opened.map((s) => stageTitle(stageById(s))).join('、')} が解放された`
       : `${id} をクリア`);
@@ -252,7 +362,7 @@ export class StoryScreen {
 
   // ---------------- 現在地の小さな地図 ----------------
   private buildMap() {
-    const map = this.world.area(this.progress.field.area);
+    const map = this.world.area(this.field.area);
     this.mapArea = map.id;
     this.q<HTMLElement>('.field-area').textContent = map.name;
     const el = this.q<HTMLElement>('.field-map');
@@ -274,10 +384,10 @@ export class StoryScreen {
   }
 
   private updateMap() {
-    if (this.mapArea !== this.progress.field.area) this.buildMap();
-    const id = this.progress.field.board;
+    if (this.mapArea !== this.field.area) this.buildMap();
+    const id = this.field.board;
     this.q<HTMLElement>('.field-map').querySelectorAll<HTMLElement>('.field-map-cell').forEach((c) => c.classList.toggle('current', c.dataset.board === id));
-    this.q<HTMLElement>('.field-where').textContent = `${this.world.placeLabel(this.progress.field.area, id)}にいます`;
+    this.q<HTMLElement>('.field-where').textContent = `${this.world.placeLabel(this.field.area, id)}にいます`;
   }
 
   /** 毎フレーム呼ぶ */
@@ -288,6 +398,8 @@ export class StoryScreen {
       // 処理が遅れても一度にまとめて進まないようにする
       this.hold.next = Math.max(this.hold.next + HOLD_INTERVAL, now + HOLD_INTERVAL * 0.5);
     }
-    this.view.render(this.ctx, this.progress.field, this.unlocked, now);
+    if (this.runner.update(now)) this.checkTriggers();
+    this.view.render(this.ctx, this.field, this.rt, now);
+    drawEventLayer(this.ctx, this.runner.stage, now);
   }
 }

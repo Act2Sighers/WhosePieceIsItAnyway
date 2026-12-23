@@ -1,5 +1,5 @@
 {
-  "format": 1,
+  "format": 2,
   "start": {"area":"base","board":"A","x":4,"y":4,"facing":"right"},
   "areas": [
     {
@@ -232,7 +232,32 @@
         {"id":"shogi-B-58","board":"B","x":5,"y":8,"kind":"black"},
         {"id":"shogi-B-68","board":"B","x":6,"y":8,"kind":"black"},
         {"id":"shogi-B-78","board":"B","x":7,"y":8,"kind":"black"},
-        {"id":"shogi-B-88","board":"B","x":8,"y":8,"kind":"black"}
+        {"id":"shogi-B-88","board":"B","x":8,"y":8,"kind":"black"},
+        {"id":"shogi-A-ctrl","board":"A","x":1,"y":1,"kind":"none","name":"盤面Aの白い碁石の管理","events":[
+          {"id":"open-1-2-A","name":"1-2-A の解放で白い碁石を退かせる","trigger":{"type":"auto"},"conds":[{"type":"stage","stage":"1-2-A","is":"unlocked"}],"once":true,"freeze":true,"bounce":true,"dim":true,"commands":[
+              {"type":"wait","ms":300},
+              {"type":"remove","target":"shogi-A-20","time":900,"wait":false,"keep":true},
+              {"type":"remove","target":"shogi-A-30","time":900,"wait":true,"keep":true}
+            ]},
+          {"id":"open-1-2-B","name":"1-2-B の解放で白い碁石を退かせる","trigger":{"type":"auto"},"conds":[{"type":"stage","stage":"1-2-B","is":"unlocked"}],"once":true,"freeze":true,"bounce":true,"dim":true,"commands":[
+              {"type":"wait","ms":300},
+              {"type":"remove","target":"shogi-A-50","time":900,"wait":false,"keep":true},
+              {"type":"remove","target":"shogi-A-60","time":900,"wait":true,"keep":true}
+            ]}
+        ]},
+        {"id":"shogi-B-ctrl","board":"B","x":1,"y":1,"kind":"none","name":"盤面Bの白い碁石の管理","events":[
+          {"id":"open-1-EX-2","name":"1-EX-2 の解放で白い碁石を退かせる","trigger":{"type":"auto"},"conds":[{"type":"stage","stage":"1-EX-2","is":"unlocked"}],"once":true,"freeze":true,"bounce":true,"dim":true,"commands":[
+              {"type":"wait","ms":300},
+              {"type":"remove","target":"shogi-B-82","time":900,"wait":false,"keep":true},
+              {"type":"remove","target":"shogi-B-83","time":900,"wait":true,"keep":true}
+            ]},
+          {"id":"open-1-EX-3","name":"1-EX-3 の解放で白い碁石を退かせる","trigger":{"type":"auto"},"conds":[{"type":"stage","stage":"1-EX-3","is":"unlocked"}],"once":true,"freeze":true,"bounce":true,"dim":true,"commands":[
+              {"type":"wait","ms":300},
+              {"type":"remove","target":"shogi-B-30","time":900,"wait":false,"keep":true},
+              {"type":"remove","target":"shogi-B-40","time":900,"wait":false,"keep":true},
+              {"type":"remove","target":"shogi-B-50","time":900,"wait":true,"keep":true}
+            ]}
+        ]}
       ]
     }
   ],
@@ -247,5 +272,9 @@
     {"id":"stage-1-EX-1","name":"ステージ 1-EX-1","area":"shogi","board":"B","side":"right","cells":[5,6],"to":{"stage":"1-EX-1"}},
     {"id":"stage-1-EX-2","name":"ステージ 1-EX-2","area":"shogi","board":"B","side":"right","cells":[2,3],"to":{"stage":"1-EX-2"}},
     {"id":"stage-1-EX-3","name":"ステージ 1-EX-3","area":"shogi","board":"B","side":"top","cells":[3,4,5],"to":{"stage":"1-EX-3"}}
+  ],
+  "characters": [
+  ],
+  "flags": [
   ]
 }

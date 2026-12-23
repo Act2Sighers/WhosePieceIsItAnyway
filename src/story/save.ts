@@ -1,7 +1,10 @@
 // ストーリーモードのセーブデータ（ブラウザの localStorage に1つだけ持つ）。
 // 観戦モードの編成の保存（wpiia.setups.v1）とは別のキー。
 import type { FieldState, World } from './field';
-import { isStageId, unlockedStages, type StageId } from './stages';
+import { newProgress, StoryRuntime, type ObjState, type StoryProgress } from './runtime';
+import { isStageId, type StageId } from './stages';
+
+export { cloneProgress, type StoryProgress } from './runtime';
 
 const SAVE_KEY = 'wpiia.story.save';
 /**
@@ -10,8 +13,9 @@ const SAVE_KEY = 'wpiia.story.save';
  *   1：仮のマップ（9枚の盤面だけ）の位置
  *   2：区域（拠点・最初の場所・将棋編）付きの位置
  *   3：クリアしたステージを足した（版2はクリアしたステージ無しとして読む）
+ *   4：フラグ・起きたイベント・訪れた場所・イベントで変わったオブジェクトを足した（版3まではどれも無しとして読む）
  */
-const SAVE_VERSION = 3;
+const SAVE_VERSION = 4;
 /** 読み替えられる一番古い版（これより古いものは起動時に消す） */
 const OLDEST_READABLE = 2;
 
@@ -22,18 +26,10 @@ export interface StorySave {
   field: FieldState;
   /** クリアしたステージ */
   cleared?: StageId[];
-}
-
-/** ストーリーモードの進行（セーブする中身） */
-export interface StoryProgress {
-  field: FieldState;
-  /** クリアしたステージ */
-  cleared: StageId[];
-}
-
-/** 進行の複製 */
-export function cloneProgress(p: StoryProgress): StoryProgress {
-  return { field: { ...p.field }, cleared: [...p.cleared] };
+  flags?: string[];
+  done?: string[];
+  visited?: string[];
+  objects?: Record<string, ObjState>;
 }
 
 /**
@@ -73,8 +69,22 @@ export function loadStory(world: World): LoadResult {
     if (typeof s.v !== 'number' || s.v < OLDEST_READABLE || s.v > SAVE_VERSION) return { ok: false, reason: 'broken' };
     const cleared = s.v >= 3 ? s.cleared : [];
     if (!Array.isArray(cleared) || !cleared.every(isStageId)) return { ok: false, reason: 'broken' };
-    if (!validField(world, s.field, new Set(cleared))) return { ok: false, reason: 'broken' };
-    return { ok: true, progress: { field: { ...s.field }, cleared: [...new Set(cleared)] }, savedAt: s.savedAt };
+    const strs = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+    const progress = newProgress(s.field, [...new Set(cleared)], strs(s.flags));
+    progress.done = strs(s.done);
+    progress.visited = strs(s.visited);
+    if (s.objects && typeof s.objects === 'object') {
+      for (const [k, v] of Object.entries(s.objects)) {
+        if (!v || typeof v !== 'object' || !world.object(k)) continue;
+        const o: ObjState = {};
+        if (v.gone === true) o.gone = true;
+        if (v.shown === true) o.shown = true;
+        if (typeof v.board === 'string' && Number.isInteger(v.x) && Number.isInteger(v.y)) { o.board = v.board; o.x = v.x; o.y = v.y; }
+        progress.objects[k] = o;
+      }
+    }
+    if (!validField(world, s.field, progress)) return { ok: false, reason: 'broken' };
+    return { ok: true, progress, savedAt: s.savedAt };
   } catch {
     return { ok: false, reason: 'broken' };
   }
@@ -82,7 +92,10 @@ export function loadStory(world: World): LoadResult {
 
 /** 保存する。保存できなかったら false */
 export function writeStory(p: StoryProgress): boolean {
-  const s: StorySave = { v: SAVE_VERSION, savedAt: new Date().toISOString(), field: { ...p.field }, cleared: [...p.cleared] };
+  const s: StorySave = {
+    v: SAVE_VERSION, savedAt: new Date().toISOString(), field: { ...p.field }, cleared: [...p.cleared],
+    flags: [...p.flags], done: [...p.done], visited: [...p.visited], objects: p.objects,
+  };
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify(s));
     return true;
@@ -91,18 +104,20 @@ export function writeStory(p: StoryProgress): boolean {
   }
 }
 
-function validField(world: World, f: unknown, cleared: ReadonlySet<StageId>): f is FieldState {
+function validField(world: World, f: unknown, p: StoryProgress): f is FieldState {
   if (!f || typeof f !== 'object') return false;
   const o = f as Record<string, unknown>;
   if (typeof o.area !== 'string' || typeof o.board !== 'string' || !Number.isInteger(o.x) || !Number.isInteger(o.y)) return false;
   if (o.facing !== 'left' && o.facing !== 'right') return false;
   // マップが変わって、保存した位置が無くなった・障害物になったときも読めないものとして扱う
-  return world.validPosition(o as unknown as FieldState, unlockedStages(cleared));
+  return world.validPosition(o as unknown as FieldState, new StoryRuntime(p));
 }
 
 /** 進行が同じか（セーブ後に動いていないかの判定用） */
 export function sameProgress(a: StoryProgress, b: StoryProgress): boolean {
   const f = a.field, g = b.field;
+  const same = (x: string[], y: string[]) => x.length === y.length && x.every((s) => y.includes(s));
   return f.area === g.area && f.board === g.board && f.x === g.x && f.y === g.y && f.facing === g.facing
-    && a.cleared.length === b.cleared.length && a.cleared.every((s) => b.cleared.includes(s));
+    && same(a.cleared, b.cleared) && same(a.flags, b.flags) && same(a.done, b.done) && same(a.visited, b.visited)
+    && JSON.stringify(a.objects) === JSON.stringify(b.objects);
 }

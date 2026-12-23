@@ -1,5 +1,6 @@
-// ストーリーエディター（段階1：マップ）。
-// 区域・盤面の並び・オブジェクト（碁石・画像・透明）・出入口・開始位置を作り、テストプレイで確かめ、提出する。
+// ストーリーエディター（段階1：マップ／段階2：イベント）。
+// 区域・盤面の並び・オブジェクト（碁石・画像・透明）・出入口・開始位置、オブジェクトのイベント・出現条件、
+// キャラクター（立ち絵）・フラグを作り、テストプレイで確かめ、提出する。
 // 編集中のデータはブラウザに自動で下書きとして残す（wpiia.editor.draft）。
 import { builtinStory } from '../story/builtin';
 import {
@@ -7,11 +8,15 @@ import {
   type ObjectKind, type StoryArea, type StoryData, type StoryGate, type StoryObject,
 } from '../story/data';
 import { World } from '../story/field';
-import { STAGES, stageTitle, unlockedStages, type StageId } from '../story/stages';
+import { newProgress, StoryRuntime, type StoryProgress } from '../story/runtime';
+import { STAGES, stageTitle, type StageId } from '../story/stages';
 import { setupCanvas } from '../ui/draw';
 import { uniqueNames, uniqueSprite } from '../ui/sprites';
 import { StoryScreen } from '../ui/storyScreen';
 import { boardOrigin, edgeAt, geometry, hitTest, renderArea, type Geo, type Hit, type Selection } from './areaCanvas';
+import { button, el, field, fill, type Kid } from './dom';
+import { allEventIds, condEditor, countRefs, EventEditor, renameRefs, triggerSummary } from './eventEditor';
+import { newEvent, walkCommands, type StoryEvent } from '../story/eventTypes';
 import { downloadText, hashText, lastSubmission, submitStory } from './remote';
 
 type Tool = 'select' | 'black' | 'white' | 'image' | 'none' | 'erase' | 'start' | 'gate';
@@ -33,29 +38,6 @@ const DRAFT_KEY = 'wpiia.editor.draft';
 interface Draft { base: string; savedAt: string; json: string }
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
-
-type Kid = Node | string | null | undefined | false;
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, unknown> = {}, ...kids: Kid[]): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v === undefined || v === null || v === false) continue;
-    if (k === 'class') e.className = String(v);
-    else if (k === 'text') e.textContent = String(v);
-    else if (k.startsWith('on') && typeof v === 'function') e.addEventListener(k.slice(2), v as EventListener);
-    else if (k === 'value') (e as HTMLInputElement).value = String(v);
-    else if (k === 'checked') (e as HTMLInputElement).checked = !!v;
-    else if (k === 'disabled') (e as HTMLButtonElement).disabled = !!v;
-    else if (k === 'selected') (e as HTMLOptionElement).selected = !!v;
-    else e.setAttribute(k, v === true ? '' : String(v));
-  }
-  for (const c of kids) if (c !== null && c !== undefined && c !== false) e.append(c);
-  return e;
-}
-/** 中身を入れ替える（null などは飛ばす） */
-const fill = (box: Element, kids: Kid[]) => box.replaceChildren(...kids.filter((k): k is Node | string => k !== null && k !== undefined && k !== false));
-const button = (label: string, onclick: () => void, cls?: string, disabled = false) =>
-  el('button', { type: 'button', class: cls, text: label, onclick, disabled });
-const field = (label: string, ...control: Kid[]) => el('label', { class: 'ed-field' }, el('span', { class: 'ed-label', text: label }), ...control);
 
 function timeLabel(iso: string): string {
   const d = new Date(iso);
@@ -120,7 +102,7 @@ export class StoryEditor {
   private submitted: string | null = null;
   private submitMsg = '';
   private test: StoryScreen | null = null;
-  private testOpts: { from: 'start' | 'cell'; cleared: Set<StageId> } = { from: 'start', cleared: new Set() };
+  private testOpts: { from: 'start' | 'cell'; cleared: Set<StageId>; flags: Set<string> } = { from: 'start', cleared: new Set(), flags: new Set() };
   private statusMsg = '';
   private statusTimer = 0;
 
@@ -310,12 +292,14 @@ export class StoryEditor {
         this.replaceData(builtinStory(), '組み込みの版に戻しました');
       });
       case 'help': return this.showHelp();
+      case 'characters': return this.openCharacters();
+      case 'flags': return this.openFlags();
       case 'area-add': return this.addArea();
     }
   }
 
   private keyDown(e: KeyboardEvent) {
-    if (this.test || !$('#ed-dialog').classList.contains('hidden')) return;
+    if (this.test || !$('#ed-dialog').classList.contains('hidden') || document.body.classList.contains('ev-open')) return;
     const t = e.target as HTMLElement;
     const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT');
     if ((e.ctrlKey || e.metaKey) && !typing) {
@@ -812,7 +796,12 @@ export class StoryEditor {
     if (to === from) return;
     if (!to || /\s/.test(to)) { this.setStatus('id は空白なしで書いてください'); return this.renderInspector(); }
     if (this.allObjectIds().includes(to)) { this.setStatus(`id「${to}」は既にあります`); return this.renderInspector(); }
-    this.editObject(from, (o) => { o.id = to; });
+    this.change((d) => {
+      const o = d.areas.flatMap((a) => a.objects).find((q) => q.id === from);
+      if (!o) return false;
+      o.id = to;
+      renameRefs(d, 'object', from, to);
+    });
     this.sel = { type: 'object', id: to };
     this.refresh();
   }
@@ -919,9 +908,150 @@ export class StoryEditor {
         el('span', { text: '1マスずらす' }),
         button('←', () => this.nudgeObject(o.id, -1, 0)), button('↑', () => this.nudgeObject(o.id, 0, -1)),
         button('↓', () => this.nudgeObject(o.id, 0, 1)), button('→', () => this.nudgeObject(o.id, 1, 0))),
-      el('div', { class: 'ed-row' }, button('このオブジェクトを消す', () => this.deleteObject(o.id), 'danger')),
     );
+    out.push(...this.objectEventsPart(o));
+    out.push(el('div', { class: 'ed-row' }, button('このオブジェクトを消す', () => this.deleteObject(o.id), 'danger')));
     return out;
+  }
+
+  // ---------------- イベント・出現条件（段階2） ----------------
+  private objectEventsPart(o: StoryObject): Kid[] {
+    const appear = structuredClone(o.appear ?? []);
+    const evs = o.events ?? [];
+    return [
+      el('h4', { class: 'ed-sub-head', text: '出現' }),
+      el('label', { class: 'ed-check' }, el('input', { type: 'checkbox', checked: !!o.hidden, onchange: (e: Event) => this.editObject(o.id, (q) => {
+        if ((e.target as HTMLInputElement).checked) q.hidden = true;
+        else delete q.hidden;
+      }) }), '最初は置かない（イベントの「オブジェクトを置く」で出す）'),
+      el('div', { class: 'ed-label', text: '出現条件（すべて満たすときだけある）' }),
+      condEditor(appear, this.data, () => this.editObject(o.id, (q) => {
+        if (appear.length) q.appear = structuredClone(appear);
+        else delete q.appear;
+      }), '条件なし（いつもある）'),
+      el('h4', { class: 'ed-sub-head', text: `イベント（${evs.length}）` }),
+      ...evs.map((ev, i) => el('div', { class: 'ev-item' },
+        el('button', { type: 'button', class: 'ev-item-main', onclick: () => this.editEvent(o, i) },
+          el('b', { text: ev.name || ev.id }), el('small', { text: `${triggerSummary(ev.trigger)}${ev.conds.length ? '・条件あり' : ''}・処理 ${ev.commands.length}` })),
+        el('div', { class: 'ev-item-buttons' },
+          button('↑', () => this.moveEvent(o.id, i, -1), 'small', i === 0),
+          button('↓', () => this.moveEvent(o.id, i, 1), 'small', i === evs.length - 1)))),
+      el('div', { class: 'ed-row' }, button('イベントを足す', () => this.editEvent(o, -1))),
+      evs.length > 1 ? el('p', { class: 'hint', text: '同じ時に起きるイベントが複数あるときは、上のものから順に起きます（話しかけるイベントは、起こせるもののうち一番上の1つ）。' }) : null,
+    ];
+  }
+
+  private moveEvent(objId: string, i: number, dir: number) {
+    this.editObject(objId, (q) => {
+      const l = q.events!;
+      const j = i + dir;
+      if (j < 0 || j >= l.length) return;
+      [l[i], l[j]] = [l[j], l[i]];
+    });
+  }
+
+  /** イベントの編集画面を開く（index が -1 なら新しく足す） */
+  private editEvent(o: StoryObject, index: number) {
+    const isNew = index < 0;
+    const used = allEventIds(this.data);
+    const ev: StoryEvent = isNew ? newEvent(this.nextId('ev', used)) : o.events![index];
+    const others = new Set(used);
+    if (!isNew) others.delete(ev.id);
+    new EventEditor({
+      data: this.data, area: this.area(), obj: o, otherEventIds: others,
+      onDone: (next) => this.editObject(o.id, (q) => {
+        q.events ??= [];
+        if (isNew) q.events.push(next);
+        else q.events[index] = next;
+      }),
+      onDelete: isNew ? undefined : () => this.editObject(o.id, (q) => {
+        q.events!.splice(index, 1);
+        if (!q.events!.length) delete q.events;
+      }),
+      onCancel: () => {},
+    }, ev);
+  }
+
+  // ---------------- キャラクター・フラグ（段階2） ----------------
+  private openCharacters() {
+    const d = this.data;
+    const rerender = () => this.openCharacters();
+    const edit = (fn: (dd: StoryData) => void) => { this.change((dd) => { fn(dd); }); rerender(); };
+    const imageSel = (value: string, onchange: (v: string) => void) => el('select', { onchange: (e: Event) => onchange((e.target as HTMLSelectElement).value) },
+      ...(this.images.includes(value) ? [] : [el('option', { value, text: value ? `（見つからない：${value}）` : '（画像を選ぶ）', selected: true })]),
+      ...this.images.map((n) => el('option', { value: n, text: n, selected: n === value })));
+    const thumb = (image: string) => {
+      const c = el('canvas', { width: 48, height: 48, class: 'ed-preview small' });
+      const sp = uniqueSprite(image);
+      if (sp) {
+        const k = 46 / Math.max(sp.w, sp.h);
+        c.getContext('2d')!.drawImage(sp.src, 24 - (sp.w * k) / 2, 47 - sp.h * k, sp.w * k, sp.h * k);
+      }
+      return c;
+    };
+    const body: Kid[] = [
+      el('p', { class: 'hint', text: '立ち絵に使うキャラクターと、その差分（表情などの違い。差分ごとに unique 画像を1つ）を決めます。テキストの「発言者」がキャラクターの名前と同じとき、その立ち絵が発言者になります（跳ねる・他が暗くなる）。' }),
+      ...d.characters.map((ch, ci) => el('div', { class: 'char-card' },
+        el('div', { class: 'char-head' },
+          field('名前', el('input', { type: 'text', value: ch.name, onchange: (e: Event) => edit((dd) => { dd.characters[ci].name = (e.target as HTMLInputElement).value.trim(); }) })),
+          field('id', el('input', { type: 'text', value: ch.id, onchange: (e: Event) => {
+            const to = (e.target as HTMLInputElement).value.trim();
+            if (!to || /\s/.test(to) || d.characters.some((x, k) => k !== ci && x.id === to)) { this.setStatus('id は空白なしで、他と重ならないように書いてください'); return rerender(); }
+            edit((dd) => { renameRefs(dd, 'character', dd.characters[ci].id, to); dd.characters[ci].id = to; });
+          } })),
+          button('消す', () => edit((dd) => { dd.characters.splice(ci, 1); }), 'small danger')),
+        countRefs(d, 'character', ch.id) ? el('div', { class: 'hint', text: `イベントの処理 ${countRefs(d, 'character', ch.id)} か所で使われています。` }) : null,
+        ...ch.variants.map((v, vi) => el('div', { class: 'char-variant' }, thumb(v.image),
+          el('input', { type: 'text', value: v.id, placeholder: '差分の名前', onchange: (e: Event) => {
+            const to = (e.target as HTMLInputElement).value.trim();
+            if (!to || ch.variants.some((x, k) => k !== vi && x.id === to)) { this.setStatus('差分の名前は空にせず、同じキャラクターの中で重ならないように書いてください'); return rerender(); }
+            edit((dd) => {
+              const c = dd.characters[ci], from = c.variants[vi].id;
+              c.variants[vi].id = to;
+              for (const a of dd.areas) for (const o of a.objects) for (const e of o.events ?? []) for (const cmd of walkCommands(e.commands)) {
+                if ((cmd.type === 'show' || cmd.type === 'change') && cmd.character === c.id && cmd.variant === from) cmd.variant = to;
+              }
+            });
+          } }),
+          imageSel(v.image, (img) => edit((dd) => { dd.characters[ci].variants[vi].image = img; })),
+          button('×', () => edit((dd) => { dd.characters[ci].variants.splice(vi, 1); }), 'small'))),
+        button('＋差分', () => edit((dd) => {
+          const c = dd.characters[ci];
+          let n = c.variants.length + 1, id = c.variants.length ? `差分${n}` : '通常';
+          while (c.variants.some((x) => x.id === id)) id = `差分${++n}`;
+          c.variants.push({ id, image: c.variants[c.variants.length - 1]?.image ?? this.images[0] ?? '' });
+        }), 'small'))),
+      button('＋キャラクターを足す', () => edit((dd) => {
+        const id = this.nextId('chara', dd.characters.map((c) => c.id));
+        dd.characters.push({ id, name: `キャラクター${dd.characters.length + 1}`, variants: [{ id: '通常', image: this.images[0] ?? '' }] });
+      })),
+      el('p', { class: 'hint', text: '立ち絵の画像は、今は unique 画像の中から選びます（立ち絵専用の画像は後で足せるようにします）。' }),
+    ];
+    this.dialog('キャラクター', body, [{ label: '閉じる' }], true);
+  }
+
+  private openFlags() {
+    const d = this.data;
+    const rerender = () => this.openFlags();
+    const edit = (fn: (dd: StoryData) => void) => { this.change((dd) => { fn(dd); }); rerender(); };
+    const body: Kid[] = [
+      el('p', { class: 'hint', text: 'フラグは ON／OFF の印です。イベントの処理「フラグの ON／OFF」で切り替え、イベントの実行の条件・条件分岐・オブジェクトの出現条件で使います。最初はすべて OFF です。' }),
+      ...d.flags.map((f, i) => el('div', { class: 'flag-row' },
+        el('input', { type: 'text', value: f.name, placeholder: '名前', onchange: (e: Event) => edit((dd) => { dd.flags[i].name = (e.target as HTMLInputElement).value.trim() || dd.flags[i].id; }) }),
+        el('input', { type: 'text', value: f.id, class: 'flag-id', title: 'id', onchange: (e: Event) => {
+          const to = (e.target as HTMLInputElement).value.trim();
+          if (!to || /\s/.test(to) || d.flags.some((x, k) => k !== i && x.id === to)) { this.setStatus('id は空白なしで、他と重ならないように書いてください'); return rerender(); }
+          edit((dd) => { renameRefs(dd, 'flag', dd.flags[i].id, to); dd.flags[i].id = to; });
+        } }),
+        el('small', { text: `${countRefs(d, 'flag', f.id)} か所` }),
+        button('×', () => edit((dd) => { dd.flags.splice(i, 1); }), 'small'))),
+      d.flags.length ? el('div', { class: 'hint', text: '左が名前、右が id です。' }) : null,
+      button('＋フラグを足す', () => edit((dd) => {
+        const id = this.nextId('flag', dd.flags.map((f) => f.id));
+        dd.flags.push({ id, name: `フラグ${dd.flags.length + 1}` });
+      })),
+    ];
+    this.dialog('フラグ', body, [{ label: '閉じる' }], true);
   }
 
   private gateInspector(g: StoryGate): Kid[] {
@@ -1082,23 +1212,30 @@ export class StoryEditor {
           if ((e.target as HTMLInputElement).checked) this.testOpts.cleared.add(sd.id);
           else this.testOpts.cleared.delete(sd.id);
         } }), stageTitle(sd)))),
+      el('div', { class: 'ed-label', text: '最初から ON にするフラグ' }),
+      this.data.flags.length ? el('div', { class: 'ed-stage-list' }, ...this.data.flags.map((f) => el('label', { class: 'ed-check' },
+        el('input', { type: 'checkbox', checked: this.testOpts.flags.has(f.id), onchange: (e: Event) => {
+          if ((e.target as HTMLInputElement).checked) this.testOpts.flags.add(f.id);
+          else this.testOpts.flags.delete(f.id);
+        } }), f.name))) : el('p', { class: 'ed-note', text: 'フラグはまだありません。' }),
     ];
     this.dialog('テストプレイ', body, [
       { label: '始める', primary: true, act: () => {
         const field = this.testOpts.from === 'cell' && s?.type === 'cell'
           ? { area: a.id, board: s.board, x: s.x, y: s.y, facing: this.data.start.facing }
           : world.start();
-        const cleared = [...this.testOpts.cleared];
-        if (!world.validPosition(field, unlockedStages(new Set(cleared)))) {
+        const flags = [...this.testOpts.flags].filter((f) => this.data.flags.some((x) => x.id === f));
+        const progress = newProgress(field, [...this.testOpts.cleared], flags);
+        if (!world.validPosition(field, new StoryRuntime(progress))) {
           return this.alert('始められません', 'そのマスはオブジェクトで塞がれています。');
         }
-        this.startTest(world, { field, cleared });
+        this.startTest(world, progress);
       } },
       { label: 'やめる' },
     ]);
   }
 
-  private startTest(world: World, progress: { field: { area: string; board: string; x: number; y: number; facing: 'left' | 'right' }; cleared: StageId[] }) {
+  private startTest(world: World, progress: StoryProgress) {
     const overlay = $('#test-overlay');
     overlay.classList.remove('hidden');
     document.body.classList.add('testing');
@@ -1120,8 +1257,10 @@ export class StoryEditor {
   }
 
   // ---------------- 窓 ----------------
-  private dialog(title: string, body: Kid[] | string, buttons: { label: string; primary?: boolean; danger?: boolean; act?: () => void }[]) {
+  private dialog(title: string, body: Kid[] | string, buttons: { label: string; primary?: boolean; danger?: boolean; act?: () => void }[], wide = false) {
     const d = $('#ed-dialog');
+    d.querySelector('.dialog-box')!.classList.toggle('wide', wide);
+    const keepScroll = !d.classList.contains('hidden') && d.querySelector('.dialog-title')!.textContent === title ? d.querySelector('.dialog-body')!.scrollTop : 0;
     d.querySelector('.dialog-title')!.textContent = title;
     const b = d.querySelector('.dialog-body')!;
     if (typeof body === 'string') b.replaceChildren(el('p', { class: 'dialog-text', text: body }));
@@ -1131,7 +1270,8 @@ export class StoryEditor {
       x.act?.();
     }, x.primary ? 'primary' : x.danger ? 'danger' : undefined)));
     d.classList.remove('hidden');
-    (d.querySelector('.dialog-buttons')!.lastElementChild as HTMLButtonElement | null)?.focus();
+    d.querySelector('.dialog-body')!.scrollTop = keepScroll;
+    if (!keepScroll) (d.querySelector('.dialog-buttons')!.lastElementChild as HTMLButtonElement | null)?.focus();
   }
 
   private confirm(title: string, text: string, ok: string, act: () => void) {
@@ -1149,6 +1289,9 @@ export class StoryEditor {
       p('■ オブジェクト：上の道具で、黒い碁石・白い碁石・画像・透明なオブジェクトを置きます。なぞると続けて置けます。「選ぶ」で押したものは右で設定を変えられ、引きずると動かせます。'),
       p('■ 出入口：区域の外側に面した盤面の端に置きます。右の「つながる先」で、別の区域の出入口かステージを選びます。'),
       p('■ 開始位置：「はじめから」で操作キャラクターが立つマスです。'),
+      p('■ イベント：オブジェクトを選び、右の「イベントを足す」で作ります。起動条件（話しかける・範囲に入る・初めて訪れたとき・条件を満たしたら自動で）と実行の条件を決め、処理（テキスト・立ち絵・オブジェクトの操作・ウェイト・フラグ・条件分岐）を上から並べます。処理の一覧の「◆」を押すと、そこに処理を足せます。見た目の要らない仕掛けには「透明」なオブジェクトを使うと便利です。'),
+      p('■ 出現：オブジェクトは「最初は置かない」にしておき、イベントで置くことができます。出現条件を付けると、条件を満たす間だけあります。'),
+      p('■ キャラクター・フラグ：上の「キャラクター」で立ち絵に使うキャラクターと差分を、「フラグ」で ON／OFF の印を作ります。'),
       p('■ テストプレイ：今のデータでそのまま歩いて確かめられます（セーブはされません）。'),
       p('■ 下書き：編集内容はこのブラウザに自動で保存されます。別のブラウザ・端末には引き継がれないので、必要なら「書き出し」でファイルにしてください（「読み込み」で戻せます）。'),
       p('■ 提出：作ったデータを送ります。チャットで「提出した」と伝えてもらえれば、内容を確かめてゲームに取り込み、エディターに組み込まれた版も新しくします。'),
@@ -1156,4 +1299,5 @@ export class StoryEditor {
     ], [{ label: '閉じる' }]);
   }
 }
+
 

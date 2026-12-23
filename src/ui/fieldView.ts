@@ -1,7 +1,7 @@
 // ストーリーモードのフィールドの描画（盤面・障害物・操作キャラクター・盤面の切り替わりの演出）。
-import type { StageId } from '../story/stages';
-import type { StoryObject } from '../story/data';
+import { easeBy, type ObjectFx } from '../story/eventRunner';
 import { FIELD_N, type FieldArea, type FieldState, type MoveResult, type World, type WorldPos } from '../story/field';
+import type { ObjectView } from '../story/runtime';
 import { drawBoardBase, drawBoardLines } from './boardStyle';
 import { CANVAS_PX, CELL, PAD, BOARD_PX, TEAM_COLOR, drawCharacter } from './draw';
 import { drawObject, drawShadow, roundRect } from './fieldArt';
@@ -24,8 +24,8 @@ const FLIP_T = 0.28;
 const BUMP_T = 0.16;
 /** 盤面の名前を大きく出しておく時間 */
 const BANNER_T = 1.4;
-/** 白い碁石が退いて消えるまでの時間 */
-const CLEAR_T = 0.9;
+/** イベント以外で（条件が変わって）オブジェクトが現れる・消えるときの時間 */
+const FX_T = 0.6;
 /** 別の区域へ移ったときに、暗転から明けるまでの時間 */
 const FADE_T = 0.45;
 
@@ -54,8 +54,10 @@ export class FieldView {
   private moveStart = -1;
   private lastNow = 0;
   private fadeStart = -1;
-  /** 退いている途中の白い碁石（ステージ → 始まった時刻） */
-  private vanishing = new Map<StageId, number>();
+  /** オブジェクトの見た目の動き（id → 動き・始まった時刻） */
+  private objFx = new Map<string, ObjectFx & { start: number }>();
+  /** 前のフレームでオブジェクトがあったか（変わったら現れる・消える動きを付ける） */
+  private lastPresent = new Map<string, boolean>();
   private map: FieldArea;
 
   constructor(private readonly world: World) {
@@ -77,11 +79,13 @@ export class FieldView {
     this.banner = { text: this.world.placeLabel(state.area, state.board), start: now };
     this.lastNow = now;
     this.moveStart = -1;
+    this.objFx.clear();
+    this.lastPresent.clear();
   }
 
-  /** ステージが解放された：出入口を塞いでいた白い碁石を退かせる */
-  onUnlock(stages: StageId[], now: number) {
-    for (const s of stages) this.vanishing.set(s, now);
+  /** イベントがオブジェクトを置いた・動かした・取り除いた */
+  onObjectFx(id: string, fx: ObjectFx, now: number) {
+    this.objFx.set(id, { ...fx, start: now });
   }
 
   /** 1マス進んだ（または進めなかった）ことを演出に反映する */
@@ -122,7 +126,7 @@ export class FieldView {
     return [Math.floor(w.wx / FIELD_N) * STRIDE, Math.floor(w.wy / FIELD_N) * STRIDE];
   }
 
-  render(ctx: CanvasRenderingContext2D, state: FieldState, unlocked: ReadonlySet<StageId>, now: number) {
+  render(ctx: CanvasRenderingContext2D, state: FieldState, view: ObjectView, now: number) {
     const dt = Math.min(0.1, Math.max(0, now - this.lastNow));
     this.lastNow = now;
     // 向き：目標の角度へ一定の速さで回る
@@ -155,14 +159,50 @@ export class FieldView {
     // オブジェクトと操作キャラクターを、画面の上にあるものから順に描く（下のものが手前）
     let cx = ox + valueOf(this.px, now, easeOut), cy = oy + valueOf(this.py, now, easeOut);
     const draws: { y: number; draw: () => void }[] = [];
+    const cellPx = (p: { board: string; x: number; y: number }): [number, number] | null => {
+      const bp = this.map.boardPos(p.board);
+      return bp ? [ox + bp[0] * STRIDE + p.x * CELL, oy + bp[1] * STRIDE + p.y * CELL] : null;
+    };
     for (const o of this.map.objects) {
-      const bp = this.map.boardPos(o.board);
-      if (!bp) continue;
-      const x0 = ox + bp[0] * STRIDE, y0 = oy + bp[1] * STRIDE;
-      if (!visible(x0, y0)) continue;
-      const x = x0 + o.x * CELL, y = y0 + o.y * CELL;
-      const seed = ((bp[1] * FIELD_N + o.y) * 131 + (bp[0] * FIELD_N + o.x) * 17);
-      draws.push({ y: y + CELL / 2, draw: () => this.drawObjectAt(ctx, o, x, y, seed, unlocked, now) });
+      const present = view.present(o);
+      const was = this.lastPresent.get(o.id);
+      this.lastPresent.set(o.id, present);
+      let fx = this.objFx.get(o.id);
+      if (was !== undefined && was !== present && (!fx || fx.type === 'move')) {
+        // イベントの処理によらず（条件が変わって）現れた・消えた
+        const nf: ObjectFx & { start: number } = { type: present ? 'appear' : 'vanish', dur: FX_T, start: now };
+        this.objFx.set(o.id, nf);
+        fx = nf;
+      }
+      const t = fx ? (fx.dur > 0 ? clamp01((now - fx.start) / fx.dur) : 1) : 1;
+      if (fx && t >= 1) this.objFx.delete(o.id);
+      const active = fx && t < 1 ? fx : null;
+      if (!present && active?.type !== 'vanish') continue;
+      const p = view.pos(o);
+      let at = cellPx(p);
+      if (!at) continue;
+      if (active?.type === 'move') {
+        const from = cellPx(active.from);
+        if (from) {
+          const k = easeBy(active.ease, t);
+          at = [from[0] + (at[0] - from[0]) * k, from[1] + (at[1] - from[1]) * k];
+        }
+      }
+      const [x, y] = at;
+      if (x > CANVAS_PX || y > CANVAS_PX || x + CELL < 0 || y + CELL < 0) continue;
+      // 模様は元の位置で決める（動いても模様は変わらない）
+      const bp0 = this.map.boardPos(o.board) ?? [0, 0];
+      const seed = ((bp0[1] * FIELD_N + o.y) * 131 + (bp0[0] * FIELD_N + o.x) * 17);
+      let alpha = 1, sink = 0;
+      if (active?.type === 'vanish') { alpha = 1 - easeOut(t); sink = CELL * 0.25 * easeOut(t); }
+      else if (active?.type === 'appear') { alpha = easeOut(t); sink = CELL * 0.25 * (1 - easeOut(t)); }
+      draws.push({ y: y + CELL / 2, draw: () => {
+        if (alpha >= 1 && sink === 0) { drawObject(ctx, o, x, y, CELL, seed); return; }
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        drawObject(ctx, o, x, y + sink, CELL, seed);
+        ctx.restore();
+      } });
     }
     const mt = this.moveStart >= 0 ? clamp01((now - this.moveStart) / MOVE_T) : 1;
     const hop = mt < 1 ? Math.sin(Math.PI * mt) * CELL * 0.08 : 0;
@@ -227,21 +267,5 @@ export class FieldView {
       }
     }
     ctx.restore();
-  }
-
-  /** オブジェクト1つ。解放されたステージの出入口の白い碁石は、退いている途中なら薄れながら沈み、退いた後は描かない */
-  private drawObjectAt(ctx: CanvasRenderingContext2D, o: StoryObject, x: number, y: number, seed: number, unlocked: ReadonlySet<StageId>, now: number) {
-    const gate = this.world.gateStoneStage(o);
-    if (gate && unlocked.has(gate)) {
-      const st = this.vanishing.get(gate);
-      const t = st === undefined ? 1 : (now - st) / CLEAR_T;
-      if (t >= 1) return;
-      ctx.save();
-      ctx.globalAlpha = 1 - easeOut(t);
-      drawObject(ctx, o, x, y + CELL * 0.25 * easeOut(t), CELL, seed);
-      ctx.restore();
-      return;
-    }
-    drawObject(ctx, o, x, y, CELL, seed);
   }
 }

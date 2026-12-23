@@ -1,12 +1,21 @@
-// ストーリーデータ：ストーリーモードの中身（区域・盤面の並び・オブジェクト・出入口・開始位置）。
+// ストーリーデータ：ストーリーモードの中身（区域・盤面の並び・オブジェクト・イベント・出入口・開始位置・キャラクター・フラグ）。
 // ゲームはこのデータを読んで動き、ストーリーエディター（editor.html）はこのデータを作る。
 // リポジトリの src/story/data/story.json が、ゲームに組み込まれる版。
 //
 // 形式を変えるときは STORY_FORMAT を上げ、古い形式の読み替えを parseStory() に足す。
 import type { StageId } from './stages';
 import { isStageId } from './stages';
+import {
+  EventFormatError, parseCharacters, parseConds, parseEvent, parseFlags, walkCommands,
+  type Character, type Cond, type FlagDef, type StoryEvent,
+} from './eventTypes';
 
-export const STORY_FORMAT = 1;
+/**
+ * 形式の版
+ *   1：マップ（区域・盤面の並び・オブジェクト・出入口・開始位置）
+ *   2：イベント・出現条件・キャラクター・フラグを足した（版1はそれらが空のものとして読む）
+ */
+export const STORY_FORMAT = 2;
 /** 盤面の一辺のマス数 */
 export const BOARD_N = 9;
 
@@ -35,6 +44,11 @@ export interface StoryObject {
   facing?: Facing;
   /** ぶつかるか（既定は none 以外 true、none は false） */
   solid?: boolean;
+  /** 最初は置かない（イベントの「オブジェクトを置く」で出す） */
+  hidden?: boolean;
+  /** 出現条件（すべて満たすときだけある） */
+  appear?: Cond[];
+  events?: StoryEvent[];
 }
 
 export interface StoryArea {
@@ -75,6 +89,8 @@ export interface StoryData {
   start: StoryStart;
   areas: StoryArea[];
   gates: StoryGate[];
+  characters: Character[];
+  flags: FlagDef[];
 }
 
 export function isSolid(o: StoryObject): boolean {
@@ -115,10 +131,20 @@ export function parseStory(input: unknown): StoryData {
   const fail = (msg: string): never => { throw new StoryFormatError(msg); };
   if (!isObj(raw)) fail('ストーリーデータではありません');
   const r = raw as Record<string, unknown>;
-  if (r.format !== STORY_FORMAT) fail(`形式の版が違います（${String(r.format)}。読めるのは ${STORY_FORMAT}）`);
+  if (r.format !== 1 && r.format !== STORY_FORMAT) fail(`形式の版が違います（${String(r.format)}。読めるのは ${STORY_FORMAT} まで）`);
+  try {
+    return parseBody(r, fail);
+  } catch (e) {
+    if (e instanceof EventFormatError) throw new StoryFormatError(e.message);
+    throw e;
+  }
+}
+
+function parseBody(r: Record<string, unknown>, fail: (msg: string) => never): StoryData {
   if (!Array.isArray(r.areas) || r.areas.length === 0) fail('区域がありません');
   const areas: StoryArea[] = [];
   const objectIds = new Set<string>();
+  const eventIds = new Set<string>();
   for (const a of r.areas as unknown[]) {
     if (!isObj(a) || typeof a.id !== 'string' || !a.id || typeof a.name !== 'string') fail('区域の id・name が正しくありません');
     const ar = a as Record<string, unknown>;
@@ -147,6 +173,19 @@ export function parseStory(input: unknown): StoryData {
         if (o.facing === 'left') out.facing = 'left';
       }
       if (typeof o.solid === 'boolean') out.solid = o.solid;
+      if (o.hidden === true) out.hidden = true;
+      const where = `オブジェクト「${o.id}」`;
+      const appear = parseConds(o.appear, where);
+      if (appear.length) out.appear = appear;
+      if (o.events !== undefined) {
+        if (!Array.isArray(o.events)) fail(`${where}のイベントが正しくありません`);
+        const evs = (o.events as unknown[]).map((e) => parseEvent(e, where));
+        for (const e of evs) {
+          if (eventIds.has(e.id)) fail(`イベントの id「${e.id}」が重なっています`);
+          eventIds.add(e.id);
+        }
+        if (evs.length) out.events = evs;
+      }
       return out;
     });
     areas.push({ id: ar.id as string, name: ar.name as string, layout, objects });
@@ -185,6 +224,8 @@ export function parseStory(input: unknown): StoryData {
     start: { area: st.area as string, board: st.board as string, x: st.x as number, y: st.y as number, facing: st.facing === 'left' ? 'left' : 'right' },
     areas,
     gates,
+    characters: parseCharacters(r.characters),
+    flags: parseFlags(r.flags),
   };
 }
 
@@ -200,16 +241,36 @@ export function serializeStory(d: StoryData): string {
     lines.push(`      "name": ${j(a.name)},`);
     lines.push(`      "layout": ${j(a.layout)},`);
     lines.push('      "objects": [');
-    a.objects.forEach((o, k) => lines.push(`        ${j(o)}${k < a.objects.length - 1 ? ',' : ''}`));
+    a.objects.forEach((o, k) => lines.push(`        ${objectJson(o)}${k < a.objects.length - 1 ? ',' : ''}`));
     lines.push('      ]');
     lines.push(`    }${i < d.areas.length - 1 ? ',' : ''}`);
   });
   lines.push('  ],');
   lines.push('  "gates": [');
   d.gates.forEach((g, k) => lines.push(`    ${j(g)}${k < d.gates.length - 1 ? ',' : ''}`));
+  lines.push('  ],');
+  lines.push('  "characters": [');
+  d.characters.forEach((c, k) => lines.push(`    ${j(c)}${k < d.characters.length - 1 ? ',' : ''}`));
+  lines.push('  ],');
+  lines.push('  "flags": [');
+  d.flags.forEach((f, k) => lines.push(`    ${j(f)}${k < d.flags.length - 1 ? ',' : ''}`));
   lines.push('  ]');
   lines.push('}');
   return lines.join('\n') + '\n';
+}
+
+/** オブジェクト1つ。イベントを持つものは、イベント1つ・処理1つずつを1行にする */
+function objectJson(o: StoryObject): string {
+  const j = (v: unknown) => JSON.stringify(v);
+  if (!o.events) return j(o);
+  const { events, ...rest } = o;
+  const head = j(rest).slice(0, -1);
+  const ev = events.map((e) => {
+    const { commands, ...eh } = e;
+    const cmds = commands.map((c, i) => `              ${j(c)}${i < commands.length - 1 ? ',' : ''}`);
+    return `          ${j(eh).slice(0, -1)},"commands":[${cmds.length ? `\n${cmds.join('\n')}\n            ` : ''}]}`;
+  });
+  return `${head},"events":[\n${ev.join(',\n')}\n        ]}`;
 }
 
 /** 問題点（エディターで出す。error はゲームで困るもの、info は気づきのため） */
@@ -233,6 +294,10 @@ export function checkStory(d: StoryData): StoryIssue[] {
       out.push({ level: 'warning', text: `${a.name}・盤面${boardGlyph(b)} の (${x}, ${y}) にオブジェクトが ${n} 個重なっています` });
     }
   }
+  checkEvents(d, out);
+  // イベントで取り除く・動かすオブジェクト（出入口を塞いでいても、後で退くもの）
+  const movable = new Set<string>();
+  for (const ar of d.areas) for (const o of ar.objects) for (const e of o.events ?? []) for (const c of walkCommands(e.commands)) if (c.type === 'remove' || c.type === 'move') movable.add(c.target);
   for (const g of d.gates) {
     const label = `出入口「${g.name}」`;
     if (!g.to) out.push({ level: 'info', text: `${label}はどこにもつながっていません（今は進めない出入口）` });
@@ -252,10 +317,62 @@ export function checkStory(d: StoryData): StoryIssue[] {
       }
       const blocked = g.cells.filter((c) => {
         const [x, y] = edgeCell(g.side, c);
-        return a.objects.some((o) => o.board === g.board && o.x === x && o.y === y && isSolid(o) && !(o.kind === 'white' && g.to && 'stage' in g.to));
+        return a.objects.some((o) => o.board === g.board && o.x === x && o.y === y && isSolid(o) && !o.hidden && !o.appear?.length && !movable.has(o.id));
       });
       if (blocked.length) out.push({ level: 'warning', text: `${label}のマスのうち ${blocked.length} マスがオブジェクトで塞がれています` });
     }
   }
   return out;
+}
+
+/** イベントまわりの気になる点 */
+function checkEvents(d: StoryData, out: StoryIssue[]) {
+  const flagIds = new Set(d.flags.map((f) => f.id));
+  const chars = new Map(d.characters.map((c) => [c.id, c]));
+  const condIssues = (conds: Cond[], where: string) => {
+    for (const c of conds) if (c.type === 'flag' && !flagIds.has(c.flag)) out.push({ level: 'error', text: `${where}の条件のフラグが選ばれていない（または無い）` });
+  };
+  for (const a of d.areas) {
+    const ids = new Set(a.objects.map((o) => o.id));
+    const boards = new Set(a.layout.flat().filter((b): b is string => b !== null));
+    for (const o of a.objects) {
+      const ow = `${a.name}のオブジェクト「${o.name ?? o.id}」`;
+      if (o.appear) condIssues(o.appear, ow);
+      for (const e of o.events ?? []) {
+        const w = `${ow}のイベント「${e.name || e.id}」`;
+        condIssues(e.conds, w);
+        if (e.trigger.type === 'enter' && !boards.has(e.trigger.board)) out.push({ level: 'error', text: `${w}の範囲の盤面がありません` });
+        if (e.trigger.type === 'interact' && o.hidden) out.push({ level: 'info', text: `${w}は話しかけて起きますが、オブジェクトが最初は置かれていません` });
+        if (!e.commands.length) out.push({ level: 'info', text: `${w}には処理がありません` });
+        for (const c of walkCommands(e.commands)) {
+          switch (c.type) {
+            case 'show': case 'change': {
+              const ch = chars.get(c.character);
+              if (!ch) out.push({ level: 'error', text: `${w}の立ち絵のキャラクターが選ばれていない（または無い）` });
+              else {
+                const v = c.type === 'show' ? c.variant : c.variant;
+                if (v !== null && v !== '' && !ch.variants.some((x) => x.id === v)) out.push({ level: 'error', text: `${w}の立ち絵の差分「${v}」が「${ch.name}」にありません` });
+                if (c.type === 'show' && !ch.variants.length) out.push({ level: 'error', text: `${w}：キャラクター「${ch.name}」に立ち絵の画像がありません` });
+              }
+              break;
+            }
+            case 'hide':
+              if (c.character && !chars.has(c.character)) out.push({ level: 'error', text: `${w}の退場させる立ち絵のキャラクターがありません` });
+              break;
+            case 'place': case 'move': case 'remove':
+              if (!ids.has(c.target)) out.push({ level: 'error', text: `${w}の「${c.type === 'place' ? '置く' : c.type === 'move' ? '動かす' : '取り除く'}」オブジェクトが選ばれていない（または同じ区域に無い）` });
+              if (c.type !== 'remove' && !boards.has(c.board)) out.push({ level: 'error', text: `${w}の「${c.type === 'place' ? '置く' : '動かす'}」先の盤面がありません` });
+              break;
+            case 'flag':
+              if (!flagIds.has(c.flag)) out.push({ level: 'error', text: `${w}の ON／OFF にするフラグが選ばれていない（または無い）` });
+              break;
+            case 'if':
+              condIssues(c.conds, `${w}の条件分岐`);
+              if (!c.conds.length) out.push({ level: 'info', text: `${w}の条件分岐に条件がありません（いつも「満たすとき」へ進む）` });
+              break;
+          }
+        }
+      }
+    }
+  }
 }

@@ -8,10 +8,9 @@
 // 区域の中では、盤面の端からさらに外へ進むと、その先に盤面があればその盤面の反対側の端の対応するマスへ出る
 // （区域を1つの大きな空間として扱うので、斜めに進んで角から隣の盤面へ出ることもできる）。
 // 区域の外側の辺には出入口を置ける。出入口は別の区域の出入口か、ステージにつながる。
-//
-// 当面の決まり：ステージにつながる出入口のマスにある白い碁石は、そのステージが解放されていれば退いている
-// （イベントの仕組みができたら、イベントで退かせる形に置き換える予定）。
+// オブジェクトが今あるか・どこにあるかは進行の状態（src/story/runtime.ts）で決まる。
 import { BOARD_N, boardGlyph, edgeCell, isSolid, type Facing, type Side, type StoryArea, type StoryData, type StoryGate, type StoryObject } from './data';
+import type { ObjectView } from './runtime';
 import type { StageId } from './stages';
 
 export type { Facing } from './data';
@@ -32,7 +31,6 @@ export class FieldArea {
   readonly rows: number;
   readonly objects: readonly StoryObject[];
   private readonly layoutRows: (string | null)[][];
-  private readonly at = new Map<string, StoryObject[]>();
   private readonly pos = new Map<string, [number, number]>();
 
   constructor(a: StoryArea) {
@@ -43,12 +41,6 @@ export class FieldArea {
     this.cols = Math.max(1, ...a.layout.map((r) => r.length));
     a.layout.forEach((row, by) => row.forEach((b, bx) => { if (b !== null) this.pos.set(b, [bx, by]); }));
     this.objects = a.objects;
-    for (const o of a.objects) {
-      const k = `${o.board},${o.x},${o.y}`;
-      const list = this.at.get(k);
-      if (list) list.push(o);
-      else this.at.set(k, [o]);
-    }
   }
 
   /** 並びの (bx, by) にある盤面の名前 */
@@ -71,9 +63,13 @@ export class FieldArea {
     const p = this.pos.get(board);
     return p ? { wx: p[0] * FIELD_N + x, wy: p[1] * FIELD_N + y } : null;
   }
-  /** そのマスのオブジェクト */
-  objectsAt(board: string, x: number, y: number): readonly StoryObject[] {
-    return this.at.get(`${board},${x},${y}`) ?? [];
+  /** そのマスに今あるオブジェクト */
+  objectsAt(board: string, x: number, y: number, v: ObjectView): StoryObject[] {
+    return this.objects.filter((o) => {
+      if (!v.present(o)) return false;
+      const p = v.pos(o);
+      return p.board === board && p.x === x && p.y === y;
+    });
   }
 }
 
@@ -102,19 +98,12 @@ export interface MoveResult {
 /** ストーリーデータの上でプレイヤーを歩かせる */
 export class World {
   private readonly areaMap = new Map<string, FieldArea>();
-  /** ステージの出入口を塞ぐ白い碁石 → そのステージ */
-  private readonly gateStones = new Map<StoryObject, StageId>();
+  private readonly objectArea = new Map<string, string>();
 
   constructor(readonly data: StoryData) {
-    for (const a of data.areas) this.areaMap.set(a.id, new FieldArea(a));
-    for (const g of data.gates) {
-      if (!g.to || !('stage' in g.to)) continue;
-      const area = this.areaMap.get(g.area);
-      if (!area) continue;
-      for (const c of g.cells) {
-        const [x, y] = edgeCell(g.side, c);
-        for (const o of area.objectsAt(g.board, x, y)) if (o.kind === 'white') this.gateStones.set(o, g.to.stage);
-      }
+    for (const a of data.areas) {
+      this.areaMap.set(a.id, new FieldArea(a));
+      for (const o of a.objects) this.objectArea.set(o.id, a.id);
     }
   }
 
@@ -126,36 +115,41 @@ export class World {
     return a;
   }
 
+  /** オブジェクトを id で探す（区域も返す） */
+  object(id: string): { area: FieldArea; obj: StoryObject } | null {
+    const aid = this.objectArea.get(id);
+    if (!aid) return null;
+    const area = this.area(aid);
+    const obj = area.objects.find((o) => o.id === id);
+    return obj ? { area, obj } : null;
+  }
+
   /** 「はじめから」の開始位置 */
   start(): FieldState {
     return { ...this.data.start };
   }
 
-  /** その白い碁石が塞いでいるステージ（出入口の白い碁石でなければ null） */
-  gateStoneStage(o: StoryObject): StageId | null {
-    return this.gateStones.get(o) ?? null;
-  }
-
-  /** そのオブジェクトが今あるか（ステージの解放で退いた白い碁石は無い） */
-  present(o: StoryObject, unlocked: ReadonlySet<StageId>): boolean {
-    const st = this.gateStones.get(o);
-    return !st || !unlocked.has(st);
-  }
-
   /** そのマスへ進めるか（盤面の外・ぶつかるオブジェクトのあるマスは進めない） */
-  walkable(area: string, p: WorldPos, unlocked: ReadonlySet<StageId>): boolean {
+  walkable(area: string, p: WorldPos, v: ObjectView): boolean {
     const a = this.area(area);
     const l = a.locate(p);
     if (!l) return false;
-    return !a.objectsAt(l.board, l.x, l.y).some((o) => isSolid(o) && this.present(o, unlocked));
+    return !a.objectsAt(l.board, l.x, l.y, v).some(isSolid);
   }
 
   /** 位置が盤面の上で、進めるマスか（セーブデータの確認用） */
-  validPosition(f: FieldState, unlocked: ReadonlySet<StageId>): boolean {
+  validPosition(f: FieldState, v: ObjectView): boolean {
     if (!this.hasArea(f.area)) return false;
     if (f.x < 0 || f.y < 0 || f.x >= FIELD_N || f.y >= FIELD_N) return false;
     const w = this.area(f.area).toWorld(f.board, f.x, f.y);
-    return !!w && this.walkable(f.area, w, unlocked);
+    return !!w && this.walkable(f.area, w, v);
+  }
+
+  /** 進もうとした先のマス（同じ区域の盤面の上。無ければ null） */
+  ahead(state: FieldState, dx: number, dy: number): BoardPos | null {
+    const area = this.area(state.area);
+    const from = area.toWorld(state.board, state.x, state.y);
+    return from ? area.locate({ wx: from.wx + dx, wy: from.wy + dy }) : null;
   }
 
   /** 区域・盤面・辺・辺に沿った位置にある出入口 */
@@ -170,7 +164,7 @@ export class World {
    * 区域の端の出入口から外へ出ると、つながっている出入口のマスへ移る。
    * 出入口のマスの数が違うときは並び順で対応させる（余りは最後のマスへ）。
    */
-  step(state: FieldState, dx: number, dy: number, unlocked: ReadonlySet<StageId> = new Set()): MoveResult {
+  step(state: FieldState, dx: number, dy: number, v: ObjectView, unlocked: ReadonlySet<StageId>): MoveResult {
     if (dx > 0) state.facing = 'right';
     else if (dx < 0) state.facing = 'left';
     const area = this.area(state.area);
@@ -179,7 +173,7 @@ export class World {
     const stay: MoveResult = { moved: false, changedBoard: false, changedArea: false, from, to: from };
     const l = area.locate(to);
     if (l) {
-      if (!this.walkable(state.area, to, unlocked)) return stay;
+      if (!this.walkable(state.area, to, v)) return stay;
       const changedBoard = l.board !== state.board;
       state.board = l.board;
       state.x = l.x;
@@ -201,7 +195,7 @@ export class World {
     const i = g.cells.indexOf(along);
     const [x, y] = edgeCell(dst.side, dst.cells[Math.min(i, dst.cells.length - 1)]);
     const w = this.area(dst.area).toWorld(dst.board, x, y);
-    if (!w || !this.walkable(dst.area, w, unlocked)) return stay;
+    if (!w || !this.walkable(dst.area, w, v)) return stay;
     state.area = dst.area;
     state.board = dst.board;
     state.x = x;

@@ -11,6 +11,7 @@ import { CodexView, kindCard } from './ui/codexView';
 import { CANVAS_PX, CELL, PAD, drawCrown, drawPiece, setupCanvas } from './ui/draw';
 import { Editor, type Tool } from './ui/editor';
 import { RosterView } from './ui/roster';
+import { newProgress } from './story/runtime';
 import { StoryScreen } from './ui/storyScreen';
 import { World } from './story/field';
 import { builtinStory } from './story/builtin';
@@ -579,7 +580,7 @@ $<HTMLElement>('#title-screen').addEventListener('click', (e) => {
     case 'spectate': return setScene('spectate');
     case 'new':
       // セーブデータがあっても警告はしない（上書きの確認はセーブするときに行う）
-      story.start({ field: storyWorld.start(), cleared: [] }, false);
+      story.start(newProgress(storyWorld.start()), false);
       return setScene('story');
     case 'continue': {
       const r = loadStory(storyWorld);
