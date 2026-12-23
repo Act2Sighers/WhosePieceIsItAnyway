@@ -1,5 +1,7 @@
 // ストーリーモードの画面（フィールド・移動ボタン・セーブ・確認の窓）。
-import { AREAS, FIELD_START, placeLabel, step } from '../story/field';
+// ゲームのストーリーモードと、ストーリーエディターのテストプレイで使う（画面の部品はここで組み立てる）。
+import { boardGlyph } from '../story/data';
+import type { World } from '../story/field';
 import { cloneProgress, hasStorySave, sameProgress, writeStory, type StoryProgress } from '../story/save';
 import { stageById, stageTitle, unlockedStages, type StageId } from '../story/stages';
 import { CANVAS_PX, setupCanvas } from './draw';
@@ -21,8 +23,42 @@ interface DialogButton { label: string; primary?: boolean; act?: () => void }
 
 const nowSec = () => performance.now() / 1000;
 
+export interface StoryScreenOptions {
+  /** テストプレイ（ストーリーエディターから）：セーブの代わりに「テストプレイを終える」を出す */
+  testPlay?: { onExit: () => void };
+}
+
+/** 画面の部品（root の中身を作り直す） */
+function buildDom(root: HTMLElement, testPlay: boolean) {
+  root.innerHTML = `
+    <div class="field-wrap"><canvas class="field-canvas"></canvas></div>
+    <div class="story-side">
+      <div class="panel">
+        <h3>現在地</h3>
+        <div class="field-area"></div>
+        <div class="field-map"></div>
+        <div class="field-where"></div>
+      </div>
+      <div class="panel">
+        <h3>移動</h3>
+        <div class="dpad"></div>
+        <p class="hint">押し続けると、少し待ってから連続で進みます。</p>
+      </div>
+      <div class="panel story-actions">
+        <button class="story-save" type="button">${testPlay ? 'テストプレイを終える' : 'セーブ'}</button>
+        <span class="story-msg" role="status"></span>
+      </div>
+    </div>
+    <div class="dialog-overlay story-dialog hidden" role="dialog" aria-modal="true">
+      <div class="dialog-box">
+        <p class="dialog-text"></p>
+        <div class="dialog-buttons"></div>
+      </div>
+    </div>`;
+}
+
 export class StoryScreen {
-  private progress: StoryProgress = { field: { ...FIELD_START }, cleared: [] };
+  private progress: StoryProgress;
   /** 解放されているステージ（クリアしたステージから決まる） */
   private unlocked: Set<StageId> = unlockedStages(new Set());
   /** 最後にセーブした（または読み込んだ）ときの進行。まだセーブしていなければ null */
@@ -35,16 +71,21 @@ export class StoryScreen {
   /** 小さな地図を作った区域 */
   private mapArea = '';
 
-  constructor(private readonly root: HTMLElement) {
-    this.view = new FieldView();
-    this.ctx = setupCanvas(this.q<HTMLCanvasElement>('#field'), CANVAS_PX, CANVAS_PX);
+  constructor(private readonly root: HTMLElement, private readonly world: World, opts: StoryScreenOptions = {}) {
+    buildDom(root, !!opts.testPlay);
+    this.progress = { field: world.start(), cleared: [] };
+    this.view = new FieldView(world);
+    this.ctx = setupCanvas(this.q<HTMLCanvasElement>('.field-canvas'), CANVAS_PX, CANVAS_PX);
     this.buildPad();
-    this.q<HTMLButtonElement>('#story-save').addEventListener('click', () => this.requestSave());
+    this.q<HTMLButtonElement>('.story-save').addEventListener('click', () => {
+      if (opts.testPlay) opts.testPlay.onExit();
+      else this.requestSave();
+    });
     // 窓の外へ出た・別のタブへ移ったときは、押しっぱなしを止める
     window.addEventListener('blur', () => { this.hold = null; });
     document.addEventListener('visibilitychange', () => { this.hold = null; });
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !this.dialogEl().classList.contains('hidden')) this.closeDialog();
+      if (e.key === 'Escape' && this.root.isConnected && !this.dialogEl().classList.contains('hidden')) this.closeDialog();
     });
   }
 
@@ -99,14 +140,14 @@ export class StoryScreen {
   }
 
   private setMessage(text: string) {
-    const el = this.q<HTMLElement>('#story-msg');
+    const el = this.q<HTMLElement>('.story-msg');
     el.textContent = text;
     clearTimeout(this.msgTimer);
     if (text) this.msgTimer = window.setTimeout(() => { el.textContent = ''; }, 4000);
   }
 
   // ---------------- 確認の窓 ----------------
-  private dialogEl() { return this.q<HTMLElement>('#story-dialog'); }
+  private dialogEl() { return this.q<HTMLElement>('.story-dialog'); }
 
   private openDialog(text: string, buttons: DialogButton[]) {
     const d = this.dialogEl();
@@ -134,7 +175,7 @@ export class StoryScreen {
 
   // ---------------- 移動 ----------------
   private buildPad() {
-    const pad = this.q<HTMLElement>('#dpad');
+    const pad = this.q<HTMLElement>('.dpad');
     for (const d of DIRS) {
       if (!d) {
         const c = document.createElement('span');
@@ -176,7 +217,7 @@ export class StoryScreen {
 
   private move(dx: number, dy: number) {
     if (!this.dialogEl().classList.contains('hidden')) return;
-    const r = step(this.progress.field, dx, dy, this.unlocked);
+    const r = this.world.step(this.progress.field, dx, dy, this.unlocked);
     this.view.onStep(r, this.progress.field, dx, dy, nowSec());
     if (r.changedBoard) this.updateMap();
     if (r.stage) this.enterStage(r.stage);
@@ -211,11 +252,10 @@ export class StoryScreen {
 
   // ---------------- 現在地の小さな地図 ----------------
   private buildMap() {
-    const area = AREAS[this.progress.field.area];
-    const map = area.map;
-    this.mapArea = area.id;
-    this.q<HTMLElement>('#field-area').textContent = area.name;
-    const el = this.q<HTMLElement>('#field-map');
+    const map = this.world.area(this.progress.field.area);
+    this.mapArea = map.id;
+    this.q<HTMLElement>('.field-area').textContent = map.name;
+    const el = this.q<HTMLElement>('.field-map');
     el.replaceChildren();
     el.style.gridTemplateColumns = `repeat(${map.cols}, 1fr)`;
     el.style.width = `${map.cols * 44}px`;
@@ -223,10 +263,10 @@ export class StoryScreen {
       for (let bx = 0; bx < map.cols; bx++) {
         const b = map.board(bx, by);
         const c = document.createElement('span');
-        c.className = b ? 'field-map-cell' : 'field-map-cell empty';
-        if (b) {
-          c.dataset.board = b.id;
-          c.textContent = String.fromCharCode(b.id.charCodeAt(0) + 0xfee0);
+        c.className = b !== null ? 'field-map-cell' : 'field-map-cell empty';
+        if (b !== null) {
+          c.dataset.board = b;
+          c.textContent = boardGlyph(b);
         }
         el.append(c);
       }
@@ -236,8 +276,8 @@ export class StoryScreen {
   private updateMap() {
     if (this.mapArea !== this.progress.field.area) this.buildMap();
     const id = this.progress.field.board;
-    this.q<HTMLElement>('#field-map').querySelectorAll<HTMLElement>('.field-map-cell').forEach((c) => c.classList.toggle('current', c.dataset.board === id));
-    this.q<HTMLElement>('#field-where').textContent = `${placeLabel(this.progress.field.area, id)}にいます`;
+    this.q<HTMLElement>('.field-map').querySelectorAll<HTMLElement>('.field-map-cell').forEach((c) => c.classList.toggle('current', c.dataset.board === id));
+    this.q<HTMLElement>('.field-where').textContent = `${this.world.placeLabel(this.progress.field.area, id)}にいます`;
   }
 
   /** 毎フレーム呼ぶ */

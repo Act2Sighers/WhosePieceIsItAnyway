@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Whose Piece Is It, Anyway? ストーリーエディター</title>
+    <link rel="stylesheet" href="/src/style.css" />
+    <link rel="stylesheet" href="/src/editor/editor.css" />
+  </head>
+  <body class="story-editor">
+    <header class="ed-top">
+      <h1>ストーリーエディター <span class="ed-sub">Whose Piece Is It, Anyway?（段階1：マップ）</span></h1>
+      <div class="ed-commands">
+        <button type="button" data-cmd="undo" title="元に戻す（Ctrl+Z）">元に戻す</button>
+        <button type="button" data-cmd="redo" title="やり直す（Ctrl+Shift+Z）">やり直す</button>
+        <span class="ed-sep"></span>
+        <button type="button" data-cmd="test" class="primary">テストプレイ</button>
+        <button type="button" data-cmd="submit" class="ed-submit">提出</button>
+        <span class="ed-sep"></span>
+        <button type="button" data-cmd="export">書き出し</button>
+        <button type="button" data-cmd="import">読み込み</button>
+        <button type="button" data-cmd="revert">組み込みの版に戻す</button>
+        <button type="button" data-cmd="help">使い方</button>
+        <input id="import-file" type="file" accept=".json,application/json" hidden />
+      </div>
+    </header>
+    <div id="ed-banner" class="ed-banner hidden"></div>
+    <main class="ed-main">
+      <aside class="ed-left">
+        <section class="panel">
+          <h3>区域</h3>
+          <div id="area-list" class="area-list"></div>
+          <div id="area-props" class="ed-props"></div>
+          <button type="button" data-cmd="area-add">区域を足す</button>
+        </section>
+        <section class="panel">
+          <h3>盤面の並び</h3>
+          <div id="layout-grid" class="layout-grid"></div>
+          <p class="hint">盤面を押すと選べます。＋で盤面を足します。</p>
+        </section>
+      </aside>
+      <section class="ed-center">
+        <div class="panel ed-toolbar">
+          <div id="tools" class="ed-tools"></div>
+          <label class="ed-zoom">図の大きさ
+            <select id="zoom">
+              <option value="28">小</option>
+              <option value="40" selected>中</option>
+              <option value="52">大</option>
+              <option value="64">特大</option>
+            </select>
+          </label>
+        </div>
+        <p id="tool-hint" class="hint ed-tool-hint"></p>
+        <div id="image-picker" class="image-picker hidden"></div>
+        <div id="canvas-wrap" class="ed-canvas-wrap"><canvas id="area-canvas"></canvas></div>
+        <div id="status" class="ed-status"></div>
+      </section>
+      <aside class="ed-right">
+        <section class="panel">
+          <h3 id="insp-title">選んでいるもの</h3>
+          <div id="inspector" class="ed-props"></div>
+        </section>
+        <section class="panel">
+          <h3>確認</h3>
+          <ul id="issues" class="issues"></ul>
+        </section>
+        <section class="panel">
+          <h3>提出・保存</h3>
+          <div id="save-status" class="save-status"></div>
+        </section>
+      </aside>
+    </main>
+
+    <div id="test-overlay" class="test-overlay hidden">
+      <div class="test-bar">テストプレイ中（セーブはされません。ステージの「クリアしたことにする」はこの回だけ有効です）</div>
+      <section id="test-screen" class="story-screen"></section>
+    </div>
+
+    <div id="ed-dialog" class="dialog-overlay hidden" role="dialog" aria-modal="true">
+      <div class="dialog-box">
+        <h3 class="dialog-title"></h3>
+        <div class="dialog-body"></div>
+        <div class="dialog-buttons"></div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/editor/main.ts"></script>
+  </body>
+</html>

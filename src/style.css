@@ -53,7 +53,7 @@ body.mode-battle .editor-only { display: none !important; }
 body:not(.scene-title) .title-screen { display: none !important; }
 body:not(.scene-spectate) .layout,
 body:not(.scene-spectate) .spectate-only { display: none !important; }
-body:not(.scene-story) .story-screen { display: none !important; }
+body:not(.scene-story) #story-screen { display: none !important; }
 body.scene-title .topbar { display: none; }
 
 /* ---------------- ヘッダー ---------------- */
@@ -371,7 +371,7 @@ table.stats td { padding: 1px 0; }
   padding: var(--gap) 16px 24px;
 }
 .field-wrap { min-width: 0; }
-canvas#field { width: 100%; height: auto; display: block; border-radius: 6px; touch-action: manipulation; }
+canvas.field-canvas { width: 100%; height: auto; display: block; border-radius: 6px; touch-action: manipulation; }
 .story-side { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
 .field-area { text-align: center; font-weight: bold; font-size: 15px; margin-bottom: 8px; color: var(--accent); }
 .field-map { display: grid; gap: 4px; width: 132px; margin: 0 auto 8px; }

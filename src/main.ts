@@ -12,7 +12,8 @@ import { CANVAS_PX, CELL, PAD, drawCrown, drawPiece, setupCanvas } from './ui/dr
 import { Editor, type Tool } from './ui/editor';
 import { RosterView } from './ui/roster';
 import { StoryScreen } from './ui/storyScreen';
-import { FIELD_START } from './story/field';
+import { World } from './story/field';
+import { builtinStory } from './story/builtin';
 import { loadStory, purgeOldStorySave } from './story/save';
 import { TITLE_URL, loadSprites, pieceStyle, setPieceStyle, setTiltPieces, tiltPieces } from './ui/sprites';
 
@@ -546,7 +547,8 @@ type Scene = 'title' | 'spectate' | 'story';
 let scene: Scene = 'title';
 // 今の版で読めない古いストーリーのセーブデータ（区域の無い仮のマップのもの）は片付ける
 purgeOldStorySave();
-const story = new StoryScreen($<HTMLElement>('#story-screen'));
+const storyWorld = new World(builtinStory());
+const story = new StoryScreen($<HTMLElement>('#story-screen'), storyWorld);
 const SUBTITLE: Record<Exclude<Scene, 'title'>, string> = {
   spectate: '観戦モード：将棋 vs チェス リアルタイム観戦シミュレータ（試作版）',
   story: 'ストーリーモード（試作版）',
@@ -577,10 +579,10 @@ $<HTMLElement>('#title-screen').addEventListener('click', (e) => {
     case 'spectate': return setScene('spectate');
     case 'new':
       // セーブデータがあっても警告はしない（上書きの確認はセーブするときに行う）
-      story.start({ field: { ...FIELD_START }, cleared: [] }, false);
+      story.start({ field: storyWorld.start(), cleared: [] }, false);
       return setScene('story');
     case 'continue': {
-      const r = loadStory();
+      const r = loadStory(storyWorld);
       if (r.ok) {
         story.start(r.progress, true);
         return setScene('story');

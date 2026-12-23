@@ -1,6 +1,6 @@
 // ストーリーモードのセーブデータ（ブラウザの localStorage に1つだけ持つ）。
 // 観戦モードの編成の保存（wpiia.setups.v1）とは別のキー。
-import { FIELD_N, cellAt, isAreaId, AREAS, type FieldState } from './field';
+import type { FieldState, World } from './field';
 import { isStageId, unlockedStages, type StageId } from './stages';
 
 const SAVE_KEY = 'wpiia.story.save';
@@ -63,7 +63,8 @@ export type LoadResult =
   | { ok: true; progress: StoryProgress; savedAt: string }
   | { ok: false; reason: 'none' | 'broken' | 'unavailable' };
 
-export function loadStory(): LoadResult {
+/** 読む。world は今のストーリーデータ（位置がその上で正しいかを確かめる） */
+export function loadStory(world: World): LoadResult {
   let raw: string | null;
   try { raw = localStorage.getItem(SAVE_KEY); } catch { return { ok: false, reason: 'unavailable' }; }
   if (raw === null) return { ok: false, reason: 'none' };
@@ -72,7 +73,7 @@ export function loadStory(): LoadResult {
     if (typeof s.v !== 'number' || s.v < OLDEST_READABLE || s.v > SAVE_VERSION) return { ok: false, reason: 'broken' };
     const cleared = s.v >= 3 ? s.cleared : [];
     if (!Array.isArray(cleared) || !cleared.every(isStageId)) return { ok: false, reason: 'broken' };
-    if (!validField(s.field, new Set(cleared))) return { ok: false, reason: 'broken' };
+    if (!validField(world, s.field, new Set(cleared))) return { ok: false, reason: 'broken' };
     return { ok: true, progress: { field: { ...s.field }, cleared: [...new Set(cleared)] }, savedAt: s.savedAt };
   } catch {
     return { ok: false, reason: 'broken' };
@@ -90,16 +91,13 @@ export function writeStory(p: StoryProgress): boolean {
   }
 }
 
-function validField(f: unknown, cleared: ReadonlySet<StageId>): f is FieldState {
+function validField(world: World, f: unknown, cleared: ReadonlySet<StageId>): f is FieldState {
   if (!f || typeof f !== 'object') return false;
   const o = f as Record<string, unknown>;
-  if (!isAreaId(o.area) || typeof o.board !== 'string' || !Number.isInteger(o.x) || !Number.isInteger(o.y)) return false;
+  if (typeof o.area !== 'string' || typeof o.board !== 'string' || !Number.isInteger(o.x) || !Number.isInteger(o.y)) return false;
   if (o.facing !== 'left' && o.facing !== 'right') return false;
-  const x = o.x as number, y = o.y as number;
-  if (x < 0 || y < 0 || x >= FIELD_N || y >= FIELD_N) return false;
   // マップが変わって、保存した位置が無くなった・障害物になったときも読めないものとして扱う
-  const w = AREAS[o.area].map.toWorld(o.board, x, y);
-  return !!w && cellAt(o.area, w, unlockedStages(cleared)) === 0;
+  return world.validPosition(o as unknown as FieldState, unlockedStages(cleared));
 }
 
 /** 進行が同じか（セーブ後に動いていないかの判定用） */

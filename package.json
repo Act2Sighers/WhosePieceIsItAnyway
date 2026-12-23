@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "sim": "tsx scripts/batch.ts",
-    "artifact": "npm run build && node scripts/inline.mjs"
+    "artifact": "npm run build && node scripts/inline.mjs && npm run build:editor && node scripts/inline.mjs editor",
+    "build:editor": "tsc --noEmit && WPIIA_PAGE=editor vite build"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

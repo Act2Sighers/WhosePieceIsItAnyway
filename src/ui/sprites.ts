@@ -340,3 +340,8 @@ export function tinted(sp: Sprite, color: string): HTMLCanvasElement {
 
 /** 対応表（調査・確認用） */
 export const SPRITE_FILES = { TYPICAL, UNIQUE, UNIQUE_EXTRA };
+
+/** unique 画像の名前の一覧（ファイル名から拡張子を除いたもの。番号付きの別パターンもそれぞれ1つ） */
+export function uniqueNames(): string[] {
+  return [...byKey.keys()].filter((k) => k.startsWith('unique/')).map((k) => k.slice(7)).sort();
+}

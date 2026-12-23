@@ -1,10 +1,13 @@
-// dist/ のビルド結果を、JS・CSS を埋め込んだ1枚の HTML（artifact/index.html）にまとめる。
-// Artifact として公開するときに使う。  npm run artifact
+// ビルド結果の JS・CSS を埋め込んだ1枚の HTML にまとめる。Artifact として公開するときに使う。  npm run artifact
+//   node scripts/inline.mjs          dist/index.html        → artifact/index.html（ゲーム）
+//   node scripts/inline.mjs editor   dist-editor/editor.html → artifact/editor.html（ストーリーエディター）
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-const dist = 'dist';
-let html = readFileSync(join(dist, 'index.html'), 'utf8');
+const editor = process.argv[2] === 'editor';
+const dist = editor ? 'dist-editor' : 'dist';
+const page = editor ? 'editor.html' : 'index.html';
+let html = readFileSync(join(dist, page), 'utf8');
 
 html = html.replace(/<link rel="stylesheet"[^>]*href="\.?\/?([^"]+\.css)"[^>]*>/g, (_, href) =>
   `<style>\n${readFileSync(join(dist, href), 'utf8')}\n</style>`);
@@ -16,5 +19,5 @@ html = html.replace(/<script type="module"[^>]*src="\.?\/?([^"]+\.js)"[^>]*><\/s
 
 if (/src="\.?\/?assets\/|href="\.?\/?assets\//.test(html)) throw new Error('埋め込めなかったアセット参照が残っています');
 mkdirSync('artifact', { recursive: true });
-writeFileSync('artifact/index.html', html);
-console.log(`artifact/index.html (${(html.length / 1024).toFixed(1)} KB)`);
+writeFileSync(join('artifact', page), html);
+console.log(`artifact/${page} (${(html.length / 1024).toFixed(1)} KB)`);
