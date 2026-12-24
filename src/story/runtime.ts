@@ -4,6 +4,7 @@ import type { StoryObject } from './data';
 import type { Cond } from './eventTypes';
 import type { FieldState } from './field';
 import type { RouteProgress } from './routes';
+import type { RosterPiece, RunState } from './run/run';
 import { unlockedStages, type StageId } from './stages';
 
 /** イベントで変わったオブジェクトの状態（変えたところだけ） */
@@ -34,10 +35,16 @@ export interface StoryProgress {
   objects: Record<string, ObjState>;
   /** 移動ルートの進み具合 */
   routes: Record<string, RouteProgress>;
+  /** 常駐駒（ステージに連れていける駒）。まだ最初の駒を選んでいなければ undefined */
+  roster?: RosterPiece[];
+  /** プライズ（PZ）：ステージのクリアで得て、拠点で使う */
+  pz: number;
+  /** 中断した連戦（戦いの間でセーブしたとき） */
+  run?: RunState;
 }
 
 export function newProgress(field: FieldState, cleared: StageId[] = [], flags: string[] = []): StoryProgress {
-  return { field: { ...field }, cleared: [...cleared], flags: [...flags], done: [], visited: [], objects: {}, routes: {} };
+  return { field: { ...field }, cleared: [...cleared], flags: [...flags], done: [], visited: [], objects: {}, routes: {}, pz: 0 };
 }
 
 export function cloneProgress(p: StoryProgress): StoryProgress {
@@ -61,6 +68,10 @@ export class StoryRuntime implements ObjectView {
   private readonly routes: Map<string, RouteProgress>;
   /** 区域を出たら元に戻る変化 */
   private readonly temp = new Map<string, ObjState>();
+  roster: RosterPiece[] | undefined;
+  pz: number;
+  /** 連戦の途中（戦いの間にいる間だけ。戦闘中は直前の戦いの間の状態のまま） */
+  run: RunState | undefined;
 
   constructor(p: StoryProgress) {
     this.cleared = new Set(p.cleared);
@@ -70,6 +81,9 @@ export class StoryRuntime implements ObjectView {
     this.visited = new Set(p.visited);
     this.saved = new Map(Object.entries(p.objects).map(([k, v]) => [k, { ...v }]));
     this.routes = new Map(Object.entries(p.routes ?? {}).map(([k, v]) => [k, { ...v }]));
+    this.roster = p.roster ? structuredClone(p.roster) : undefined;
+    this.pz = p.pz ?? 0;
+    this.run = p.run ? structuredClone(p.run) : undefined;
   }
 
   /** セーブする形にする */
@@ -78,6 +92,9 @@ export class StoryRuntime implements ObjectView {
       field: { ...field }, cleared: [...this.cleared], flags: [...this.flags].sort(), done: [...this.done].sort(), visited: [...this.visited].sort(),
       objects: Object.fromEntries([...this.saved.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([k, v]) => [k, { ...v }])),
       routes: Object.fromEntries([...this.routes.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([k, v]) => [k, { ...v }])),
+      ...(this.roster ? { roster: structuredClone(this.roster) } : {}),
+      pz: this.pz,
+      ...(this.run ? { run: structuredClone(this.run) } : {}),
     };
   }
 

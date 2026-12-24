@@ -1,4 +1,4 @@
-import type { PieceId, TileColor } from './pieces';
+import type { PieceId, TileColor, Vec } from './pieces';
 import type { SpellId } from './abilities';
 
 export type Team = 0 | 1; // 0 = 左, 1 = 右
@@ -20,6 +20,32 @@ export interface Placement {
   look?: number;
   /** 素札の月（1〜12。無ければランダム） */
   month?: number;
+  /** ストーリーモードの駒ごとの強化（観戦モードでは使わない） */
+  mods?: UnitMods;
+}
+
+/**
+ * ストーリーモードの駒ごとの強化。
+ * hp・atk・speed は割合の上乗せ（0.2 = +20%）。steps・slides・attacks は増えた行動方向（[前方, 横] のローカル座標）。
+ * promo は修得した成り（standard＝スタンダードルールの成り、rich＝駒種固有の成り）、promoEase は成り条件の緩和の段階
+ * （0＝元のまま、1・2＝成り区域が1列・2列広がる／必要な回数が減る、3＝開始直後に即座に）。awaken は王位覚醒を修得したか
+ */
+export interface UnitMods {
+  hp?: number;
+  atk?: number;
+  speed?: number;
+  steps?: Vec[];
+  slides?: Vec[];
+  attacks?: Vec[];
+  promo?: 'standard' | 'rich';
+  promoEase?: number;
+  awaken?: boolean;
+}
+
+/** 戦闘の設定（観戦モードでは省略） */
+export interface BattleOptions {
+  /** 成り・王位覚醒は、駒ごとに修得したもの（mods の promo・awaken）だけが働く（ストーリーモード） */
+  learnedOnly?: boolean;
 }
 
 export interface TeamSetup {
@@ -144,6 +170,8 @@ export interface Unit {
   turretReadyAt?: number;
   /** リッチルールの駒か（基本性能に RICH_STATS を使う） */
   rich?: boolean;
+  /** ストーリーモードの強化（成っても引き継ぐ） */
+  mods?: UnitMods;
   /** 【スタミナ・デリバリー】この時刻まで行動ゲージが速く溜まる */
   hasteUntil?: number;
   /** 【灯篭】攻撃の代わりに回復も選べる */

@@ -11,10 +11,10 @@ import {
 } from './rules';
 import { chooseAction } from './ai';
 import {
-  DEATH_ABILITY_KINDS, LONGING_POOL, PAWN_CLASS, RICH, SPELLS, awakeningOf, rulumMax, devotionTarget, inPromotionZone, longingLook, promotionOf,
+  DEATH_ABILITY_KINDS, LONGING_POOL, PAWN_CLASS, RICH, SPELLS, awakeningOf, rulumMax, devotionTarget, inPromotionZone, longingLook, promotionOf, unitPromotion, PROMO_EASE_MAX,
   type AwakeningInfo, type PromotionInfo, type SpellId,
 } from './abilities';
-import type { Action, BattleEvent, BattleResult, CutAxis, RuleSet, Team, TeamSetup, Technique, Tile, Unit } from './types';
+import type { Action, BattleEvent, BattleOptions, BattleResult, CutAxis, RuleSet, Team, TeamSetup, Technique, Tile, Unit } from './types';
 
 export const SIM_DT = 1 / 60;
 
@@ -72,16 +72,25 @@ export class Battle implements BoardLike {
   private atOnceDepth = 0;
   private pendingEnds: { winner: Team | null; reason: string }[] = [];
 
-  constructor(left: TeamSetup, right: TeamSetup, seed: number, rule: RuleSet = 'standard') {
+  /** 成り・王位覚醒は、駒ごとに修得したものだけが働く（ストーリーモード） */
+  readonly learnedOnly: boolean;
+
+  constructor(left: TeamSetup, right: TeamSetup, seed: number, rule: RuleSet = 'standard', opts: BattleOptions = {}) {
     useBounds(this.bounds);
     this.seed = seed;
     this.rule = rule;
+    this.learnedOnly = !!opts.learnedOnly;
     this.rng = new Rng(seed);
     for (const [team, setup] of [[0, left], [1, right]] as const) {
       for (const p of setup.pieces) {
         const u = this.spawn(team, p.kind, p.x, p.y, !!p.king);
         if (p.look !== undefined) u.look = p.look;
         if (p.month !== undefined) u.month = p.month;
+        if (p.mods) {
+          u.mods = structuredClone(p.mods);
+          u.maxHp = u.hp = this.maxHpFor(u, u.kind);
+          if (this.learnedOnly && p.mods.promo) u.promoKind = u.kind;
+        }
       }
     }
     // 月が決まっていない素札は、ランダムな月にする
@@ -98,6 +107,11 @@ export class Battle implements BoardLike {
     }
     // 王位を得たときに発動する王位覚醒（試合開始時）
     for (const u of [...this.units]) if (u.isKing && !this.result) this.atOnce(() => this.onCrowned(u));
+    // 成り条件が「開始直後に即座に」の駒（ストーリーモード）
+    for (const u of [...this.units]) {
+      if (this.result || !u.promoKind || (u.mods?.promoEase ?? 0) < PROMO_EASE_MAX) continue;
+      this.atOnce(() => this.forcePromote(u));
+    }
     // 使えるようになったらすぐ発動する成り（【灯篭】）
     if (rule === 'rich') {
       for (const u of this.units) this.activateReady(u);
@@ -113,7 +127,7 @@ export class Battle implements BoardLike {
       uid: this.nextUid++, team, kind, x, y, isKing, rich,
       hp, maxHp: hp, cd: 0, cdTotal: 1,
       hasMoved: false, alive: true, diedAt: null,
-      promoKind: kind, awakenUsed: false, traveled: 0,
+      promoKind: this.learnedOnly ? null : kind, awakenUsed: false, traveled: 0,
       stats: { originalKind: kind, damageDealt: 0, damageTaken: 0, flankDamageTaken: 0, kills: 0, actions: 0, waits: 0, promotedAt: null, healDone: 0, prevented: 0 },
     };
     this.initCount(u);
@@ -507,7 +521,7 @@ export class Battle implements BoardLike {
 
   /** 駒の行動ゲージが溜まる速さの倍率 */
   actionRate(u: Unit): number {
-    const bloom = isBlooming(u, this.time) ? 1 + MONTH.haste : 1;
+    const bloom = (isBlooming(u, this.time) ? 1 + MONTH.haste : 1) * (1 + (u.mods?.speed ?? 0));
     if (this.rule !== 'rich') return bloom;
     let r = this.haste(u.team);
     for (const h of this.units) {
@@ -600,6 +614,7 @@ export class Battle implements BoardLike {
         if (u.hasteUntil !== undefined && this.time < u.hasteUntil) r *= RICH.deliveryHaste;
         if (u.evokeHasteUntil !== undefined || u.evokeSlowUntil !== undefined) r *= evokeFactor(u, this.time);
         if (isBlooming(u, this.time)) r *= 1 + MONTH.haste;
+        if (u.mods?.speed) r *= 1 + u.mods.speed;
         u.cd -= dt * r;
         if (u.cd <= 0) ready.push(u);
       }
@@ -626,7 +641,7 @@ export class Battle implements BoardLike {
     } else {
       for (const u of this.units) {
         if (!canAct(u)) continue;
-        u.cd -= isBlooming(u, this.time) ? dt * (1 + MONTH.haste) : dt;
+        u.cd -= (isBlooming(u, this.time) ? dt * (1 + MONTH.haste) : dt) * (1 + (u.mods?.speed ?? 0));
         if (u.cd <= 0) ready.push(u);
       }
     }
@@ -1303,7 +1318,7 @@ export class Battle implements BoardLike {
     t.hp = 0;
     const fx = t.x, fy = t.y;
     // 王駒が倒れたときに発動する王位覚醒（倒れたことには変わりないので、倒れたマスは記録する）
-    if (t.isKing && !t.awakenUsed) {
+    if (t.isKing && !t.awakenUsed && this.awakens(t)) {
       const aw = awakeningOf(this.rule, t.stats.originalKind);
       if (aw?.trigger === 'death' && this.deathAwakening(t, aw, by)) {
         this.recordFall(fx, fy);
@@ -1381,7 +1396,7 @@ export class Battle implements BoardLike {
   /** 成り条件を無視して成りを発動させる（【人形教典】） */
   private forcePromote(u: Unit) {
     if (!u.promoKind || !u.alive || u.bombAt !== undefined) return;
-    const p = promotionOf(this.rule, u.promoKind);
+    const p = unitPromotion(this.rule, u);
     if (!p) return;
     switch (p.trigger) {
       case 'ready':
@@ -1404,7 +1419,7 @@ export class Battle implements BoardLike {
 
   /** 【人形教典】歯車を補充し、全ての歯車の成りを発動させ、回復し続けるようにする */
   private dolledDivine(u: Unit, name: string) {
-    const p = u.promoKind ? promotionOf(this.rule, u.promoKind) : null;
+    const p = unitPromotion(this.rule, u);
     if (p?.id === 'wiles') {
       u.promoKind = null;
       u.stats.promotedAt ??= this.time;
@@ -1451,7 +1466,7 @@ export class Battle implements BoardLike {
   /** 【調略】by が倒した t を寝返らせる（発動したら true） */
   private headhunt(by: Unit, t: Unit): boolean {
     if (this.rule !== 'rich' || !by.promoKind || !by.alive || by.bombAt !== undefined) return false;
-    const p = promotionOf(this.rule, by.promoKind);
+    const p = unitPromotion(this.rule, by);
     if (p?.trigger !== 'kills' || (by.stats.kills < RICH.headhuntKills && !by.promoForced)) return false;
     if (t.isKing || DEATH_ABILITY_KINDS.includes(t.stats.originalKind) || t.kind === 'TR') return false;
     by.promoKind = null;
@@ -1474,10 +1489,10 @@ export class Battle implements BoardLike {
   /** 成りの条件を満たしていれば発動する（force なら条件を無視する：【人形教典】） */
   private tryPromote(u: Unit, force = false) {
     if (!u.promoKind || !u.alive || u.bombAt !== undefined) return;
-    const p = promotionOf(this.rule, u.promoKind);
+    const p = unitPromotion(this.rule, u);
     if (!p) return;
     if (!force && p.trigger === 'lastColumn' && !inPromotionZone(p, u.team, u.x)) return;
-    if (!force && p.trigger === 'actions' && (u.deeds ?? 0) < RICH.exploitActions) return;
+    if (!force && p.trigger === 'actions' && (u.deeds ?? 0) < (p.need ?? RICH.exploitActions)) return;
     if (!force && p.trigger === 'rulumFull' && (!rulumMax(u) || (u.rulum ?? 0) < rulumMax(u))) return;
     if (p.trigger === 'ready' || p.trigger === 'adjacent' || p.trigger === 'kills') return;
     switch (p.id) {
@@ -1540,10 +1555,21 @@ export class Battle implements BoardLike {
     this.emit({ type: 'promote', uid: u.uid, from, to, time: this.time, name });
   }
 
+  /** 駒の最大HP（王位補正・ストーリーモードの強化込み） */
+  private maxHpFor(u: Unit, kind: PieceId): number {
+    const hp = maxHpOf(kind, u.isKing, !!u.rich);
+    return u.mods?.hp ? Math.round(hp * (1 + u.mods.hp)) : hp;
+  }
+
+  /** 王位覚醒が働くか（ストーリーモードでは修得した駒だけ） */
+  private awakens(u: Unit): boolean {
+    return !this.learnedOnly || !!u.mods?.awaken;
+  }
+
   /** 駒種を変える（HPの残り割合は引き継ぐ） */
   private changeKind(u: Unit, to: PieceId) {
     u.kind = to;
-    this.setMaxHp(u, maxHpOf(to, u.isKing, !!u.rich), 'ratio');
+    this.setMaxHp(u, this.maxHpFor(u, to), 'ratio');
     this.initCount(u);
     // 麻雀の駒でなくなったら鳴きの効果は消える（赤牌に成っても鳴きの効果は残る）
     if (!canNaki(u)) u.naki = undefined;
@@ -1567,7 +1593,7 @@ export class Battle implements BoardLike {
   private checkDevotion() {
     for (const u of this.units) {
       if (!u.promoKind || !isCounted(u) || u.guarding) continue;
-      const p = promotionOf(this.rule, u.promoKind);
+      const p = unitPromotion(this.rule, u);
       if (p?.trigger !== 'adjacent') continue;
       const t = devotionTarget(this.rule, u, this.units);
       if (!t || cheb(u.x, u.y, t.x, t.y) > 1) continue;
@@ -1604,7 +1630,7 @@ export class Battle implements BoardLike {
   /** 使えるようになったらすぐ発動する成り（【灯篭】） */
   private activateReady(u: Unit) {
     if (this.rule !== 'rich' || !u.promoKind) return;
-    const p = promotionOf(this.rule, u.promoKind);
+    const p = unitPromotion(this.rule, u);
     if (p?.trigger !== 'ready') return;
     u.promoKind = null;
     u.stats.promotedAt ??= this.time;
@@ -1653,7 +1679,7 @@ export class Battle implements BoardLike {
   private checkAwakenings() {
     let population = -1;
     for (const u of this.units) {
-      if (!u.isKing || !isCounted(u)) continue;
+      if (!u.isKing || !isCounted(u) || !this.awakens(u)) continue;
       const aw = awakeningOf(this.rule, u.stats.originalKind);
       if (!aw) continue;
       // 【鬼神の一撃】【無縫の稲妻】は間隔をあけて2回まで
@@ -1720,7 +1746,7 @@ export class Battle implements BoardLike {
 
   /** 王位を得たとき（試合開始時を含む）に発動する王位覚醒 */
   private onCrowned(u: Unit) {
-    if (u.awakenUsed || !u.isKing) return;
+    if (u.awakenUsed || !u.isKing || !this.awakens(u)) return;
     const aw = awakeningOf(this.rule, u.stats.originalKind);
     if (aw?.trigger !== 'royal') return;
     if (aw.id === 'lion') {
@@ -1734,7 +1760,7 @@ export class Battle implements BoardLike {
       u.royal = { ...u.royal, ...(aw.id === 'bonVoyage' ? { passAllies: true } : { fruit: true }) };
       this.announce(u, aw.name, aw.id === 'bonVoyage' ? '味方を飛び越え、水脈を残せるようになった' : '通ったマスに実りが生えるようになった');
       // 成り条件を無視して【熟達】が発動する
-      const p = u.promoKind ? promotionOf(this.rule, u.promoKind) : null;
+      const p = unitPromotion(this.rule, u);
       if (p?.id === 'mastery') this.transformBy(u, p.to![0], p.name);
       return;
     }
@@ -1856,7 +1882,7 @@ export class Battle implements BoardLike {
         this.announce(t, aw.name, '復活した');
         this.emit({ type: 'revive', uid: t.uid, fx, fy, tx: t.x, ty: t.y, time: this.time });
         // 【憧れ】が未発動なら、すぐに発動する
-        if (t.promoKind && promotionOf(this.rule, t.promoKind)?.id === 'longing') this.longing(t);
+        if (t.promoKind && unitPromotion(this.rule, t)?.id === 'longing') this.longing(t);
         t.cd = Math.max(t.cd, 0.3);
         return true;
       }

@@ -201,7 +201,10 @@ const STYLE_KEY = 'wpiia.pieceStyle';
 let style: PieceStyle = (() => {
   try { return localStorage.getItem(STYLE_KEY) === 'typical' ? 'typical' : 'unique'; } catch { return 'unique'; }
 })();
-export function pieceStyle(): PieceStyle { return style; }
+/** 一時的に表示スタイルを固定する（ストーリーモードはキャラクター表示で描く）。null で元に戻す */
+let styleOverride: PieceStyle | null = null;
+export function pieceStyle(): PieceStyle { return styleOverride ?? style; }
+export function setStyleOverride(s: PieceStyle | null) { styleOverride = s; }
 export function setPieceStyle(s: PieceStyle) {
   style = s;
   try { localStorage.setItem(STYLE_KEY, s); } catch { /* 保存できなくても動作には影響しない */ }
@@ -296,6 +299,7 @@ export function resolveSprite(
   kind: PieceId, original: PieceId = kind, promoted = kind !== original,
   skin?: { image: string; label: boolean }, variant?: number, look?: number, count?: number,
 ): Resolved {
+  const style = pieceStyle();
   if (style === 'unique' && skin) {
     // 能力で見た目が変わった駒（【憧れ】の歩兵ちゃん、聖骸、開拓地、カウレヤカ、爆発待ち）
     const r = spriteNamed(`unique/${skin.image}`, variant);

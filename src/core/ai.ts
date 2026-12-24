@@ -6,7 +6,7 @@ import {
   isCounted, isTargetable, onSunLine, royalTrait, slideDamage, slideLine, toWorld, type BoardLike,
 } from './rules';
 import { boardHeight, boardWidth, farColumn } from './bounds';
-import { PAWN_CLASS, RICH, SPELLS, devotionTarget, inPromotionZone, promotionGain, promotionOf } from './abilities';
+import { PAWN_CLASS, RICH, SPELLS, devotionTarget, inPromotionZone, promotionGain, unitPromotion } from './abilities';
 import type { Rng } from './rng';
 import type { Action, RuleSet, Team, Tile, Unit } from './types';
 
@@ -466,8 +466,8 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
   };
 
   // 成りで得られる価値（成り先が複数なら平均）。開拓で王駒のみになってしまう場合は避ける
-  const promo = u.promoKind ? promotionOf(ctx.rule, u.promoKind) : null;
-  let promoGain = promo ? promotionGain(ctx.rule, u.promoKind!) : 0;
+  const promo = unitPromotion(ctx.rule, u);
+  let promoGain = promo ? promotionGain(u.mods?.promo === 'standard' ? 'standard' : ctx.rule, u.promoKind!) : 0;
   if (promo?.id === 'cultivate' && lastStanding) promoGain = AI.badPromotion;
   // 「やることが無い（前方に敵がいない）」か「攻撃を受けているのに反撃できない」状態
   const hereThreat = threat[idx(u.x, u.y)];

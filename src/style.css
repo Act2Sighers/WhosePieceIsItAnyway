@@ -410,10 +410,56 @@ canvas.field-canvas { width: 100%; height: auto; display: block; border-radius: 
 .dialog-text { margin: 0 0 16px; line-height: 1.6; font-size: 14px; white-space: pre-line; }
 .dialog-buttons { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
 .dialog-buttons button { padding: 7px 16px; }
+/* ステージ（連戦）の画面：出している間はフィールドと右の欄を隠し、同じ並びに置き換える */
+.story-screen.in-stage > .field-wrap,
+.story-screen.in-stage > .story-side { display: none; }
+.stage-screen { display: contents; }
+.stage-main { min-width: 0; }
+.stage-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 6px; font-weight: bold; }
+.stage-title { color: var(--accent); font-size: 16px; }
+.stage-round { font-size: 14px; }
+canvas.stage-canvas { width: 100%; height: auto; display: block; border-radius: 6px; touch-action: manipulation; image-rendering: auto; }
+.stage-status { min-height: 1.5em; margin-top: 6px; font-size: 13px; color: var(--accent); }
+.stage-panel h3 { margin-top: 0; }
+.stage-limits { margin: 0 0 8px; font-size: 13px; }
+.stage-limits b { color: var(--gold); font-size: 15px; }
+.stage-roster, .target-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: 340px; overflow: auto; }
+.stage-roster-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto auto; gap: 6px; align-items: center; padding: 2px 4px; border-radius: 4px; opacity: 0.7; }
+.stage-roster-row.on { opacity: 1; background: rgba(47, 111, 214, 0.16); }
+.stage-roster-row canvas, .target-button canvas { width: 28px; height: 28px; }
+.sr-cost { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; min-width: 1.5em; text-align: right; }
+.sr-act { display: flex; gap: 4px; }
+.sr-act button { padding: 3px 8px; font-size: 12px; }
+.sr-act button:disabled { opacity: 0.4; cursor: default; }
+.stage-fixed { font-size: 12px; color: var(--gold); }
+.stage-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.stage-speed { display: flex; gap: 4px; align-items: center; margin-top: 10px; font-size: 13px; }
+.stage-speed span { margin-right: 4px; color: var(--muted); }
+.stage-next { margin: 0 0 8px; font-size: 13px; }
+.upgrade-cards { display: flex; flex-direction: column; gap: 8px; }
+.upgrade-card { display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 10px 12px; border-radius: 8px; background: var(--panel-2); border-color: #5a6070; }
+.upgrade-card:hover, .upgrade-card:focus-visible { border-color: var(--accent); }
+.uc-title { font-weight: bold; color: var(--accent); font-size: 14px; }
+.uc-text { font-size: 12px; line-height: 1.5; }
+.target-button { width: 100%; display: grid; grid-template-columns: 28px minmax(0, 1fr); column-gap: 8px; text-align: left; align-items: center; }
+.target-button canvas { grid-row: 1 / span 2; }
+.tb-note { font-size: 11px; color: var(--muted); }
+.tb-cell { margin-left: 8px; font-size: 11px; color: var(--muted); }
+.stage-info p { margin: 0 0 4px; font-size: 13px; }
+.si-mods { margin: 4px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.5; }
+.stage-screen .muted { color: var(--muted); }
+.stage-log { margin: 0; padding-left: 20px; font-size: 12px; line-height: 1.6; max-height: 200px; overflow: auto; }
+.stage-log .muted { list-style: none; margin-left: -20px; }
+.stage-rosters h3 .roster-head { margin-left: 8px; }
+.story-pz, .story-roster { font-size: 13px; line-height: 1.6; }
 @media (max-width: 1000px) {
   .story-screen { grid-template-columns: minmax(0, 692px); padding: 10px 12px 24px; gap: 12px; }
   .story-side { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .story-side > .panel:nth-child(1) { grid-column: 2; grid-row: 1 / span 2; }
+  .stage-side > .panel:nth-child(1) { grid-column: 1 / -1; grid-row: auto; }
+}
+@media (max-width: 640px) {
+  .stage-side { grid-template-columns: 1fr; }
 }
 @media (max-width: 520px) {
   .story-screen { padding: 8px 8px 20px; gap: 8px; }

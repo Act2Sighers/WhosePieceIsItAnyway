@@ -34,6 +34,8 @@ export interface PromotionInfo {
   trigger: 'lastColumn' | 'ready' | 'adjacent' | 'kills' | 'actions' | 'rulumFull';
   /** lastColumn の範囲（最奥から何列か。省略時は1列） */
   zone?: number;
+  /** actions の必要回数（省略時は RICH.exploitActions。ストーリーモードの成り条件の緩和で減る） */
+  need?: number;
   /** 成り先（決まっている場合） */
   to?: PieceId[];
   /** 【開発】【発見】で得る技 */
@@ -516,6 +518,29 @@ export function promotionOf(rule: RuleSet, kind: PieceId): PromotionInfo | null 
   return standardPromotion(kind);
 }
 
+/** 成り条件の緩和の最上位（開始直後に即座に成る） */
+export const PROMO_EASE_MAX = 3;
+
+/**
+ * 駒が今使える「成り」。ストーリーモードの駒は、修得した成り（スタンダードの成りか駒種固有の成りか）と、
+ * 成り条件の緩和（成り区域が広がる・必要な回数が減る）を反映する
+ */
+export function unitPromotion(rule: RuleSet, u: Unit): PromotionInfo | null {
+  if (!u.promoKind) return null;
+  const m = u.mods;
+  const p = promotionOf(m?.promo === 'standard' ? 'standard' : rule, u.promoKind);
+  const ease = Math.min(PROMO_EASE_MAX - 1, m?.promoEase ?? 0);
+  if (!p || ease <= 0) return p;
+  if (p.trigger === 'lastColumn') return { ...p, zone: (p.zone ?? 1) + ease };
+  if (p.trigger === 'actions') return { ...p, need: Math.max(1, Math.round(RICH.exploitActions * (1 - ease / PROMO_EASE_MAX))) };
+  return p;
+}
+
+/** 成り条件を緩和できるか（成り区域・回数で決まる成りだけ。撃破数は開始直後への緩和だけ） */
+export function easablePromotion(p: PromotionInfo): boolean {
+  return p.trigger === 'lastColumn' || p.trigger === 'actions' || p.trigger === 'kills';
+}
+
 /** 駒種の「王位覚醒」（スタンダードルールでは常に null） */
 export function awakeningOf(rule: RuleSet, kind: PieceId): AwakeningInfo | null {
   return rule === 'rich' ? RICH_AWAKENINGS[kind] ?? null : null;
@@ -585,7 +610,7 @@ export function devotionTarget(_rule: RuleSet, u: Unit, units: readonly Unit[]):
 export function promotionProgress(info: PromotionInfo, u: Unit, units: readonly Unit[], rule: RuleSet): number {
   switch (info.trigger) {
     case 'kills': return Math.min(1, u.stats.kills / RICH.headhuntKills);
-    case 'actions': return Math.min(1, (u.deeds ?? 0) / RICH.exploitActions);
+    case 'actions': return Math.min(1, (u.deeds ?? 0) / (info.need ?? RICH.exploitActions));
     case 'rulumFull': {
       const m = rulumMax(u);
       return m ? Math.min(1, (u.rulum ?? 0) / m) : 0;

@@ -1,5 +1,5 @@
 import type { Battle } from '../core/battle';
-import { RICH, SPELLS, promotionOf, promotionProgress, rulumMax } from '../core/abilities';
+import { RICH, SPELLS, promotionProgress, rulumMax, unitPromotion } from '../core/abilities';
 import { BOARD_SIZE as BOARD_N, MONTH, PIECES, TILE_COLOR_LABEL } from '../core/pieces';
 import { dayPhase, hanOf, isCounted, monthOf, isEdgeCell, lightningCells, lightningDamageAt, liveCogs, onSunLine, royalTrait } from '../core/rules';
 import type { BattleEvent, Unit } from '../core/types';
@@ -1998,7 +1998,7 @@ export class BattleView {
 
       if (u.alive && (isCounted(u) || u.kind === 'TR')) {
         // 成りゲージ（リッチルールで成りが残っている駒だけ）
-        const promo = b.rule === 'rich' && u.promoKind ? promotionOf(b.rule, u.promoKind) : null;
+        const promo = b.rule === 'rich' ? unitPromotion(b.rule, u) : null;
         const bw = CELL * 0.78, bx = cx - bw / 2, by = cy + CELL / 2 - (promo ? 13 : 10);
         const r = u.hp / u.maxHp;
         ctx.fillStyle = 'rgba(0,0,0,0.55)';

@@ -7,8 +7,11 @@ import type { FieldState, World } from '../story/field';
 import { RouteRunner } from '../story/routes';
 import { newProgress, StoryRuntime } from '../story/runtime';
 import { cloneProgress, hasStorySave, sameProgress, writeStory, type StoryProgress } from '../story/save';
+import { addToRoster, STARTER_CHOICES, STARTER_KINDS, starterRoster } from '../story/run/run';
 import { stageById, stageTitle, type StageId } from '../story/stages';
+import { PIECES, type PieceId } from '../core/pieces';
 import { CANVAS_PX, setupCanvas } from './draw';
+import { StageScreen, type DialogButton } from './stageScreen';
 import { drawEventLayer, layoutEventText } from './eventView';
 import { FieldView } from './fieldView';
 
@@ -24,7 +27,6 @@ const DIRS: ([number, number, string, string] | null)[] = [
   [-1, 1, '↙', '左下'], [0, 1, '↓', '下'], [1, 1, '↘', '右下'],
 ];
 
-interface DialogButton { label: string; primary?: boolean; act?: () => void }
 
 const nowSec = () => performance.now() / 1000;
 
@@ -49,6 +51,11 @@ function buildDom(root: HTMLElement, testPlay: boolean) {
         <div class="field-area"></div>
         <div class="field-map"></div>
         <div class="field-where"></div>
+      </div>
+      <div class="panel story-items">
+        <h3>手持ち</h3>
+        <div class="story-pz"></div>
+        <div class="story-roster"></div>
       </div>
       <div class="panel story-actions">
         <button class="story-save" type="button">${testPlay ? 'テストプレイを終える' : 'セーブ'}</button>
@@ -80,8 +87,15 @@ export class StoryScreen {
 
   /** 小さな地図を作った区域 */
   private mapArea = '';
+  /** ステージ（連戦）の画面 */
+  private readonly stage: StageScreen;
+  /** 確認の窓を Escape で閉じられないようにしているか（選ばないと進めない窓） */
+  private modal = false;
+
+  private readonly testPlay: boolean;
 
   constructor(private readonly root: HTMLElement, private readonly world: World, opts: StoryScreenOptions = {}) {
+    this.testPlay = !!opts.testPlay;
     buildDom(root, !!opts.testPlay);
     this.field = world.start();
     this.rt = new StoryRuntime(newProgress(this.field));
@@ -95,6 +109,13 @@ export class StoryScreen {
       if (e.button === 0) this.runner.tap(nowSec());
     });
     this.buildPad();
+    this.stage = new StageScreen({
+      rt: () => this.rt,
+      dialog: (text, buttons) => this.openDialog(text, buttons, true),
+      save: () => this.requestSave(),
+      leave: (id, cleared) => this.leaveStage(id, cleared),
+    });
+    root.insertBefore(this.stage.el, this.dialogEl());
     this.q<HTMLButtonElement>('.story-save').addEventListener('click', () => {
       if (opts.testPlay) opts.testPlay.onExit();
       else this.requestSave();
@@ -104,7 +125,7 @@ export class StoryScreen {
     document.addEventListener('visibilitychange', () => { this.hold = null; });
     document.addEventListener('keydown', (e) => {
       if (!this.root.isConnected || this.root.offsetParent === null) return;
-      if (e.key === 'Escape' && !this.dialogEl().classList.contains('hidden')) this.closeDialog();
+      if (e.key === 'Escape' && !this.modal && !this.dialogEl().classList.contains('hidden')) this.closeDialog();
       else if ((e.key === 'Enter' || e.key === ' ' || e.key === 'z') && this.runner.busy && !e.repeat) {
         e.preventDefault();
         this.runner.tap(nowSec());
@@ -142,6 +163,7 @@ export class StoryScreen {
 
   /** 始める。saved を渡すと、それを最後のセーブとして扱う（「つづきから」） */
   start(progress: StoryProgress, fromSave: boolean) {
+    this.setInStage(false);
     this.field = { ...progress.field };
     this.rt = new StoryRuntime(cloneProgress(progress));
     this.runner = this.newRunner();
@@ -152,13 +174,66 @@ export class StoryScreen {
     this.setMessage('');
     this.view.reset(this.field, nowSec());
     this.updateMap();
+    this.updateItems();
     this.inside = this.enterEvents().inside;
+    // 中断した連戦があれば、その戦いの間から続ける
+    if (this.rt.run) {
+      this.setInStage(true);
+      this.stage.resume(this.rt.run);
+      return;
+    }
     this.checkTriggers();
+    if (!this.rt.roster) this.chooseStarter();
   }
 
-  /** セーブしていない進行があるか */
+  /**
+   * 最初の常駐駒を選ぶ（仮実装：「はじめから」の直後に窓で選ぶ。後で最初のイベントの終わりに移す）。
+   * テストプレイでは選ばずに、香車を加えた形で始める
+   */
+  private chooseStarter() {
+    if (this.testPlay) {
+      this.rt.roster = starterRoster('KY');
+      this.updateItems();
+      return;
+    }
+    const base = STARTER_KINDS.map((k) => PIECES[k].name).reduce<string[]>((a, n) => {
+      const i = a.findIndex((x) => x.startsWith(n));
+      if (i < 0) a.push(n);
+      else a[i] = `${n}×${(Number(a[i].split('×')[1]) || 1) + 1}`;
+      return a;
+    }, []);
+    this.openDialog(`最初の仲間を1つ選んでください。\n（${base.join('・')} に加わります）`, STARTER_CHOICES.map((k: PieceId) => ({
+      label: PIECES[k].name,
+      act: () => {
+        this.rt.roster = starterRoster(k);
+        this.updateItems();
+        this.setMessage(`${PIECES[k].name}が仲間になった`);
+      },
+    })), true);
+  }
+
+  /** ステージの画面を出している間は、フィールドと右の欄を隠す */
+  private setInStage(on: boolean) {
+    this.root.classList.toggle('in-stage', on);
+  }
+
+  /** 手持ち（PZ・常駐駒） */
+  private updateItems() {
+    this.q<HTMLElement>('.story-pz').textContent = `プライズ：${this.rt.pz} PZ`;
+    const roster = this.rt.roster;
+    const el = this.q<HTMLElement>('.story-roster');
+    if (!roster) {
+      el.textContent = '常駐駒：まだいません';
+      return;
+    }
+    const count = new Map<string, number>();
+    for (const p of roster) count.set(PIECES[p.kind].name, (count.get(PIECES[p.kind].name) ?? 0) + 1);
+    el.textContent = `常駐駒：${[...count].map(([n, c]) => (c > 1 ? `${n}×${c}` : n)).join('・')}`;
+  }
+
+  /** セーブしていない進行があるか（戦闘中は常にあるものとして扱う） */
   get unsaved(): boolean {
-    return !this.saved || !sameProgress(this.saved, this.progress);
+    return this.stage.inBattle || !this.saved || !sameProgress(this.saved, this.progress);
   }
 
   /** タイトルへ戻る。セーブしていない進行があれば確認してから leave を呼ぶ */
@@ -172,7 +247,7 @@ export class StoryScreen {
   }
 
   /** セーブ。セーブデータが既にあれば、上書きしてよいか確認する（上書きには2回の操作が要る） */
-  private requestSave() {
+  requestSave() {
     this.hold = null;
     if (this.runner.busy) return this.setMessage('イベントの途中はセーブできません');
     if (!hasStorySave()) return this.save();
@@ -202,7 +277,9 @@ export class StoryScreen {
   // ---------------- 確認の窓 ----------------
   private dialogEl() { return this.q<HTMLElement>('.story-dialog'); }
 
-  private openDialog(text: string, buttons: DialogButton[]) {
+  /** 確認の窓。modal なら Escape では閉じない（ボタンのどれかを選ぶまで進めない） */
+  private openDialog(text: string, buttons: DialogButton[], modal = false) {
+    this.modal = modal;
     const d = this.dialogEl();
     d.querySelector('.dialog-text')!.textContent = text;
     const row = d.querySelector('.dialog-buttons')!;
@@ -223,6 +300,7 @@ export class StoryScreen {
   }
 
   private closeDialog() {
+    this.modal = false;
     this.dialogEl().classList.add('hidden');
   }
 
@@ -349,29 +427,52 @@ export class StoryScreen {
   }
 
   // ---------------- ステージ ----------------
-  /**
-   * ステージの出入口から外へ進もうとした。ステージの中身はまだ無いので、名前を出すだけ。
-   * 解放の流れを確かめられるよう、試験用に「クリアしたことにする」を置いている（ステージができたら外す）
-   */
+  /** ステージの出入口から外へ進もうとした：入るかどうかを確かめる */
   private enterStage(id: StageId) {
     this.hold = null;
     const s = stageById(id);
     const done = this.rt.cleared.has(id);
-    this.openDialog(`ステージ ${stageTitle(s)}${done ? '（クリア済み）' : ''}\nステージの中身はまだありません。`, [
-      ...(done ? [] : [{ label: 'クリアしたことにする（試験用）', act: () => this.clearStage(id) }]),
-      { label: 'もどる' },
+    if (!s.run) {
+      this.openDialog(`ステージ ${stageTitle(s)}\nステージの中身はまだありません。`, [{ label: 'もどる' }]);
+      return;
+    }
+    if (!this.rt.roster?.length) {
+      this.openDialog(`ステージ ${stageTitle(s)}\n連れていける駒がいません。`, [{ label: 'もどる' }]);
+      return;
+    }
+    this.openDialog(`ステージ ${stageTitle(s)}${done ? '（クリア済み）' : ''}\n全${s.run.battles}戦の連戦です。最後の1戦はボス戦です。\n途中で1戦でも負けると（引き分けも）失敗です。`, [
+      { label: '入る', primary: true, act: () => { this.setInStage(true); this.stage.enter(id); } },
+      { label: 'やめる' },
     ]);
   }
 
-  private clearStage(id: StageId) {
-    if (this.rt.cleared.has(id)) return;
-    const before = this.rt.unlocked;
-    this.rt.clear(id);
-    const opened = [...this.rt.unlocked].filter((s) => !before.has(s));
-    this.checkTriggers();
-    this.setMessage(opened.length
-      ? `${id} をクリア：${opened.map((s) => stageTitle(stageById(s))).join('、')} が解放された`
-      : `${id} をクリア`);
+  /** ステージから戻った。クリアなら報酬と解放 */
+  private leaveStage(id: StageId, cleared: boolean) {
+    this.setInStage(false);
+    this.hold = null;
+    this.updateMap();
+    if (!cleared) {
+      this.updateItems();
+      this.setMessage(`${id} から戻った`);
+      return;
+    }
+    const s = stageById(id), def = s.run!;
+    const first = !this.rt.cleared.has(id);
+    const lines = [`ステージ ${stageTitle(s)} クリア！`];
+    if (first) {
+      const before = this.rt.unlocked;
+      this.rt.clear(id);
+      addToRoster(this.rt.roster ??= [], def.firstReward);
+      const names = new Map<string, number>();
+      for (const k of def.firstReward) names.set(PIECES[k].name, (names.get(PIECES[k].name) ?? 0) + 1);
+      lines.push(`初回クリア報酬：${[...names].map(([n, c]) => `${n}×${c}`).join('・')}（常駐駒に加わった）`);
+      const opened = [...this.rt.unlocked].filter((x) => !before.has(x));
+      if (opened.length) lines.push(`解放：${opened.map((x) => stageTitle(stageById(x))).join('、')}`);
+    }
+    this.rt.pz += def.prize;
+    lines.push(`固定報酬：${def.prize} PZ`);
+    this.updateItems();
+    this.openDialog(lines.join('\n'), [{ label: 'OK', primary: true, act: () => this.checkTriggers() }], true);
   }
 
   // ---------------- 現在地の小さな地図 ----------------
@@ -407,6 +508,12 @@ export class StoryScreen {
   /** 毎フレーム呼ぶ */
   render() {
     const now = nowSec();
+    if (this.stage.active) {
+      // ステージの間はフィールドの時間を止める（移動ルートが進まないように）
+      this.routes.update(now, true);
+      this.stage.render();
+      return;
+    }
     if (this.hold && now >= this.hold.next) {
       this.move(this.hold.dx, this.hold.dy);
       // 処理が遅れても一度にまとめて進まないようにする

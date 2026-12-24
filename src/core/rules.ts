@@ -258,7 +258,33 @@ export function toWorld(v: Vec, team: Team): [number, number] {
 
 /** 駒の今の定義（ルールの性能と、持ち数による動き方を反映） */
 export function defOf(u: Unit): PieceDef {
-  return pieceDefAt(u.kind, !!u.rich, u.count, u.team);
+  const d = pieceDefAt(u.kind, !!u.rich, u.count, u.team);
+  return u.mods ? moddedDef(u, d) : d;
+}
+
+/** ストーリーモードの強化を足した駒の定義（駒種が変わるまで駒ごとに覚えておく） */
+const moddedCache = new WeakMap<Unit, { base: PieceDef; def: PieceDef }>();
+function moddedDef(u: Unit, d: PieceDef): PieceDef {
+  const c = moddedCache.get(u);
+  if (c && c.base === d) return c.def;
+  const m = u.mods!;
+  const add = (a: readonly Vec[], b: readonly Vec[] | undefined) => {
+    if (!b?.length) return a as Vec[];
+    const out = [...a];
+    for (const v of b) if (!out.some((w) => w[0] === v[0] && w[1] === v[1])) out.push(v);
+    return out;
+  };
+  const atk = 1 + (m.atk ?? 0);
+  const def: PieceDef = {
+    ...d,
+    steps: add(d.steps, m.steps),
+    slides: add(d.slides, m.slides),
+    extraAttacks: add(d.extraAttacks, m.attacks),
+    atk: d.atk * atk,
+    stepAtk: d.stepAtk * atk,
+  };
+  moddedCache.set(u, { base: d, def });
+  return def;
 }
 
 /** 敵の攻撃・爆発の対象になるか（開拓地・爆発待ちは対象外） */
