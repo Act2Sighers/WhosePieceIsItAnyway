@@ -291,11 +291,15 @@ function moddedDef(u: Unit, d: PieceDef): PieceDef {
     return out;
   };
   const atk = 1 + (m.atk ?? 0);
+  const steps = add(d.steps, m.steps);
+  const slides = add(d.slides, m.slides);
+  // 「攻撃だけできる」方向は、同じ方向に移動と攻撃（突進なら隣のマス）ができるようになったら、そちらで上書きする
+  const covered = (v: Vec) => steps.some((w) => w[0] === v[0] && w[1] === v[1]) || slides.some((w) => w[0] === v[0] && w[1] === v[1]);
   const def: PieceDef = {
     ...d,
-    steps: add(d.steps, m.steps),
-    slides: add(d.slides, m.slides),
-    extraAttacks: add(d.extraAttacks, m.attacks),
+    steps,
+    slides,
+    extraAttacks: add(d.extraAttacks, m.attacks).filter((v) => !covered(v)),
     atk: d.atk * atk,
     stepAtk: d.stepAtk * atk,
   };

@@ -9,14 +9,14 @@ import type { BattleOptions, MoveSet, MoveTable } from '../../core/types';
 // 前方にしか進めない駒は、連戦では盤の端で何もできなくなりやすいので、ストーリーモードでは動きを差し替える。
 // 観戦モードの動きは変えない（ここの表は、ストーリーモードの戦闘にだけ渡す）。
 const PAWN_LIKE: MoveSet = {
-  // 前方・左右・後方に1マス（移動と攻撃）。初回だけ2マス前進できる。斜め前への攻撃は無い
-  steps: [[1, 0], [0, 1], [0, -1], [-1, 0]] as Vec[], slides: [], extraAttacks: [], pawnDouble: true,
+  // 前方・後方に1マス（移動と攻撃）、左右に1マス（攻撃だけ）。初回だけ2マス前進できる。斜め前への攻撃は無い
+  steps: [[1, 0], [-1, 0]] as Vec[], slides: [], extraAttacks: [[0, 1], [0, -1]] as Vec[], pawnDouble: true,
 };
 export const STORY_MOVES: MoveTable = {
   // 歩兵と、同じ動き（前1マス・初回2マス・斜め前への攻撃）を持つポーン格：ポーン（黒・白）・パダーティ・筒子・素札
   FU: PAWN_LIKE, BP: PAWN_LIKE, WP: PAWN_LIKE, CP: PAWN_LIKE, MD: PAWN_LIKE, FJ: PAWN_LIKE,
-  // 香車：前方・後方へ突進、または左右に1マス
-  KY: { steps: [[0, 1], [0, -1]], slides: [[1, 0], [-1, 0]], extraAttacks: [] },
+  // 香車：前方・後方へ突進、左右に1マス（攻撃だけ）
+  KY: { steps: [], slides: [[1, 0], [-1, 0]], extraAttacks: [[0, 1], [0, -1]] },
   // 桂馬：前後2マス＋左右1マス（跳躍）
   KE: { steps: [[2, 1], [2, -1], [-2, 1], [-2, -1]], slides: [], extraAttacks: [] },
 };
@@ -31,9 +31,9 @@ export function storyPieceDef(kind: PieceId): PieceDef {
 
 /** 駒種の使用コスト（出撃準備の上限と、敵の予算の両方に使う）。
  * ストーリーモードの動き・修得前の状態（成り・王位覚醒なし）での自動対戦から見積もった強さ（歩兵＝1）に、
- * 歩兵＝3 として整数に丸めた値。香車 1.2・桂馬 0.7・銀将 1.5・金将 2.0・飛車 1.1・角行 1.05・玉将 2.3 */
+ * 歩兵＝3 として整数に丸めた値。香車 1.24・桂馬 0.70・銀将 1.56・金将 2.08・飛車 1.34・角行 1.26・玉将 2.3 */
 export const PIECE_COST: Partial<Record<PieceId, number>> = {
-  FU: 3, KY: 4, KE: 2, GI: 4, KI: 6, HI: 3, KA: 3, OU: 7,
+  FU: 3, KY: 4, KE: 2, GI: 5, KI: 6, HI: 4, KA: 4, OU: 7,
 };
 
 /** 使用コスト（表に無い駒種は 5） */
