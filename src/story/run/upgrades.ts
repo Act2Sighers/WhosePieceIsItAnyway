@@ -2,12 +2,12 @@
 // 表から重複なしで3つ出し、プレイヤーはそのうち1つを選ぶ（見送りもできる。選び直しは無い）。
 // 1体向けのものは、選んだ後で対象の駒を選ぶ。
 import { PROMO_EASE_MAX, awakeningOf, easablePromotion, promotionOf, type PromotionInfo } from '../../core/abilities';
-import { PIECES, pieceDef, type PieceId, type Vec } from '../../core/pieces';
+import { PIECES, type PieceId, type Vec } from '../../core/pieces';
 import type { Rng } from '../../core/rng';
 import type { UnitMods } from '../../core/types';
 import type { StageRunDef } from '../stages';
 import type { RunMember, RunState } from './run';
-import { STAT_LABEL, TEAM_MAX, UPGRADE, UPGRADE_WEIGHT, type StatKey } from './tables';
+import { STAT_LABEL, storyPieceDef, TEAM_MAX, UPGRADE, UPGRADE_WEIGHT, type StatKey } from './tables';
 
 /** 行動方向の増え方：attack＝そのマスに攻撃だけできる／step＝移動（2マス以上は跳躍）も攻撃もできる／slide＝その方向に突進できる */
 export type DirMode = 'attack' | 'step' | 'slide';
@@ -51,7 +51,7 @@ const bySlide = (slides: readonly Vec[], v: Vec) => slides.some((s) => {
 
 /** 駒が今持っている動き（駒種の動き＋増えた方向） */
 function movesOf(m: RunMember) {
-  const d = pieceDef(m.kind, true);
+  const d = storyPieceDef(m.kind);
   return {
     steps: [...d.steps, ...(m.mods.steps ?? [])],
     slides: [...d.slides, ...(m.mods.slides ?? [])],

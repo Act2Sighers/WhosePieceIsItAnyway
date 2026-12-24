@@ -42,10 +42,22 @@ export interface UnitMods {
   awaken?: boolean;
 }
 
+/** 駒種の動き（steps・slides・extraAttacks は [前方, 横] のローカル座標） */
+export interface MoveSet {
+  steps: Vec[];
+  slides: Vec[];
+  extraAttacks: Vec[];
+  pawnDouble?: boolean;
+}
+/** 駒種ごとの動きの差し替え（ストーリーモード用。観戦モードの駒の定義は変えない） */
+export type MoveTable = Partial<Record<PieceId, MoveSet>>;
+
 /** 戦闘の設定（観戦モードでは省略） */
 export interface BattleOptions {
   /** 成り・王位覚醒は、駒ごとに修得したもの（mods の promo・awaken）だけが働く（ストーリーモード） */
   learnedOnly?: boolean;
+  /** 駒種の動きの差し替え（ストーリーモード） */
+  moves?: MoveTable;
 }
 
 export interface TeamSetup {
@@ -172,6 +184,8 @@ export interface Unit {
   rich?: boolean;
   /** ストーリーモードの強化（成っても引き継ぐ） */
   mods?: UnitMods;
+  /** ストーリーモードの駒種の動きの差し替え（今の駒種が表にあれば、その動きで動く） */
+  moves?: MoveTable;
   /** 【スタミナ・デリバリー】この時刻まで行動ゲージが速く溜まる */
   hasteUntil?: number;
   /** 【灯篭】攻撃の代わりに回復も選べる */

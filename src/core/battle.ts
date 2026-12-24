@@ -14,7 +14,7 @@ import {
   DEATH_ABILITY_KINDS, LONGING_POOL, PAWN_CLASS, RICH, SPELLS, awakeningOf, rulumMax, devotionTarget, inPromotionZone, longingLook, promotionOf, unitPromotion, PROMO_EASE_MAX,
   type AwakeningInfo, type PromotionInfo, type SpellId,
 } from './abilities';
-import type { Action, BattleEvent, BattleOptions, BattleResult, CutAxis, RuleSet, Team, TeamSetup, Technique, Tile, Unit } from './types';
+import type { Action, BattleEvent, BattleOptions, BattleResult, MoveTable, CutAxis, RuleSet, Team, TeamSetup, Technique, Tile, Unit } from './types';
 
 export const SIM_DT = 1 / 60;
 
@@ -74,12 +74,15 @@ export class Battle implements BoardLike {
 
   /** 成り・王位覚醒は、駒ごとに修得したものだけが働く（ストーリーモード） */
   readonly learnedOnly: boolean;
+  /** 駒種の動きの差し替え（ストーリーモード） */
+  private readonly moves: MoveTable | undefined;
 
   constructor(left: TeamSetup, right: TeamSetup, seed: number, rule: RuleSet = 'standard', opts: BattleOptions = {}) {
     useBounds(this.bounds);
     this.seed = seed;
     this.rule = rule;
     this.learnedOnly = !!opts.learnedOnly;
+    this.moves = opts.moves;
     this.rng = new Rng(seed);
     for (const [team, setup] of [[0, left], [1, right]] as const) {
       for (const p of setup.pieces) {
@@ -130,6 +133,7 @@ export class Battle implements BoardLike {
       promoKind: this.learnedOnly ? null : kind, awakenUsed: false, traveled: 0,
       stats: { originalKind: kind, damageDealt: 0, damageTaken: 0, flankDamageTaken: 0, kills: 0, actions: 0, waits: 0, promotedAt: null, healDone: 0, prevented: 0 },
     };
+    if (this.moves) u.moves = this.moves;
     this.initCount(u);
     this.units.push(u);
     this.grid[y * BOARD_SIZE + x] = u;

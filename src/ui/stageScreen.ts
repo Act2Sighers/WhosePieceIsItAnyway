@@ -1,7 +1,7 @@
 // ステージの画面（連戦）：出撃準備 → 戦闘 → 戦いの間（アップグレード・並べ直し）→ … → ボス戦 → クリア／失敗。
 // ストーリー画面（storyScreen.ts）の中で、フィールドの代わりに出す。駒はキャラクター表示で描く。
 import { Battle, SIM_DT } from '../core/battle';
-import { PIECES, pieceDef, type PieceId } from '../core/pieces';
+import { PIECES, type PieceId } from '../core/pieces';
 import { randomSeed, Rng } from '../core/rng';
 import type { Placement, UnitMods } from '../core/types';
 import { makeEnemy } from '../story/run/enemy';
@@ -9,7 +9,7 @@ import {
   addHelper, afterWin, battleSetups, freeCell, inPlayerZone, isBoss, loadout, runDef, startRun, withRng,
   type RosterPiece, type RunMember, type RunState,
 } from '../story/run/run';
-import { pieceCost } from '../story/run/tables';
+import { pieceCost, STORY_BATTLE, storyPieceDef } from '../story/run/tables';
 import { applyUpgrade, describeMods, needsTarget, targetNote, targetsOf, upgradeText, upgradeTitle, type Upgrade } from '../story/run/upgrades';
 import type { StoryRuntime } from '../story/runtime';
 import { stageById, stageTitle, type StageId, type StageRunDef } from '../story/stages';
@@ -270,7 +270,7 @@ export class StageScreen {
 
   private startBattle(run: RunState) {
     const [l, r] = battleSetups(run);
-    const battle = new Battle(l, r, randomSeed(), 'rich', { learnedOnly: true });
+    const battle = new Battle(l, r, randomSeed(), 'rich', STORY_BATTLE);
     const view = new BattleView(battle, () => {});
     this.phase = { kind: 'battle', run, battle, view, rosters: [], paused: false, acc: 0, clock: 0, endAt: null, shown: false };
     this.sel = null;
@@ -496,7 +496,7 @@ export class StageScreen {
       box.innerHTML = '<p class="hint">盤の駒を選ぶと、ここに強化の内容が出ます。</p>';
       return;
     }
-    const d = pieceDef(t.kind, true);
+    const d = storyPieceDef(t.kind);
     const lines = describeMods(t.kind, t.mods, mine ? team : {});
     const tags = [mine ? '味方' : '敵', t.royal ? '王位' : '', mine && 'helper' in t && t.helper ? '助っ人' : ''].filter(Boolean).join('・');
     box.innerHTML = `

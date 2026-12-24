@@ -1,8 +1,8 @@
-import { BOARD_SIZE, MONTH, PIECES, hanFactor, nakiDelta, pieceDefAt, slideMultiplier, tileColorOfKind, type PieceDef, type TileColor, type Vec } from './pieces';
+import { BOARD_SIZE, MONTH, PIECES, hanFactor, nakiDelta, pieceDefAt, slideMultiplier, tileColorOfKind, type PieceDef, type PieceId, type TileColor, type Vec } from './pieces';
 import { bounds, farColumn, inBounds } from './bounds';
 export { inBounds } from './bounds';
 import { PAWN_CLASS, RICH, SPELLS, type SpellId } from './abilities';
-import type { Action, CutAxis, Team, Unit, Via } from './types';
+import type { Action, CutAxis, MoveTable, Team, Unit, Via } from './types';
 
 export interface BoardLike {
   at(x: number, y: number): Unit | null;
@@ -258,8 +258,24 @@ export function toWorld(v: Vec, team: Team): [number, number] {
 
 /** 駒の今の定義（ルールの性能と、持ち数による動き方を反映） */
 export function defOf(u: Unit): PieceDef {
-  const d = pieceDefAt(u.kind, !!u.rich, u.count, u.team);
+  let d = pieceDefAt(u.kind, !!u.rich, u.count, u.team);
+  if (u.moves) d = movedDef(u.moves, u.kind, d);
   return u.mods ? moddedDef(u, d) : d;
+}
+
+/** 駒種の動きを差し替えた定義（ストーリーモード。表に無い駒種はそのまま） */
+const movedCache = new WeakMap<MoveTable, Map<PieceDef, PieceDef>>();
+export function movedDef(table: MoveTable, kind: PieceId, d: PieceDef): PieceDef {
+  const m = table[kind];
+  if (!m) return d;
+  let c = movedCache.get(table);
+  if (!c) movedCache.set(table, (c = new Map()));
+  let out = c.get(d);
+  if (!out) {
+    out = { ...d, steps: m.steps, slides: m.slides, extraAttacks: m.extraAttacks, pawnDouble: m.pawnDouble };
+    c.set(d, out);
+  }
+  return out;
 }
 
 /** ストーリーモードの強化を足した駒の定義（駒種が変わるまで駒ごとに覚えておく） */
