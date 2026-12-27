@@ -2,6 +2,7 @@
 import { DIRECTION_ABILITIES } from './directions';
 import { EASE_ABILITIES } from './ease';
 import { LEARN_ABILITIES } from './learn';
+import { LONGING_ABILITIES } from './longing';
 import type { AbilityDef } from './types';
 
 const LIST: AbilityDef[] = [];
@@ -48,3 +49,4 @@ export function abilitiesOfGroup(group: string): AbilityDef[] {
 registerAbilities(LEARN_ABILITIES);
 registerAbilities(DIRECTION_ABILITIES);
 registerAbilities(EASE_ABILITIES);
+registerAbilities(LONGING_ABILITIES);

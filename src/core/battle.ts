@@ -1510,7 +1510,7 @@ export class Battle implements BoardLike {
       case 'standard':
       case 'promotion': {
         const from = u.kind;
-        const to = this.rng.pick(PIECES[u.promoKind].promoteTo!);
+        const to = this.pickLottery(u, PIECES[u.promoKind].promoteTo!);
         u.promoKind = null;
         this.changeKind(u, to);
         u.stats.promotedAt = this.time;
@@ -1622,15 +1622,27 @@ export class Battle implements BoardLike {
   /** 【憧れ】ランダムな駒種になり、HPを回復する */
   private longing(u: Unit) {
     const from = u.kind;
-    const to = this.rng.pick(this.longingPool);
+    // 勲章があれば、その中から同じ確率で選ぶ（ストーリーモード）
+    const medals = u.mods?.medals?.length ? u.mods.medals : null;
+    const to = medals ? this.rng.pick(medals) : this.pickLottery(u, this.longingPool);
     this.changeKind(u, to);
-    // 王位を持っている歩兵は、なった先の駒の成りも使える
-    u.promoKind = u.isKing && promotionOf(this.rule, to) ? to : null;
+    // 王位を持っている歩兵は、なった先の駒の成りも使える（ストーリーモードでは、その駒種の栄誉があれば王位が無くても）
+    u.promoKind = (u.isKing || !!u.mods?.honors?.includes(to)) && promotionOf(this.rule, to) ? to : null;
     this.heal(u, u.maxHp * RICH.longingHeal);
     u.skin = { image: `shogi_Hohei-Chan_Longing(${longingLook(to)})`, label: true };
     u.stats.promotedAt = this.time;
     this.emit({ type: 'promote', uid: u.uid, from, to, time: this.time, name: '憧れ' });
     this.activateReady(u);
+  }
+
+  /** 成り先の抽選（優先抽選の倍率があれば重み付き。無ければ同じ確率） */
+  private pickLottery(u: Unit, pool: readonly PieceId[]): PieceId {
+    const w = u.mods?.lotteryWeights;
+    if (!w) return this.rng.pick(pool);
+    const ws = pool.map((k) => w[k] ?? 1);
+    let r = this.rng.next() * ws.reduce((a, b) => a + b, 0);
+    for (let i = 0; i < pool.length; i++) if ((r -= ws[i]) < 0) return pool[i];
+    return pool[pool.length - 1];
   }
 
   /** 使えるようになったらすぐ発動する成り（【灯篭】） */

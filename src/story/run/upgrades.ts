@@ -306,5 +306,11 @@ export function describeMods(kind: PieceId, m: UnitMods, team: Partial<Record<St
     out.push(`成り：${promotionLabel(kind, m.promo)}${p && ease > 0 ? `（${easeLabel(p, ease)}）` : ''}`);
   }
   if (m.awaken) out.push(`王位覚醒：【${awakeningOf('rich', kind)?.name ?? '?'}】`);
+  if (m.medals?.length) out.push(`【憧れ】でなる駒：${m.medals.map((k) => PIECES[k].name).join('・')}`);
+  if (m.honors?.length) out.push(`王位が無くても成りを使える【憧れ】の成り先：${m.honors.map((k) => PIECES[k].name).join('・')}`);
+  if (m.lotteryWeights) {
+    const ks = (Object.entries(m.lotteryWeights) as [PieceId, number][]).filter(([, v]) => v > 1).sort((a, b) => b[1] - a[1]);
+    if (ks.length) out.push(`選ばれやすい成り先：${ks.map(([k, v]) => `${PIECES[k].name}×${v}`).join('・')}`);
+  }
   return out;
 }

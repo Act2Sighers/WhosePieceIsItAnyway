@@ -80,6 +80,12 @@ export function mergeMods(a: UnitMods, b: UnitMods): UnitMods {
   if (b.promo) out.promo = b.promo;
   if (b.promoEase !== undefined) out.promoEase = Math.max(out.promoEase ?? 0, b.promoEase);
   if (b.awaken) out.awaken = true;
+  for (const k of ['medals', 'honors'] as const) if (b[k]?.length) out[k] = [...new Set([...(out[k] ?? []), ...b[k]!])];
+  if (b.lotteryWeights) {
+    const w = { ...(out.lotteryWeights ?? {}) };
+    for (const [k, v] of Object.entries(b.lotteryWeights) as [PieceId, number][]) w[k] = (w[k] ?? 1) * v;
+    out.lotteryWeights = w;
+  }
   return out;
 }
 

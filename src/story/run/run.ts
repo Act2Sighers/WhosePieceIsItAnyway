@@ -186,6 +186,15 @@ export function parseMods(v: unknown): UnitMods {
   if (o.promo === 'standard' || o.promo === 'rich') out.promo = o.promo;
   if (isInt(o.promoEase, 0, 3)) out.promoEase = o.promoEase;
   if (o.awaken === true) out.awaken = true;
+  for (const k of ['medals', 'honors'] as const) {
+    const ks = Array.isArray(o[k]) ? (o[k] as unknown[]).filter(isKind) : [];
+    if (ks.length) out[k] = ks;
+  }
+  if (o.lotteryWeights && typeof o.lotteryWeights === 'object') {
+    const w: Partial<Record<PieceId, number>> = {};
+    for (const [k, v] of Object.entries(o.lotteryWeights)) if (isKind(k) && isNum(v) && (v as number) > 0) w[k] = v as number;
+    if (Object.keys(w).length) out.lotteryWeights = w;
+  }
   return out;
 }
 

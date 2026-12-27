@@ -40,6 +40,12 @@ export interface UnitMods {
   promo?: 'standard' | 'rich';
   promoEase?: number;
   awaken?: boolean;
+  /** 【憧れ】でなる駒種を、この中から同じ確率で選ぶ（勲章） */
+  medals?: PieceId[];
+  /** 【憧れ】でこの駒種になったとき、王位が無くてもその駒種の成りを使える（栄誉） */
+  honors?: PieceId[];
+  /** 成り先を抽選で決める成りで、駒種ごとの選ばれやすさの倍率（優先抽選。書かれていない駒種は1） */
+  lotteryWeights?: Partial<Record<PieceId, number>>;
 }
 
 /** 駒種の動き（steps・slides・extraAttacks は [前方, 横] のローカル座標） */
