@@ -81,6 +81,18 @@ export function mergeMods(a: UnitMods, b: UnitMods): UnitMods {
   if (b.promoEase !== undefined) out.promoEase = Math.max(out.promoEase ?? 0, b.promoEase);
   if (b.awaken) out.awaken = true;
   for (const k of ['medals', 'honors'] as const) if (b[k]?.length) out[k] = [...new Set([...(out[k] ?? []), ...b[k]!])];
+  if (b.flame) {
+    const f = out.flame;
+    const n = b.flame;
+    out.flame = {
+      on: [...new Set([...(f?.on ?? []), ...n.on])],
+      ...(f?.orange || n.orange ? { orange: (f?.orange ?? 0) + (n.orange ?? 0) } : {}),
+      ...(f?.blue || n.blue ? { blue: (f?.blue ?? 0) + (n.blue ?? 0) } : {}),
+      ...(f?.green || n.green ? { green: (f?.green ?? 0) + (n.green ?? 0) } : {}),
+      ...(f?.silver || n.silver ? { silver: Math.min(f?.silver ?? Infinity, n.silver ?? Infinity) } : {}),
+      ...(f?.gold || n.gold ? { gold: true } : {}),
+    };
+  }
   if (b.morph) {
     const mo = { ...(out.morph ?? {}) };
     for (const [k, v] of Object.entries(b.morph) as [MorphKey, MorphPart][]) {

@@ -2,7 +2,7 @@ import { BOARD_SIZE, MONTH, PIECES, hanFactor, nakiDelta, pieceDefAt, slideMulti
 import { bounds, farColumn, inBounds } from './bounds';
 export { inBounds } from './bounds';
 import { PAWN_CLASS, RICH, SPELLS, type SpellId } from './abilities';
-import type { Action, CutAxis, MorphKey, MoveTable, Team, Unit, Via } from './types';
+import type { Action, CutAxis, FlameMods, MorphKey, MoveTable, Team, Unit, Via } from './types';
 
 export interface BoardLike {
   at(x: number, y: number): Unit | null;
@@ -282,6 +282,12 @@ export function movedDef(table: MoveTable, kind: PieceId, d: PieceDef): PieceDef
 export function morphOf(u: Unit, key: MorphKey): number {
   const m = u.mods?.morph?.[key];
   return m && m.on.includes(u.kind) ? m.amount : 0;
+}
+
+/** 炎の強化（今の駒種が【成り】の成り先でなければ無し） */
+export function flameOf(u: Unit): FlameMods | undefined {
+  const f = u.mods?.flame;
+  return f && f.on.includes(u.kind) ? f : undefined;
 }
 
 /** 行動ゲージの溜まる速さの倍率（ストーリーモードの強化） */

@@ -613,5 +613,7 @@ export const DAMAGE_SPREAD = 0.1;
 
 /** 突進攻撃のダメージ倍率。n = 攻撃前に移動したマス数（0 は隣接への「突き」） */
 export function slideMultiplier(n: number): number {
-  return n === 0 ? 0.75 : 0.6 + 0.4 * n;
+  return n === 0 ? 0.75 : 0.6 + SLIDE_PER_SQUARE * n;
 }
+/** 突進攻撃で、移動したマス1つごとに増えるダメージ倍率 */
+export const SLIDE_PER_SQUARE = 0.4;

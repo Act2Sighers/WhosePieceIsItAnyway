@@ -1,11 +1,11 @@
 import {
-  BOARD_SIZE, COUNT_MAX, DAMAGE_SPREAD, GROWTH, MONTH, NAKI, PIECES, ROYAL_HP_BONUS, START_JITTER, STIFF_PER_SQUARE, TIME_LIMIT, WAIT_FACTOR,
+  BOARD_SIZE, COUNT_MAX, DAMAGE_SPREAD, GROWTH, MONTH, NAKI, PIECES, ROYAL_HP_BONUS, SLIDE_PER_SQUARE, START_JITTER, STIFF_PER_SQUARE, TIME_LIMIT, WAIT_FACTOR,
   maxHpOf, monthAt, type PieceId,
 } from './pieces';
 import { Rng } from './rng';
 import { allCells, fullBounds, inBounds as inBoard, useBounds, type Bounds } from './bounds';
 import {
-  KNIGHT_JUMPS, aimLightning, morphOf, speedFactor, attackMultiplier, blazeCells, blessCells, cutCells, gatePath, dashPath, evokeFactor, evokeTargets, foesOn, strikeLine, waveDamage, waveStreams, canAct, canBeHealed, chattyFactor, dayPhase, defOf, isEdgeCell, lunarFactor, onSunLine, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
+  KNIGHT_JUMPS, aimLightning, flameOf, morphOf, speedFactor, attackMultiplier, blazeCells, blessCells, cutCells, gatePath, dashPath, evokeFactor, evokeTargets, foesOn, strikeLine, waveDamage, waveStreams, canAct, canBeHealed, chattyFactor, dayPhase, defOf, isEdgeCell, lunarFactor, onSunLine, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
   aimOnslaught, canNaki, hanOf, isBlooming, monthOf, lightningCells, lightningDamageAt, liveCogs, nakiResult, royalTrait, slideDamage,
   type BoardLike,
 } from './rules';
@@ -566,6 +566,18 @@ export class Battle implements BoardLike {
     useBounds(this.bounds);
     this.time += dt;
 
+    // 銀の炎：一定時間ごとに装甲1を得る（装甲が残っていれば得ない）
+    if (this.learnedOnly) {
+      for (const u of this.units) {
+        const iv = u.alive ? flameOf(u)?.silver : undefined;
+        if (!iv) continue;
+        u.silverAt ??= this.time + iv;
+        if (this.time < u.silverAt) continue;
+        u.silverAt = this.time + iv;
+        if (!u.armor || u.armor.count <= 0 || this.time >= u.armor.until) u.armor = { count: 1, until: Infinity, src: u };
+      }
+    }
+
     // 爆発待ちの駒
     for (const u of this.units) {
       if (u.alive && u.bombAt !== undefined && this.time >= u.bombAt) {
@@ -807,6 +819,9 @@ export class Battle implements BoardLike {
       this.moveUnit(u, a.endX, a.endY);
     }
     let base = a.mode === 'slide' ? slideDamage(def, a.dist) : a.mode === 'cannon' ? RICH.cannonDamage : def.stepAtk;
+    // 蒼の炎：突進の移動距離による上乗せ分が増える
+    const flame = flameOf(u);
+    if (flame?.blue && a.mode === 'slide' && a.dist > 0) base += def.atk * SLIDE_PER_SQUARE * a.dist * flame.blue;
     // 【シークレット・サーカス】スナップ
     if (a.snap) base *= RICH.snapRatio;
     // 【壁蹴り】折り返した突進／【圧倒】1マス以上進んでからの突進
@@ -818,6 +833,8 @@ export class Battle implements BoardLike {
     const reach = a.mode === 'step' ? cheb(u.x, u.y, a.target.x, a.target.y) : 0;
     const range = reach === 1 ? morphOf(u, 'near') : reach === 2 ? morphOf(u, 'far') : 0;
     base *= 1 + range;
+    // 橙の炎・翠の炎（突進でない1マス先・2マス先への攻撃）
+    if (flame) base *= 1 + ((reach === 1 ? flame.orange : reach === 2 ? flame.green : 0) ?? 0);
     const t = a.target;
     const tx = t.x, ty = t.y;
     let dmg = Math.max(1, Math.round(base * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
@@ -1518,6 +1535,8 @@ export class Battle implements BoardLike {
         const to = this.pickLottery(u, PIECES[u.promoKind].promoteTo!);
         u.promoKind = null;
         this.changeKind(u, to);
+        // 金の炎：攻撃の代わりに回復を選べるようになる
+        if (flameOf(u)?.gold) u.canMend = true;
         u.stats.promotedAt = this.time;
         this.emit({ type: 'promote', uid: u.uid, from, to, time: this.time, name: this.rule === 'rich' ? p.name : undefined });
         break;

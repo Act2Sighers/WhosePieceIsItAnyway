@@ -308,6 +308,14 @@ export function describeMods(kind: PieceId, m: UnitMods, team: Partial<Record<St
   if (m.awaken) out.push(`王位覚醒：【${awakeningOf('rich', kind)?.name ?? '?'}】`);
   if (m.medals?.length) out.push(`【憧れ】でなる駒：${m.medals.map((k) => PIECES[k].name).join('・')}`);
   if (m.honors?.length) out.push(`王位が無くても成りを使える【憧れ】の成り先：${m.honors.map((k) => PIECES[k].name).join('・')}`);
+  if (m.flame) {
+    const f = m.flame;
+    const parts = [
+      f.orange && `1マス先への攻撃+${Math.round(f.orange * 100)}%`, f.blue && `突進の距離の上乗せ+${Math.round(f.blue * 100)}%`,
+      f.green && `2マス先への攻撃+${Math.round(f.green * 100)}%`, f.silver && `${f.silver}秒ごとに装甲1`, f.gold && '回復を選べる',
+    ].filter(Boolean);
+    if (parts.length) out.push(`【成り】の後：${parts.join('・')}`);
+  }
   if (m.morph) {
     const NAME = { hp: 'HP', atk: '攻撃力', speed: '行動速度', near: '1マス先への攻撃', far: '2マス先への攻撃', stiff: '特殊な移動の硬直の短縮' } as const;
     const parts = (Object.entries(m.morph) as [keyof typeof NAME, { amount: number }][]).map(([k, v]) => `${NAME[k]}+${Math.round(v.amount * 100)}%`);

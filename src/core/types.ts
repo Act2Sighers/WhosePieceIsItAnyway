@@ -48,6 +48,21 @@ export interface UnitMods {
   lotteryWeights?: Partial<Record<PieceId, number>>;
   /** 変身系：成り・王位覚醒で on の駒種になっている間だけ働く強化（amount は割合） */
   morph?: Partial<Record<MorphKey, MorphPart>>;
+  /** 【成り】専用（炎）：on の駒種（【成り】の成り先）になっている間だけ働く */
+  flame?: FlameMods;
+}
+
+/**
+ * 炎：orange・green＝突進でない1マス先・2マス先への攻撃のダメージの上乗せ（割合）／blue＝突進の移動距離によるダメージの上乗せ（割合）／
+ * silver＝装甲1を得る間隔（秒。累積しない）／gold＝攻撃の代わりに回復を選べる
+ */
+export interface FlameMods {
+  on: PieceId[];
+  orange?: number;
+  blue?: number;
+  green?: number;
+  silver?: number;
+  gold?: boolean;
 }
 
 /** 変身系の強化の種類：hp・atk・speed＝割合の上乗せ／near・far＝1マス先・2マス先への攻撃のダメージと直後の行動ゲージ／stiff＝特殊な移動の硬直が緩む */
@@ -176,6 +191,8 @@ export interface Unit {
   guardedBy?: Unit;
   /** 【鏡の使命】の装甲（src は付けた駒） */
   armor?: { count: number; until: number; src: Unit };
+  /** 銀の炎：次に装甲を得る時刻 */
+  silverAt?: number;
   /** 能力で生み出した駒（実り・羽の民）の生みの親 */
   summoner?: Unit;
   /** 【開発】【発見】で得た技（跳弾・圧倒・壁蹴り・氷雨・砲撃・鎌鼬） */

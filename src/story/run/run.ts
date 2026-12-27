@@ -192,6 +192,16 @@ export function parseMods(v: unknown): UnitMods {
     const ks = Array.isArray(o[k]) ? (o[k] as unknown[]).filter(isKind) : [];
     if (ks.length) out[k] = ks;
   }
+  if (o.flame && typeof o.flame === 'object') {
+    const f = o.flame as Record<string, unknown>;
+    const on = Array.isArray(f.on) ? (f.on as unknown[]).filter(isKind) : [];
+    if (on.length) {
+      const fl: NonNullable<UnitMods['flame']> = { on };
+      for (const k of ['orange', 'blue', 'green', 'silver'] as const) if (isNum(f[k]) && (f[k] as number) > 0) fl[k] = f[k] as number;
+      if (f.gold === true) fl.gold = true;
+      out.flame = fl;
+    }
+  }
   if (o.morph && typeof o.morph === 'object') {
     const mo: NonNullable<UnitMods['morph']> = {};
     for (const [k, v] of Object.entries(o.morph as Record<string, unknown>)) {
