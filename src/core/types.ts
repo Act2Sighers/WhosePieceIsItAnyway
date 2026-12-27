@@ -50,6 +50,10 @@ export interface UnitMods {
   morph?: Partial<Record<MorphKey, MorphPart>>;
   /** 【成り】専用（炎）：on の駒種（【成り】の成り先）になっている間だけ働く */
   flame?: FlameMods;
+  /** 【昇格】専用：成り先を抽選で決める成り（【昇格】）の発動時に修得する技・法術 */
+  onPromote?: { techniques?: Technique[]; spells?: SpellId[] };
+  /** 法力体質：法力の上限（元の上限と比べて大きい方。法力を持つ駒種だけ） */
+  rulumMax?: number;
 }
 
 /**
@@ -197,6 +201,8 @@ export interface Unit {
   summoner?: Unit;
   /** 【開発】【発見】で得た技（跳弾・圧倒・壁蹴り・氷雨・砲撃・鎌鼬） */
   technique?: Technique;
+  /** ストーリーモードの【昇格】専用で修得した技（technique と違い、技ごとに決まった向きの行動にだけ働く） */
+  techniques?: Technique[];
   /** 【手管】この駒を歯車にしている主人（黒のクイーン） */
   master?: Unit;
   /** 【手管】この駒の歯車（主人のみ。倒れた歯車も残る） */

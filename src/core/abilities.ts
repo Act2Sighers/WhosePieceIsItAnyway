@@ -269,8 +269,10 @@ export const RULUM_MAX: Partial<Record<PieceId, number>> = { CP: 3, KL: 3, CA: 5
 
 /** 法力を持つなら、その上限（持たないなら 0） */
 export function rulumMax(u: Unit): number {
-  const m = u.rich ? RULUM_MAX[u.kind] : undefined;
-  if (!m) return 0;
+  const base = u.rich ? RULUM_MAX[u.kind] : undefined;
+  if (!base) return 0;
+  // 法力体質（ストーリーモード）：上限は元の上限と比べて大きい方
+  const m = Math.max(base, u.mods?.rulumMax ?? 0);
   if (u.spells?.length) return m;
   const o = u.stats.originalKind;
   // 【憧れ】でなった駒：王位を持っていれば、なった先の駒の成りで法術を修得できる

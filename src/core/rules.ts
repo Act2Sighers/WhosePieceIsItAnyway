@@ -2,7 +2,7 @@ import { BOARD_SIZE, MONTH, PIECES, hanFactor, nakiDelta, pieceDefAt, slideMulti
 import { bounds, farColumn, inBounds } from './bounds';
 export { inBounds } from './bounds';
 import { PAWN_CLASS, RICH, SPELLS, type SpellId } from './abilities';
-import type { Action, CutAxis, FlameMods, MorphKey, MoveTable, Team, Unit, Via } from './types';
+import type { Action, CutAxis, FlameMods, MorphKey, MoveTable, Team, Technique, Unit, Via } from './types';
 
 export interface BoardLike {
   at(x: number, y: number): Unit | null;
@@ -284,6 +284,29 @@ export function morphOf(u: Unit, key: MorphKey): number {
   return m && m.on.includes(u.kind) ? m.amount : 0;
 }
 
+/** 技を持っているか */
+export function hasTech(u: Unit | undefined, t: Technique): boolean {
+  return !!u && (u.technique === t || !!u.techniques?.includes(t));
+}
+
+/**
+ * 技が、向き (dx,dy) の行動に働くか。成りで修得した技（technique）は向きによらず働く。
+ * 【昇格】専用で修得した技（techniques）は、圧倒は縦横の突進、壁蹴り・鎌鼬は斜めの行動、跳弾・氷雨は桂馬跳びの位置への行動にだけ働く
+ */
+export function techFor(u: Unit, t: Technique, dx: number, dy: number): boolean {
+  if (u.technique === t) return true;
+  if (!u.techniques?.includes(t)) return false;
+  const ax = Math.abs(dx), ay = Math.abs(dy);
+  switch (t) {
+    case 'overwhelm': return ax === 0 || ay === 0;
+    case 'wallKick':
+    case 'gale': return ax !== 0 && ay !== 0 && ax === ay;
+    case 'ricochet':
+    case 'hail': return (ax === 1 && ay === 2) || (ax === 2 && ay === 1);
+    default: return true;
+  }
+}
+
 /** 炎の強化（今の駒種が【成り】の成り先でなければ無し） */
 export function flameOf(u: Unit): FlameMods | undefined {
   const f = u.mods?.flame;
@@ -524,10 +547,9 @@ function generateAll(board: BoardLike, u: Unit): Action[] {
   }
 
   // 突進型（【海峡渡り】の王駒は味方を飛び越えて進める。【壁蹴り】なら盤の端で1回折り返せる）
-  const wallKick = u.technique === 'wallKick';
   for (const v of def.slides) {
     const [dx, dy] = toWorld(v, u.team);
-    const { cells, bounce } = slideLine(u.x, u.y, dx, dy, wallKick);
+    const { cells, bounce } = slideLine(u.x, u.y, dx, dy, techFor(u, 'wallKick', dx, dy));
     const via: Via | undefined = bounce > 0 ? cells[bounce - 1] : undefined;
     for (let i = 0; i < cells.length; i++) {
       const [x, y] = cells[i];
@@ -556,7 +578,7 @@ function generateAll(board: BoardLike, u: Unit): Action[] {
   }
 
   // 【砲撃】上下左右それぞれで最も近い駒が敵なら、動かずに撃てる
-  if (u.technique === 'cannon') {
+  if (hasTech(u, 'cannon')) {
     for (const t of cannonTargets(board, u, u.x, u.y)) {
       out.push({ kind: 'attack', mode: 'cannon', target: t, endX: u.x, endY: u.y, dist: Math.max(Math.abs(t.x - u.x), Math.abs(t.y - u.y)) });
     }
@@ -607,7 +629,7 @@ function snapActions(board: BoardLike, u: Unit, cells: [number, number][], bounc
       if (!t) continue;
       out.push({ kind: 'attack', mode: 'slide', target: t, endX: ex, endY: ey, dist: k, via: v2, snap: true });
       // 壁蹴り：スナップした敵を壁にして、その側の向きだけ反転する
-      if (u.technique !== 'wallKick' || bounced) continue;
+      if (!techFor(u, 'wallKick', dx0, dy0) || bounced) continue;
       const other = snaps[1 - s];
       if (!free(other[0], other[1])) continue;
       const ndx = s === 0 ? -dx : dx, ndy = s === 1 ? -dy : dy;

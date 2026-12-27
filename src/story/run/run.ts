@@ -4,7 +4,8 @@
 // 戦いの間の状態はセーブに入れられる（中断セーブ）。次の戦いの敵とアップグレードの3択は、戦いの間に入った時点で決まる。
 import { PIECES, type PieceId, type Vec } from '../../core/pieces';
 import { Rng } from '../../core/rng';
-import type { MorphKey, Placement, TeamSetup, UnitMods } from '../../core/types';
+import type { MorphKey, Placement, TeamSetup, Technique, UnitMods } from '../../core/types';
+import { SPELLS, type SpellId } from '../../core/abilities';
 import { isStageId, stageById, type StageId, type StageRunDef } from '../stages';
 import { isBossBattle, makeEnemy } from './enemy';
 import { pieceCost, TEAM_MAX, type StatKey } from './tables';
@@ -13,6 +14,7 @@ import { holderMods } from '../abilities/rules';
 import type { AbilityHolder } from '../abilities/types';
 
 const MORPH_KEYS: MorphKey[] = ['hp', 'atk', 'speed', 'near', 'far', 'stiff'];
+const TECHNIQUES: Technique[] = ['ricochet', 'overwhelm', 'wallKick', 'hail', 'cannon', 'gale'];
 
 /** 常駐駒：ステージに連れていける駒（1体ずつ別の個体） */
 export interface RosterPiece {
@@ -192,6 +194,13 @@ export function parseMods(v: unknown): UnitMods {
     const ks = Array.isArray(o[k]) ? (o[k] as unknown[]).filter(isKind) : [];
     if (ks.length) out[k] = ks;
   }
+  if (o.onPromote && typeof o.onPromote === 'object') {
+    const p = o.onPromote as Record<string, unknown>;
+    const techs = Array.isArray(p.techniques) ? (p.techniques as unknown[]).filter((t): t is Technique => typeof t === 'string' && TECHNIQUES.includes(t as Technique)) : [];
+    const spells = Array.isArray(p.spells) ? (p.spells as unknown[]).filter((s): s is SpellId => typeof s === 'string' && s in SPELLS) : [];
+    if (techs.length || spells.length) out.onPromote = { ...(techs.length ? { techniques: techs } : {}), ...(spells.length ? { spells } : {}) };
+  }
+  if (isNum(o.rulumMax) && (o.rulumMax as number) > 0) out.rulumMax = o.rulumMax as number;
   if (o.flame && typeof o.flame === 'object') {
     const f = o.flame as Record<string, unknown>;
     const on = Array.isArray(f.on) ? (f.on as unknown[]).filter(isKind) : [];

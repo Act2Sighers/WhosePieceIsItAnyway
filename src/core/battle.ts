@@ -5,7 +5,7 @@ import {
 import { Rng } from './rng';
 import { allCells, fullBounds, inBounds as inBoard, useBounds, type Bounds } from './bounds';
 import {
-  KNIGHT_JUMPS, aimLightning, flameOf, morphOf, speedFactor, attackMultiplier, blazeCells, blessCells, cutCells, gatePath, dashPath, evokeFactor, evokeTargets, foesOn, strikeLine, waveDamage, waveStreams, canAct, canBeHealed, chattyFactor, dayPhase, defOf, isEdgeCell, lunarFactor, onSunLine, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
+  KNIGHT_JUMPS, aimLightning, flameOf, hasTech, techFor, morphOf, speedFactor, attackMultiplier, blazeCells, blessCells, cutCells, gatePath, dashPath, evokeFactor, evokeTargets, foesOn, strikeLine, waveDamage, waveStreams, canAct, canBeHealed, chattyFactor, dayPhase, defOf, isEdgeCell, lunarFactor, onSunLine, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
   aimOnslaught, canNaki, hanOf, isBlooming, monthOf, lightningCells, lightningDamageAt, liveCogs, nakiResult, royalTrait, slideDamage,
   type BoardLike,
 } from './rules';
@@ -790,8 +790,11 @@ export class Battle implements BoardLike {
       if (this.result) return;
       const moved = a.slide ? a.dist : cheb(fx, fy, a.x, a.y);
       // 【氷雨】【鎌鼬】
-      if (u.technique === 'hail') this.sweep(u, 'hail', hailCells(fx, fy, a.x, a.y), RICH.hailDamage);
-      else if (u.technique === 'gale') this.sweep(u, 'gale', galeCells(a.x, a.y), galeDamage(RICH.galeBase, moved));
+      if (techFor(u, 'hail', a.x - fx, a.y - fy)) {
+        this.sweep(u, 'hail', hailCells(fx, fy, a.x, a.y), RICH.hailDamage);
+        if (this.result || !u.alive) return;
+      }
+      if (techFor(u, 'gale', a.x - fx, a.y - fy)) this.sweep(u, 'gale', galeCells(a.x, a.y), galeDamage(RICH.galeBase, moved));
       if (this.result || !u.alive) return;
       // 【マタタビ・アクロバット】
       if (royalTrait(u).gust) {
@@ -826,7 +829,7 @@ export class Battle implements BoardLike {
     if (a.snap) base *= RICH.snapRatio;
     // 【壁蹴り】折り返した突進／【圧倒】1マス以上進んでからの突進
     if (a.mode === 'slide' && a.via) base *= RICH.wallKickSlide;
-    const overwhelm = u.technique === 'overwhelm' && a.mode === 'slide' && a.dist > 0;
+    const overwhelm = a.mode === 'slide' && a.dist > 0 && techFor(u, 'overwhelm', a.target.x - fx, a.target.y - fy);
     if (overwhelm) base *= 1 + RICH.overwhelmBonus;
     base *= mul;
     // 変身系の近距離・遠距離強化（突進でない1マス先・2マス先への攻撃）
@@ -861,12 +864,12 @@ export class Battle implements BoardLike {
       }
     }
     // 【跳弾】（【フルオート・タレット】のタレットは、持ち主が跳弾を修得していれば跳弾が起きる）
-    if (u.technique === 'ricochet' || (u.kind === 'TR' && u.summoner?.technique === 'ricochet')) {
+    if (techFor(u, 'ricochet', tx - fx, ty - fy) || (u.kind === 'TR' && hasTech(u.summoner, 'ricochet'))) {
       this.ricochet(u, t, tx, ty, raw);
       if (this.result) return;
     }
     // 【鎌鼬】突進攻撃で動いた場合も起きる
-    if (u.technique === 'gale' && a.mode === 'slide' && a.dist > 0) {
+    if (a.mode === 'slide' && a.dist > 0 && techFor(u, 'gale', tx - fx, ty - fy)) {
       this.sweep(u, 'gale', galeCells(u.x, u.y).filter(([x, y]) => this.at(x, y) !== t), galeDamage(RICH.galeBase, a.dist));
       if (this.result || !u.alive) return;
     }
@@ -1042,7 +1045,7 @@ export class Battle implements BoardLike {
       u.stats.healDone += amount;
       this.emit({ type: 'relay', uid: u.uid, target: r.uid, fx, fy, rx: vx, ry: vy, tx, ty, heal: amount, time: this.time });
     }
-    if (u.technique === 'hail') {
+    if (hasTech(u, 'hail')) {
       const seen = new Set<number>();
       const cells = [...hailCells(fx, fy, vx, vy), ...hailCells(vx, vy, tx, ty)].filter(([x, y]) => {
         const k = y * BOARD_SIZE + x;
@@ -1537,6 +1540,7 @@ export class Battle implements BoardLike {
         this.changeKind(u, to);
         // 金の炎：攻撃の代わりに回復を選べるようになる
         if (flameOf(u)?.gold) u.canMend = true;
+        if (u.mods?.onPromote && this.rule === 'rich') this.promoteLearn(u, p.name);
         u.stats.promotedAt = this.time;
         this.emit({ type: 'promote', uid: u.uid, from, to, time: this.time, name: this.rule === 'rich' ? p.name : undefined });
         break;
@@ -1661,6 +1665,16 @@ export class Battle implements BoardLike {
     u.stats.promotedAt = this.time;
     this.emit({ type: 'promote', uid: u.uid, from, to, time: this.time, name: '憧れ' });
     this.activateReady(u);
+  }
+
+  /** 【昇格】専用（ストーリーモード）：昇格の発動時に技・法術を修得する */
+  private promoteLearn(u: Unit, name: string) {
+    const o = u.mods!.onPromote!;
+    const techs = (o.techniques ?? []).filter((t) => !hasTech(u, t));
+    if (techs.length) u.techniques = [...(u.techniques ?? []), ...techs];
+    const spells = (o.spells ?? []).filter((s) => this.learnSpell(u, s));
+    const parts = [...techs.map((t) => TECHNIQUE_NAME[t]), ...spells.map((s) => `法術「${SPELLS[s].name}」`)];
+    if (parts.length) this.emit({ type: 'ability', uid: u.uid, name, royal: false, text: `${parts.join('・')}を修得した`, time: this.time });
   }
 
   /** 成り先の抽選（優先抽選の倍率があれば重み付き。無ければ同じ確率） */

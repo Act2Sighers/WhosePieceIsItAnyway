@@ -1,7 +1,8 @@
 // 戦いの間に選ぶアップグレード（ステージ内の一時強化）。
 // 表から重複なしで3つ出し、プレイヤーはそのうち1つを選ぶ（見送りもできる。選び直しは無い）。
 // 1体向けのものは、選んだ後で対象の駒を選ぶ。
-import { PROMO_EASE_MAX, RICH, awakeningOf, easablePromotion, promotionOf, type PromotionInfo } from '../../core/abilities';
+import { PROMO_EASE_MAX, RICH, SPELLS, awakeningOf, easablePromotion, promotionOf, type PromotionInfo } from '../../core/abilities';
+import { TECHNIQUE_NAME } from '../../core/battle';
 import { PIECES, type PieceId, type Vec } from '../../core/pieces';
 import type { Rng } from '../../core/rng';
 import type { UnitMods } from '../../core/types';
@@ -308,6 +309,11 @@ export function describeMods(kind: PieceId, m: UnitMods, team: Partial<Record<St
   if (m.awaken) out.push(`王位覚醒：【${awakeningOf('rich', kind)?.name ?? '?'}】`);
   if (m.medals?.length) out.push(`【憧れ】でなる駒：${m.medals.map((k) => PIECES[k].name).join('・')}`);
   if (m.honors?.length) out.push(`王位が無くても成りを使える【憧れ】の成り先：${m.honors.map((k) => PIECES[k].name).join('・')}`);
+  if (m.onPromote) {
+    const parts = [...(m.onPromote.techniques ?? []).map((t) => TECHNIQUE_NAME[t]), ...(m.onPromote.spells ?? []).map((sp) => `法術「${SPELLS[sp].name}」`)];
+    if (parts.length) out.push(`【昇格】で修得：${parts.join('・')}`);
+  }
+  if (m.rulumMax) out.push(`法力の上限：${m.rulumMax}以上`);
   if (m.flame) {
     const f = m.flame;
     const parts = [

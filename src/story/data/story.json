@@ -310,7 +310,15 @@
         {"type":"abilityGroup","group":"王位覚醒の修得","conds":[]},
         {"type":"abilityGroup","group":"行動方向（攻撃だけ）","conds":[]},
         {"type":"abilityGroup","group":"行動方向（移動と攻撃）","conds":[]},
-        {"type":"abilityGroup","group":"行動方向（突進）","conds":[]}
+        {"type":"abilityGroup","group":"行動方向（突進）","conds":[]},
+        {"type":"abilityGroup","group":"成り条件緩和","conds":[]},
+        {"type":"abilityGroup","group":"変身系","conds":[]},
+        {"type":"abilityGroup","group":"成り先抽選支援","conds":[]},
+        {"type":"abilityGroup","group":"【憧れ】専用（勲章）","conds":[]},
+        {"type":"abilityGroup","group":"【憧れ】専用（栄誉）","conds":[]},
+        {"type":"abilityGroup","group":"【成り】専用（炎）","conds":[]},
+        {"type":"abilityGroup","group":"【昇格】専用","conds":[]},
+        {"type":"abilityGroup","group":"チャトランガ駒専用","conds":[]}
       ]}
   ]
 }

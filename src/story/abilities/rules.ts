@@ -81,6 +81,14 @@ export function mergeMods(a: UnitMods, b: UnitMods): UnitMods {
   if (b.promoEase !== undefined) out.promoEase = Math.max(out.promoEase ?? 0, b.promoEase);
   if (b.awaken) out.awaken = true;
   for (const k of ['medals', 'honors'] as const) if (b[k]?.length) out[k] = [...new Set([...(out[k] ?? []), ...b[k]!])];
+  if (b.onPromote) {
+    const o = out.onPromote ?? {};
+    out.onPromote = {
+      ...(o.techniques || b.onPromote.techniques ? { techniques: [...new Set([...(o.techniques ?? []), ...(b.onPromote.techniques ?? [])])] } : {}),
+      ...(o.spells || b.onPromote.spells ? { spells: [...new Set([...(o.spells ?? []), ...(b.onPromote.spells ?? [])])] } : {}),
+    };
+  }
+  if (b.rulumMax) out.rulumMax = Math.max(out.rulumMax ?? 0, b.rulumMax);
   if (b.flame) {
     const f = out.flame;
     const n = b.flame;

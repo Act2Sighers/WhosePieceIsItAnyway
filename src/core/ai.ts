@@ -3,7 +3,7 @@
 import { BOARD_SIZE, PIECES, ROYAL_VALUE, STIFF_PER_SQUARE, WAIT_FACTOR, type PieceDef } from './pieces';
 import {
   KNIGHT_JUMPS, ORTHO4, aimLightning, blessCells, cutCells, gatePath, attackMultiplier, canAct, canBeHealed, cannonTargets, blazeCells, chattyFactor, dashPath, defOf, evokeTargets, foesOn, lightningCells, lightningDamageAt, strikeLine, waveDamage, waveStreams, forwardSign, galeCells, galeDamage, generateActions, hailCells, hasAdjacentMove, inBounds,
-  isCounted, isTargetable, onSunLine, royalTrait, slideDamage, slideLine, toWorld, type BoardLike,
+  hasTech, isCounted, isTargetable, techFor, onSunLine, royalTrait, slideDamage, slideLine, toWorld, type BoardLike,
 } from './rules';
 import { boardHeight, boardWidth, farColumn } from './bounds';
 import { PAWN_CLASS, RICH, SPELLS, devotionTarget, inPromotionZone, promotionGain, unitPromotion } from './abilities';
@@ -178,10 +178,10 @@ function hasAnyMoveFrom(def: PieceDef, team: Unit['team'], x: number, y: number,
 }
 
 /** 突進で i マス進んでから当てたときのダメージ（【壁蹴り】【圧倒】込み） */
-function slideHit(u: Unit, i: number, bounced: boolean): number {
+function slideHit(u: Unit, i: number, bounced: boolean, dx: number, dy: number): number {
   let d = slideDamage(defOf(u), i);
   if (bounced) d *= RICH.wallKickSlide;
-  if (u.technique === 'overwhelm' && i > 0) d *= 1 + RICH.overwhelmBonus;
+  if (i > 0 && techFor(u, 'overwhelm', dx, dy)) d *= 1 + RICH.overwhelmBonus;
   return d;
 }
 
@@ -189,7 +189,7 @@ function slideHit(u: Unit, i: number, bounced: boolean): number {
 function attackDamage(ctx: AiContext, u: Unit, a: Extract<Action, { kind: 'attack' }>): number {
   const mul = attackMultiplier(ctx, u);
   if (a.mode === 'cannon') return RICH.cannonDamage * mul;
-  if (a.mode === 'slide') return slideHit(u, a.dist, !!a.via) * mul * (a.snap ? RICH.snapRatio : 1);
+  if (a.mode === 'slide') return slideHit(u, a.dist, !!a.via, a.target.x - u.x, a.target.y - u.y) * mul * (a.snap ? RICH.snapRatio : 1);
   return defOf(u).stepAtk * mul;
 }
 
@@ -233,10 +233,10 @@ function addThreat(ctx: AiContext, map: Float32Array, e: Unit, ex: number, ey: n
   }
   for (const v of def.slides) {
     const [dx, dy] = toWorld(v, e.team);
-    const { cells, bounce } = slideLine(ex, ey, dx, dy, e.technique === 'wallKick');
+    const { cells, bounce } = slideLine(ex, ey, dx, dy, techFor(e, 'wallKick', dx, dy));
     for (let i = 0; i < cells.length; i++) {
       const [x, y] = cells[i];
-      map[idx(x, y)] += slideHit(e, i, bounce >= 0 && i >= bounce) * w;
+      map[idx(x, y)] += slideHit(e, i, bounce >= 0 && i >= bounce, dx, dy) * w;
       if (blocked(x, y)) {
         if (trait.passAllies && ctx.at(x, y)!.team === e.team) continue; // 【海峡渡り】味方は飛び越える
         break;
@@ -247,19 +247,19 @@ function addThreat(ctx: AiContext, map: Float32Array, e: Unit, ex: number, ey: n
   if (trait.snap) {
     for (const v of def.slides) {
       const [dx, dy] = toWorld(v, e.team);
-      const { cells, bounce } = slideLine(ex, ey, dx, dy, e.technique === 'wallKick');
+      const { cells, bounce } = slideLine(ex, ey, dx, dy, techFor(e, 'wallKick', dx, dy));
       for (let i = 0; i < cells.length; i++) {
         const [x, y] = cells[i];
         if (blocked(x, y)) break;
         const b = bounce >= 0 && i >= bounce;
         const cdx = b ? cells[bounce][0] - cells[bounce - 1][0] : dx, cdy = b ? cells[bounce][1] - cells[bounce - 1][1] : dy;
-        const d = slideHit(e, i + 1, b) * RICH.snapRatio * w;
+        const d = slideHit(e, i + 1, b, dx, dy) * RICH.snapRatio * w;
         for (const [sx, sy] of [[x + cdx, y], [x, y + cdy]]) if (inBounds(sx, sy)) map[idx(sx, sy)] += d;
       }
     }
   }
   // 【砲撃】上下左右の最も近い駒まで届く
-  if (e.technique === 'cannon') {
+  if (hasTech(e, 'cannon')) {
     for (const [dx, dy] of ORTHO4) {
       for (let x = ex + dx, y = ey + dy; inBounds(x, y); x += dx, y += dy) {
         map[idx(x, y)] += RICH.cannonDamage * w;
@@ -369,17 +369,17 @@ function bestOpportunity(ctx: AiContext, u: Unit, px: number, py: number): numbe
   }
   for (const v of def.slides) {
     const [dx, dy] = toWorld(v, u.team);
-    const { cells, bounce } = slideLine(px, py, dx, dy, u.technique === 'wallKick');
+    const { cells, bounce } = slideLine(px, py, dx, dy, techFor(u, 'wallKick', dx, dy));
     for (let i = 0; i < cells.length; i++) {
       const o = ctx.at(cells[i][0], cells[i][1]);
       if (!o || o === u) continue;
       if (o.team === u.team && passAllies) continue;
-      if (o.team !== u.team && isTargetable(o)) best = Math.max(best, attackValue(slideHit(u, i, bounce >= 0 && i >= bounce) * mul, o));
+      if (o.team !== u.team && isTargetable(o)) best = Math.max(best, attackValue(slideHit(u, i, bounce >= 0 && i >= bounce, dx, dy) * mul, o));
       break;
     }
   }
   // 【砲撃】
-  if (u.technique === 'cannon') {
+  if (hasTech(u, 'cannon')) {
     for (const t of cannonTargets(ctx, u, px, py)) best = Math.max(best, attackValue(RICH.cannonDamage * mul, t));
   }
   return best;
@@ -569,10 +569,11 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
         else if (canBeHealed(r)) s += healValue(r, RICH.relayHeal);
       }
       // 【氷雨】【鎌鼬】移動で巻き込む敵
-      if (u.technique === 'hail') {
+      if (techFor(u, 'hail', a.x - u.x, a.y - u.y) || (r && a.via && hasTech(u, 'hail'))) {
         const cells = r && a.via ? [...hailCells(u.x, u.y, a.via[0], a.via[1]), ...hailCells(a.via[0], a.via[1], a.x, a.y)] : hailCells(u.x, u.y, a.x, a.y);
         for (const e of new Set(foesAt(ctx, u, cells))) s += attackValue(RICH.hailDamage, e) * aggression;
-      } else if (u.technique === 'gale') {
+      }
+      if (techFor(u, 'gale', a.x - u.x, a.y - u.y)) {
         const d = galeDamage(RICH.galeBase, a.slide ? a.dist : cheb(u.x, u.y, a.x, a.y));
         for (const e of foesAt(ctx, u, galeCells(a.x, a.y))) s += attackValue(d, e) * aggression;
       }
@@ -683,19 +684,19 @@ export function chooseAction(ctx: AiContext, u: Unit): Action {
       }
       if (gusty && a.mode === 'slide' && a.dist > 0) s += gustValue(ctx, u, u.x, u.y, a.endX, a.endY, a.dist) * aggression;
       // 【跳弾】跳ね先の候補への価値の平均
-      if (u.technique === 'ricochet') {
+      if (techFor(u, 'ricochet', t.x - u.x, t.y - u.y)) {
         const foes = foesAt(ctx, u, KNIGHT_JUMPS.map(([dx, dy]) => [t.x + dx, t.y + dy] as [number, number]), t);
         if (foes.length) s += foes.reduce((acc, e) => acc + attackValue(dmg * RICH.ricochetRatio, e), 0) / foes.length * aggression;
       }
       // 【鎌鼬】突進攻撃の終点の周り
-      if (u.technique === 'gale' && a.mode === 'slide' && a.dist > 0) {
+      if (a.mode === 'slide' && a.dist > 0 && techFor(u, 'gale', t.x - u.x, t.y - u.y)) {
         const d = galeDamage(RICH.galeBase, a.dist);
         for (const e of foesAt(ctx, u, galeCells(a.endX, a.endY), t)) s += attackValue(d, e) * aggression;
       }
       // 攻撃後の位置の危険（倒せる相手からの脅威は差し引かない簡易評価）
       let endThreat = a.kick ? threat[idx(a.kick.x, a.kick.y)] : threat[idx(a.endX, a.endY)];
       // 【圧倒】押し出した相手からの脅威は、押し出した先から見積もり直す（隣にしか攻撃できない相手なら届かなくなる）
-      if (u.technique === 'overwhelm' && a.mode === 'slide' && a.dist > 0 && canAct(t) && !PIECES[t.kind].immobile) {
+      if (a.mode === 'slide' && a.dist > 0 && techFor(u, 'overwhelm', t.x - u.x, t.y - u.y) && canAct(t) && !PIECES[t.kind].immobile) {
         const px = t.x + Math.sign(t.x - a.endX), py = t.y + Math.sign(t.y - a.endY);
         if (inBounds(px, py) && !ctx.at(px, py)) {
           const w = threatWeight(t, u);
