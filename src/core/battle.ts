@@ -76,6 +76,8 @@ export class Battle implements BoardLike {
   readonly learnedOnly: boolean;
   /** 駒種の動きの差し替え（ストーリーモード） */
   private readonly moves: MoveTable | undefined;
+  /** 【憧れ】の候補 */
+  private readonly longingPool: readonly PieceId[];
 
   constructor(left: TeamSetup, right: TeamSetup, seed: number, rule: RuleSet = 'standard', opts: BattleOptions = {}) {
     useBounds(this.bounds);
@@ -83,6 +85,7 @@ export class Battle implements BoardLike {
     this.rule = rule;
     this.learnedOnly = !!opts.learnedOnly;
     this.moves = opts.moves;
+    this.longingPool = opts.longingPool?.length ? opts.longingPool : LONGING_POOL;
     this.rng = new Rng(seed);
     for (const [team, setup] of [[0, left], [1, right]] as const) {
       for (const p of setup.pieces) {
@@ -1619,7 +1622,7 @@ export class Battle implements BoardLike {
   /** 【憧れ】ランダムな駒種になり、HPを回復する */
   private longing(u: Unit) {
     const from = u.kind;
-    const to = this.rng.pick(LONGING_POOL);
+    const to = this.rng.pick(this.longingPool);
     this.changeKind(u, to);
     // 王位を持っている歩兵は、なった先の駒の成りも使える
     u.promoKind = u.isKing && promotionOf(this.rule, to) ? to : null;

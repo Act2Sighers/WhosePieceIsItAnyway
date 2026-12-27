@@ -1,7 +1,8 @@
 // ストーリーモードの連戦の数値表。
 // 観戦モードの調整（src/core/pieces.ts・abilities.ts）とは別に持ち、観戦モードの数値はここの都合で書き換えない。
 // 使用コスト・強化の幅・敵の予算などは、ここだけで調整できるようにしている。
-import { pieceDef, type PieceDef, type PieceId, type Vec } from '../../core/pieces';
+import { PLACEABLE_IDS, pieceDef, type PieceDef, type PieceId, type Vec } from '../../core/pieces';
+import { PAWN_CLASS } from '../../core/abilities';
 import { movedDef } from '../../core/rules';
 import type { BattleOptions, MoveSet, MoveTable } from '../../core/types';
 
@@ -21,8 +22,12 @@ export const STORY_MOVES: MoveTable = {
   KE: { steps: [[2, 1], [2, -1], [-2, 1], [-2, -1]], slides: [], extraAttacks: [] },
 };
 
-/** ストーリーモードの戦闘の設定（成り・王位覚醒は修得したものだけ、動きは STORY_MOVES） */
-export const STORY_BATTLE: BattleOptions = { learnedOnly: true, moves: STORY_MOVES };
+/** ストーリーモードの【憧れ】の候補：編成で置ける駒種のうち、ポーン格（歩兵・黒のポーン・白のポーン・パダーティ・ナンバーズ・筒子・素札）を除く全て（40種）。
+ * どれも同じ確率で1回の抽選で選ぶ。香車・桂馬も、ストーリーモードでは前にしか進めない駒ではなくなったので含める */
+export const STORY_LONGING_POOL: readonly PieceId[] = PLACEABLE_IDS.filter((k) => !PAWN_CLASS.includes(k));
+
+/** ストーリーモードの戦闘の設定（成り・王位覚醒は修得したものだけ、動きは STORY_MOVES、【憧れ】の候補は STORY_LONGING_POOL） */
+export const STORY_BATTLE: BattleOptions = { learnedOnly: true, moves: STORY_MOVES, longingPool: STORY_LONGING_POOL };
 
 /** ストーリーモードでの駒種の定義（リッチルールの性能に、動きの差し替えを当てたもの） */
 export function storyPieceDef(kind: PieceId): PieceDef {

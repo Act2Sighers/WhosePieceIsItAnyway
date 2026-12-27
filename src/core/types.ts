@@ -58,6 +58,8 @@ export interface BattleOptions {
   learnedOnly?: boolean;
   /** 駒種の動きの差し替え（ストーリーモード） */
   moves?: MoveTable;
+  /** 【憧れ】の候補の差し替え（ストーリーモード。省略時は LONGING_POOL） */
+  longingPool?: readonly PieceId[];
 }
 
 export interface TeamSetup {
