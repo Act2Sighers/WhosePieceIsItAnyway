@@ -5,7 +5,7 @@ import {
 import { Rng } from './rng';
 import { allCells, fullBounds, inBounds as inBoard, useBounds, type Bounds } from './bounds';
 import {
-  KNIGHT_JUMPS, aimLightning, attackMultiplier, blazeCells, blessCells, cutCells, gatePath, dashPath, evokeFactor, evokeTargets, foesOn, strikeLine, waveDamage, waveStreams, canAct, canBeHealed, chattyFactor, dayPhase, defOf, isEdgeCell, lunarFactor, onSunLine, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
+  KNIGHT_JUMPS, aimLightning, morphOf, speedFactor, attackMultiplier, blazeCells, blessCells, cutCells, gatePath, dashPath, evokeFactor, evokeTargets, foesOn, strikeLine, waveDamage, waveStreams, canAct, canBeHealed, chattyFactor, dayPhase, defOf, isEdgeCell, lunarFactor, onSunLine, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
   aimOnslaught, canNaki, hanOf, isBlooming, monthOf, lightningCells, lightningDamageAt, liveCogs, nakiResult, royalTrait, slideDamage,
   type BoardLike,
 } from './rules';
@@ -528,7 +528,7 @@ export class Battle implements BoardLike {
 
   /** 駒の行動ゲージが溜まる速さの倍率 */
   actionRate(u: Unit): number {
-    const bloom = (isBlooming(u, this.time) ? 1 + MONTH.haste : 1) * (1 + (u.mods?.speed ?? 0));
+    const bloom = (isBlooming(u, this.time) ? 1 + MONTH.haste : 1) * speedFactor(u);
     if (this.rule !== 'rich') return bloom;
     let r = this.haste(u.team);
     for (const h of this.units) {
@@ -621,7 +621,7 @@ export class Battle implements BoardLike {
         if (u.hasteUntil !== undefined && this.time < u.hasteUntil) r *= RICH.deliveryHaste;
         if (u.evokeHasteUntil !== undefined || u.evokeSlowUntil !== undefined) r *= evokeFactor(u, this.time);
         if (isBlooming(u, this.time)) r *= 1 + MONTH.haste;
-        if (u.mods?.speed) r *= 1 + u.mods.speed;
+        if (u.mods) r *= speedFactor(u);
         u.cd -= dt * r;
         if (u.cd <= 0) ready.push(u);
       }
@@ -648,7 +648,7 @@ export class Battle implements BoardLike {
     } else {
       for (const u of this.units) {
         if (!canAct(u)) continue;
-        u.cd -= (isBlooming(u, this.time) ? dt * (1 + MONTH.haste) : dt) * (1 + (u.mods?.speed ?? 0));
+        u.cd -= (isBlooming(u, this.time) ? dt * (1 + MONTH.haste) : dt) * speedFactor(u);
         if (u.cd <= 0) ready.push(u);
       }
     }
@@ -771,7 +771,8 @@ export class Battle implements BoardLike {
       if (avoid) u.recentDirs = [...(u.recentDirs ?? []), [Math.sign(a.x - fx), Math.sign(a.y - fy)] as [number, number]].slice(-avoid);
       this.emit({ type: 'move', uid: u.uid, fx, fy, tx: a.x, ty: a.y, time: this.time, slide: a.slide, via: a.via, path: a.path, warp: a.warp });
       // ナーガの連続移動は動いたマス数の硬直、デーヴァの瞬間移動は行動間隔が長くなる
-      this.setCooldown(u, a.warp ? def.interval * RICH.warpFactor : def.interval + (a.slide || a.path ? STIFF_PER_SQUARE * a.dist : 0));
+      const ease = 1 - morphOf(u, 'stiff');
+      this.setCooldown(u, a.warp ? def.interval * (1 + (RICH.warpFactor - 1) * ease) : def.interval + (a.slide || a.path ? STIFF_PER_SQUARE * a.dist * ease : 0));
       this.growFruit(u, fx, fy);
       this.landOn(u);
       if (this.result) return;
@@ -813,6 +814,10 @@ export class Battle implements BoardLike {
     const overwhelm = u.technique === 'overwhelm' && a.mode === 'slide' && a.dist > 0;
     if (overwhelm) base *= 1 + RICH.overwhelmBonus;
     base *= mul;
+    // 変身系の近距離・遠距離強化（突進でない1マス先・2マス先への攻撃）
+    const reach = a.mode === 'step' ? cheb(u.x, u.y, a.target.x, a.target.y) : 0;
+    const range = reach === 1 ? morphOf(u, 'near') : reach === 2 ? morphOf(u, 'far') : 0;
+    base *= 1 + range;
     const t = a.target;
     const tx = t.x, ty = t.y;
     let dmg = Math.max(1, Math.round(base * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
@@ -825,7 +830,7 @@ export class Battle implements BoardLike {
       dmg, mode: a.mode, dist: a.dist, time: this.time, armored, guard: this.guardOf(t)?.uid, via: a.via,
       overwhelm: overwhelm || undefined, snap: a.snap || undefined,
     });
-    this.setCooldown(u, def.interval + (a.mode === 'slide' ? STIFF_PER_SQUARE * (a.dist + (a.kick?.dist ?? 0)) : 0));
+    this.setCooldown(u, def.interval * (1 - range) + (a.mode === 'slide' ? STIFF_PER_SQUARE * (a.dist + (a.kick?.dist ?? 0)) * (1 - morphOf(u, 'stiff')) : 0));
     this.damage(u, t, dmg);
     if (this.result) return;
     // 【圧倒】当たった駒を突進と同じ方向へ1マス押し出す
@@ -990,7 +995,7 @@ export class Battle implements BoardLike {
     u.stats.healDone += amount;
     t.hasteUntil = this.time + RICH.deliveryDuration;
     this.emit({ type: 'deliver', uid: u.uid, target: t.uid, fx, fy, ax: u.x, ay: u.y, amount, mode: a.mode, time: this.time });
-    this.setCooldown(u, def.interval + STIFF_PER_SQUARE * moved);
+    this.setCooldown(u, def.interval + STIFF_PER_SQUARE * moved * (1 - morphOf(u, 'stiff')));
     if (moved > 0) {
       this.landOn(u);
       if (this.result || !u.alive) return;
@@ -1565,7 +1570,11 @@ export class Battle implements BoardLike {
   /** 駒の最大HP（王位補正・ストーリーモードの強化込み） */
   private maxHpFor(u: Unit, kind: PieceId): number {
     const hp = maxHpOf(kind, u.isKing, !!u.rich);
-    return u.mods?.hp ? Math.round(hp * (1 + u.mods.hp)) : hp;
+    if (!u.mods) return hp;
+    // 変身系の耐久上昇は、変身先の駒種のときだけ（駒種が変わるときにHPの残り割合を引き継いで総量が増える）
+    const m = u.mods.morph?.hp;
+    const add = (u.mods.hp ?? 0) + (m && m.on.includes(kind) ? m.amount : 0);
+    return add ? Math.round(hp * (1 + add)) : hp;
   }
 
   /** 王位覚醒が働くか（ストーリーモードでは修得した駒だけ） */

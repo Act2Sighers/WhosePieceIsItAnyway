@@ -4,13 +4,15 @@
 // 戦いの間の状態はセーブに入れられる（中断セーブ）。次の戦いの敵とアップグレードの3択は、戦いの間に入った時点で決まる。
 import { PIECES, type PieceId, type Vec } from '../../core/pieces';
 import { Rng } from '../../core/rng';
-import type { Placement, TeamSetup, UnitMods } from '../../core/types';
+import type { MorphKey, Placement, TeamSetup, UnitMods } from '../../core/types';
 import { isStageId, stageById, type StageId, type StageRunDef } from '../stages';
 import { isBossBattle, makeEnemy } from './enemy';
 import { pieceCost, TEAM_MAX, type StatKey } from './tables';
 import { makeOffer, type Upgrade } from './upgrades';
 import { holderMods } from '../abilities/rules';
 import type { AbilityHolder } from '../abilities/types';
+
+const MORPH_KEYS: MorphKey[] = ['hp', 'atk', 'speed', 'near', 'far', 'stiff'];
 
 /** 常駐駒：ステージに連れていける駒（1体ずつ別の個体） */
 export interface RosterPiece {
@@ -189,6 +191,15 @@ export function parseMods(v: unknown): UnitMods {
   for (const k of ['medals', 'honors'] as const) {
     const ks = Array.isArray(o[k]) ? (o[k] as unknown[]).filter(isKind) : [];
     if (ks.length) out[k] = ks;
+  }
+  if (o.morph && typeof o.morph === 'object') {
+    const mo: NonNullable<UnitMods['morph']> = {};
+    for (const [k, v] of Object.entries(o.morph as Record<string, unknown>)) {
+      const part = v as { amount?: unknown; on?: unknown };
+      if (!MORPH_KEYS.includes(k as MorphKey) || !part || !isNum(part.amount) || !Array.isArray(part.on)) continue;
+      mo[k as MorphKey] = { amount: part.amount as number, on: (part.on as unknown[]).filter(isKind) };
+    }
+    if (Object.keys(mo).length) out.morph = mo;
   }
   if (o.lotteryWeights && typeof o.lotteryWeights === 'object') {
     const w: Partial<Record<PieceId, number>> = {};

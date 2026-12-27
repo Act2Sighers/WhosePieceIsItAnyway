@@ -2,7 +2,7 @@ import { BOARD_SIZE, MONTH, PIECES, hanFactor, nakiDelta, pieceDefAt, slideMulti
 import { bounds, farColumn, inBounds } from './bounds';
 export { inBounds } from './bounds';
 import { PAWN_CLASS, RICH, SPELLS, type SpellId } from './abilities';
-import type { Action, CutAxis, MoveTable, Team, Unit, Via } from './types';
+import type { Action, CutAxis, MorphKey, MoveTable, Team, Unit, Via } from './types';
 
 export interface BoardLike {
   at(x: number, y: number): Unit | null;
@@ -278,6 +278,17 @@ export function movedDef(table: MoveTable, kind: PieceId, d: PieceDef): PieceDef
   return out;
 }
 
+/** 変身系の強化の大きさ（今の駒種が変身先でなければ 0） */
+export function morphOf(u: Unit, key: MorphKey): number {
+  const m = u.mods?.morph?.[key];
+  return m && m.on.includes(u.kind) ? m.amount : 0;
+}
+
+/** 行動ゲージの溜まる速さの倍率（ストーリーモードの強化） */
+export function speedFactor(u: Unit): number {
+  return 1 + (u.mods?.speed ?? 0) + morphOf(u, 'speed');
+}
+
 /** ストーリーモードの強化を足した駒の定義（駒種が変わるまで駒ごとに覚えておく） */
 const moddedCache = new WeakMap<Unit, { base: PieceDef; def: PieceDef }>();
 function moddedDef(u: Unit, d: PieceDef): PieceDef {
@@ -290,7 +301,7 @@ function moddedDef(u: Unit, d: PieceDef): PieceDef {
     for (const v of b) if (!out.some((w) => w[0] === v[0] && w[1] === v[1])) out.push(v);
     return out;
   };
-  const atk = 1 + (m.atk ?? 0);
+  const atk = 1 + (m.atk ?? 0) + morphOf(u, 'atk');
   const steps = add(d.steps, m.steps);
   const slides = add(d.slides, m.slides);
   // 「攻撃だけできる」方向は、同じ方向に移動と攻撃（突進なら隣のマス）ができるようになったら、そちらで上書きする

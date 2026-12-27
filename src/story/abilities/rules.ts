@@ -1,7 +1,7 @@
 // アビリティの決まり：付けられるかどうかの判定・付ける処理・戦闘への変換・使用コスト・値段。
 // 店・付ける窓口・出撃準備（と、後で作るボーナス・アビリティの抽選）は、ここの判定を共有する。
 import type { PieceId, Vec } from '../../core/pieces';
-import type { UnitMods } from '../../core/types';
+import type { MorphKey, MorphPart, UnitMods } from '../../core/types';
 import { pieceCost } from '../run/tables';
 import { abilityById } from './catalog';
 import type { AbilityDef, AbilityHolder } from './types';
@@ -81,6 +81,14 @@ export function mergeMods(a: UnitMods, b: UnitMods): UnitMods {
   if (b.promoEase !== undefined) out.promoEase = Math.max(out.promoEase ?? 0, b.promoEase);
   if (b.awaken) out.awaken = true;
   for (const k of ['medals', 'honors'] as const) if (b[k]?.length) out[k] = [...new Set([...(out[k] ?? []), ...b[k]!])];
+  if (b.morph) {
+    const mo = { ...(out.morph ?? {}) };
+    for (const [k, v] of Object.entries(b.morph) as [MorphKey, MorphPart][]) {
+      const cur = mo[k];
+      mo[k] = cur ? { amount: cur.amount + v.amount, on: [...new Set([...cur.on, ...v.on])] } : { amount: v.amount, on: [...v.on] };
+    }
+    out.morph = mo;
+  }
   if (b.lotteryWeights) {
     const w = { ...(out.lotteryWeights ?? {}) };
     for (const [k, v] of Object.entries(b.lotteryWeights) as [PieceId, number][]) w[k] = (w[k] ?? 1) * v;

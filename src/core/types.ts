@@ -46,6 +46,16 @@ export interface UnitMods {
   honors?: PieceId[];
   /** 成り先を抽選で決める成りで、駒種ごとの選ばれやすさの倍率（優先抽選。書かれていない駒種は1） */
   lotteryWeights?: Partial<Record<PieceId, number>>;
+  /** 変身系：成り・王位覚醒で on の駒種になっている間だけ働く強化（amount は割合） */
+  morph?: Partial<Record<MorphKey, MorphPart>>;
+}
+
+/** 変身系の強化の種類：hp・atk・speed＝割合の上乗せ／near・far＝1マス先・2マス先への攻撃のダメージと直後の行動ゲージ／stiff＝特殊な移動の硬直が緩む */
+export type MorphKey = 'hp' | 'atk' | 'speed' | 'near' | 'far' | 'stiff';
+export interface MorphPart {
+  amount: number;
+  /** 変身先の駒種 */
+  on: PieceId[];
 }
 
 /** 駒種の動き（steps・slides・extraAttacks は [前方, 横] のローカル座標） */
