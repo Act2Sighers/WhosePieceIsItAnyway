@@ -1,0 +1,110 @@
+// アビリティの決まり：付けられるかどうかの判定・付ける処理・戦闘への変換・使用コスト・値段。
+// 店・付ける窓口・出撃準備（と、後で作るボーナス・アビリティの抽選）は、ここの判定を共有する。
+import type { PieceId, Vec } from '../../core/pieces';
+import type { UnitMods } from '../../core/types';
+import { pieceCost } from '../run/tables';
+import { abilityById } from './catalog';
+import type { AbilityDef, AbilityHolder } from './types';
+
+/** 1体に付けられるアビリティの数 */
+export const ABILITY_MAX = 10;
+/** 同じ駒種を購入できる数（クリア報酬でもらったものは数えない） */
+export const PIECE_BUY_MAX = 4;
+/** 値段の上がり方：同じものを買うたびに、最初の値段にこの割合ずつ足す */
+export const PRICE_GROWTH = 0.5;
+
+// ---------------- 付ける判定 ----------------
+
+export interface AttachCheck {
+  ok: boolean;
+  /** 付けられない理由 */
+  reason?: string;
+  /** 付けると上書きされて消える、付けているアビリティ（直列の下位） */
+  replaces: AbilityDef[];
+  /** 付けた後の使用コスト */
+  costAfter: number;
+}
+
+/** 付けているアビリティ（一覧に無い id は除く） */
+export function attachedDefs(h: AbilityHolder): AbilityDef[] {
+  return h.abilities.map((id) => abilityById(id)).filter((d): d is AbilityDef => !!d);
+}
+
+/** そのアビリティを付けられるか（owned：付けていない手持ちの数） */
+export function checkAttach(h: AbilityHolder, def: AbilityDef, owned: number): AttachCheck {
+  const attached = attachedDefs(h);
+  const replaces = def.series ? attached.filter((d) => d.series?.key === def.series!.key && d.series.tier < def.series!.tier) : [];
+  const costAfter = holderCost(h) + (def.cost ?? 0) - replaces.reduce((a, d) => a + (d.cost ?? 0), 0);
+  const no = (reason: string): AttachCheck => ({ ok: false, reason, replaces, costAfter });
+  if (owned <= 0) return no('手持ちがありません');
+  if (def.kinds && !def.kinds.includes(h.kind)) return no('この駒種には付けられません');
+  if (attached.some((d) => d.name === def.name)) return no('同じアビリティを付けています');
+  const higher = def.series && attached.find((d) => d.series?.key === def.series!.key && d.series.tier >= def.series!.tier);
+  if (higher) return no(`上位の段階（${higher.name}）を付けています`);
+  if (def.requires?.length && !def.requires.some((id) => h.abilities.includes(id))) {
+    const names = def.requires.map((id) => abilityById(id)?.name ?? id);
+    return no(`前提のアビリティが要ります（${names.length > 3 ? `${names.slice(0, 3).join('・')} など` : names.join('・')}）`);
+  }
+  const extra = def.check?.(h);
+  if (extra) return no(extra);
+  if (h.abilities.length - replaces.length + 1 > ABILITY_MAX) return no(`1体に付けられるのは ${ABILITY_MAX} 個までです`);
+  return { ok: true, replaces, costAfter };
+}
+
+/** 付ける（判定は済んでいるものとする）。上書きされた下位のアビリティは、何も戻らずに消える */
+export function attach(h: { abilities?: string[] }, def: AbilityDef, check: AttachCheck) {
+  const gone = new Set(check.replaces.map((d) => d.id));
+  h.abilities = [...(h.abilities ?? []).filter((id) => !gone.has(id)), def.id];
+}
+
+// ---------------- 戦闘への変換・使用コスト ----------------
+
+const addVecs = (a: Vec[] | undefined, b: Vec[] | undefined): Vec[] | undefined => {
+  if (!b?.length) return a;
+  const out = [...(a ?? [])];
+  for (const v of b) if (!out.some((w) => w[0] === v[0] && w[1] === v[1])) out.push([v[0], v[1]]);
+  return out;
+};
+
+/** 駒の強化の内容を足し合わせる（数値は足し算、方向は重ねる、成りの修得は後のもの、緩和は大きい方） */
+export function mergeMods(a: UnitMods, b: UnitMods): UnitMods {
+  const out: UnitMods = { ...a };
+  for (const k of ['hp', 'atk', 'speed'] as const) if (b[k]) out[k] = (out[k] ?? 0) + b[k]!;
+  for (const k of ['steps', 'slides', 'attacks'] as const) {
+    const v = addVecs(out[k], b[k]);
+    if (v) out[k] = v;
+  }
+  if (b.promo) out.promo = b.promo;
+  if (b.promoEase !== undefined) out.promoEase = Math.max(out.promoEase ?? 0, b.promoEase);
+  if (b.awaken) out.awaken = true;
+  return out;
+}
+
+/** 常駐駒の、付けているアビリティから決まる強化の内容（出撃のときに戦闘へ渡す） */
+export function holderMods(h: AbilityHolder): UnitMods {
+  return attachedDefs(h).reduce<UnitMods>((m, d) => mergeMods(m, d.effect), {});
+}
+
+/** 常駐駒の使用コスト（駒種のコストに、付けているアビリティの分を足す） */
+export function holderCost(h: AbilityHolder): number {
+  return pieceCost(h.kind) + attachedDefs(h).reduce((a, d) => a + (d.cost ?? 0), 0);
+}
+
+// ---------------- 値段 ----------------
+
+const round5 = (v: number) => Math.max(5, Math.round(v / 5) * 5);
+
+/** 駒の最初の値段（使用コスト×10 PZ） */
+export function pieceBasePrice(kind: PieceId): number {
+  return pieceCost(kind) * 10;
+}
+
+/** 同じ駒種を bought 回買った後の、次の値段 */
+export function piecePrice(kind: PieceId, bought: number): number {
+  return round5(pieceBasePrice(kind) * (1 + PRICE_GROWTH * bought));
+}
+
+/** 同じアビリティを bought 回買った後の、次の値段 */
+export function abilityPrice(def: AbilityDef, bought: number): number {
+  return round5(def.price * (1 + PRICE_GROWTH * bought));
+}

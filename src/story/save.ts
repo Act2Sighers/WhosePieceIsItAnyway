@@ -2,7 +2,7 @@
 // 観戦モードの編成の保存（wpiia.setups.v1）とは別のキー。
 import type { FieldState, World } from './field';
 import type { RouteProgress } from './routes';
-import { newProgress, StoryRuntime, type ObjState, type StoryProgress } from './runtime';
+import { newProgress, StoryRuntime, type Bought, type ObjState, type StoryProgress } from './runtime';
 import { parseRoster, parseRun, type RosterPiece, type RunState } from './run/run';
 import { isStageId, type StageId } from './stages';
 
@@ -18,8 +18,10 @@ const SAVE_KEY = 'wpiia.story.save';
  *   4：フラグ・起きたイベント・訪れた場所・イベントで変わったオブジェクトを足した（版3まではどれも無しとして読む）
  *   5：移動ルートの進み具合と、オブジェクトの向きを足した（版4までは無しとして読む）
  *   6：常駐駒・プライズ（PZ）・中断した連戦を足した（版5までは、常駐駒をまだ選んでいない・PZ 0 として読む）
+ *   7：アビリティ（手持ち・常駐駒に付けたもの）と購入した回数を足した（版6までは、どちらも無いものとして読む。
+ *      版6の常駐駒の mods は使われていなかったので読まない）
  */
-const SAVE_VERSION = 6;
+const SAVE_VERSION = 7;
 /** 読み替えられる一番古い版（これより古いものは起動時に消す） */
 const OLDEST_READABLE = 2;
 
@@ -36,6 +38,8 @@ export interface StorySave {
   objects?: Record<string, ObjState>;
   routes?: Record<string, RouteProgress>;
   roster?: RosterPiece[];
+  abilities?: Record<string, number>;
+  bought?: Bought;
   pz?: number;
   run?: RunState;
 }
@@ -103,6 +107,12 @@ export function loadStory(world: World): LoadResult {
     const roster = parseRoster(s.roster);
     if (roster?.length) progress.roster = roster;
     progress.pz = Number.isInteger(s.pz) && s.pz! >= 0 ? s.pz! : 0;
+    const counts = parseCounts(s.abilities);
+    if (counts) progress.abilities = counts;
+    if (s.bought && typeof s.bought === 'object') {
+      const pieces = parseCounts(s.bought.pieces) ?? {}, abilities = parseCounts(s.bought.abilities) ?? {};
+      if (Object.keys(pieces).length || Object.keys(abilities).length) progress.bought = { pieces, abilities };
+    }
     // 中断した連戦は、常駐駒があり、読める形のときだけ続ける（読めなければ連戦は無かったことにする）
     const run = s.run !== undefined && progress.roster ? parseRun(s.run) : null;
     if (run) progress.run = run;
@@ -113,12 +123,20 @@ export function loadStory(world: World): LoadResult {
   }
 }
 
+/** 名前 → 数（1 以上の整数のものだけ） */
+function parseCounts(v: unknown): Record<string, number> | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const out: Record<string, number> = {};
+  for (const [k, n] of Object.entries(v)) if (k && Number.isInteger(n) && (n as number) > 0) out[k] = n as number;
+  return Object.keys(out).length ? out : undefined;
+}
+
 /** 保存する。保存できなかったら false */
 export function writeStory(p: StoryProgress): boolean {
   const s: StorySave = {
     v: SAVE_VERSION, savedAt: new Date().toISOString(), field: { ...p.field }, cleared: [...p.cleared],
     flags: [...p.flags], done: [...p.done], visited: [...p.visited], objects: p.objects, routes: p.routes,
-    roster: p.roster, pz: p.pz, run: p.run,
+    roster: p.roster, abilities: p.abilities, bought: p.bought, pz: p.pz, run: p.run,
   };
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify(s));

@@ -6,9 +6,11 @@
 import type { StageId } from './stages';
 import { isStageId } from './stages';
 import {
-  EventFormatError, parseCharacters, parseConds, parseEvent, parseFlags, walkCommands,
-  type Character, type Cond, type FlagDef, type StoryEvent,
+  EventFormatError, parseCharacters, parseConds, parseEvent, parseFlags, parseShops, walkCommands,
+  type Character, type Cond, type FlagDef, type ShopDef, type StoryEvent,
 } from './eventTypes';
+import { PIECES } from '../core/pieces';
+import { abilityById } from './abilities/catalog';
 import { parseRoute, routePath, type Route } from './routes';
 
 /**
@@ -16,8 +18,9 @@ import { parseRoute, routePath, type Route } from './routes';
  *   1：マップ（区域・盤面の並び・オブジェクト・出入口・開始位置）
  *   2：イベント・出現条件・キャラクター・フラグを足した（版1はそれらが空のものとして読む）
  *   3：オブジェクトの移動ルートを足した（版2までは移動ルートが無いものとして読む）
+ *   4：店を足した（版3までは店が無いものとして読む）
  */
-export const STORY_FORMAT = 3;
+export const STORY_FORMAT = 4;
 /** 盤面の一辺のマス数 */
 export const BOARD_N = 9;
 
@@ -95,6 +98,7 @@ export interface StoryData {
   gates: StoryGate[];
   characters: Character[];
   flags: FlagDef[];
+  shops: ShopDef[];
 }
 
 export function isSolid(o: StoryObject): boolean {
@@ -232,6 +236,7 @@ function parseBody(r: Record<string, unknown>, fail: (msg: string) => never): St
     gates,
     characters: parseCharacters(r.characters),
     flags: parseFlags(r.flags),
+    shops: parseShops(r.shops, (k) => k in PIECES),
   };
 }
 
@@ -260,6 +265,13 @@ export function serializeStory(d: StoryData): string {
   lines.push('  ],');
   lines.push('  "flags": [');
   d.flags.forEach((f, k) => lines.push(`    ${j(f)}${k < d.flags.length - 1 ? ',' : ''}`));
+  lines.push('  ],');
+  lines.push('  "shops": [');
+  d.shops.forEach((s, k) => {
+    const { items, ...head } = s;
+    const rows = items.map((it, i) => `        ${j(it)}${i < items.length - 1 ? ',' : ''}`);
+    lines.push(`    ${j(head).slice(0, -1)},"items":[${rows.length ? `\n${rows.join('\n')}\n      ` : ''}]}${k < d.shops.length - 1 ? ',' : ''}`);
+  });
   lines.push('  ]');
   lines.push('}');
   return lines.join('\n') + '\n';
@@ -336,9 +348,18 @@ export function checkStory(d: StoryData): StoryIssue[] {
 function checkEvents(d: StoryData, out: StoryIssue[]) {
   const flagIds = new Set(d.flags.map((f) => f.id));
   const chars = new Map(d.characters.map((c) => [c.id, c]));
+  const shopIds = new Set(d.shops.map((s) => s.id));
   const condIssues = (conds: Cond[], where: string) => {
     for (const c of conds) if (c.type === 'flag' && !flagIds.has(c.flag)) out.push({ level: 'error', text: `${where}の条件のフラグが選ばれていない（または無い）` });
   };
+  for (const s of d.shops) {
+    const w = `店「${s.name}」`;
+    if (!s.items.length) out.push({ level: 'info', text: `${w}に品がありません` });
+    s.items.forEach((it, i) => {
+      condIssues(it.conds, `${w}の${i + 1}番目の品`);
+      if (it.type === 'ability' && !abilityById(it.ability)) out.push({ level: 'warning', text: `${w}の${i + 1}番目の品のアビリティ「${it.ability}」はまだありません（並びません）` });
+    });
+  }
   for (const a of d.areas) {
     const ids = new Set(a.objects.map((o) => o.id));
     const boards = new Set(a.layout.flat().filter((b): b is string => b !== null));
@@ -372,6 +393,9 @@ function checkEvents(d: StoryData, out: StoryIssue[]) {
               break;
             case 'flag':
               if (!flagIds.has(c.flag)) out.push({ level: 'error', text: `${w}の ON／OFF にするフラグが選ばれていない（または無い）` });
+              break;
+            case 'shop':
+              if (!shopIds.has(c.shop)) out.push({ level: 'error', text: `${w}の開く店が選ばれていない（または無い）` });
               break;
             case 'if':
               condIssues(c.conds, `${w}の条件分岐`);

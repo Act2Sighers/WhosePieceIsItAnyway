@@ -96,9 +96,13 @@ export interface RunnerHooks {
   area(): FieldArea;
   layout(tokens: TextToken[]): TextLayout;
   objectFx(id: string, fx: ObjectFx): void;
+  /** 店を開く（閉じたら done を呼ぶ。開けなければすぐ呼ぶ） */
+  openShop(shop: string, done: () => void): void;
+  /** 付け外しの窓口を開く（閉じたら done を呼ぶ） */
+  openAttach(done: () => void): void;
 }
 
-type Wait = { until: number } | { text: true };
+type Wait = { until: number } | { text: true } | { closed: () => boolean };
 
 export class EventRunner {
   readonly stage = new EventStage();
@@ -146,6 +150,7 @@ export class EventRunner {
       const w = this.waiting;
       if (w) {
         if ('until' in w && now < w.until) break;
+        if ('closed' in w && !w.closed()) break;
         if ('text' in w) {
           if (!this.advance) break;
           this.advance = false;
@@ -312,6 +317,17 @@ export class EventRunner {
       case 'if':
         yield* this.runList(rt.condsOk(c.conds) ? c.then : c.else);
         return;
+      case 'shop': case 'attach': {
+        // 画面を開いている間はテキストボックスを隠す（閉じたら次のテキストでまた出る）
+        s.box = false;
+        s.text = null;
+        this.updateDim();
+        let closed = false;
+        if (c.type === 'shop') this.h.openShop(c.shop, () => { closed = true; });
+        else this.h.openAttach(() => { closed = true; });
+        if (!closed) yield { closed: () => closed };
+        return;
+      }
     }
   }
 

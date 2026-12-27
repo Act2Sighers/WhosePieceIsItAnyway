@@ -5,6 +5,12 @@ import type { Cond } from './eventTypes';
 import type { FieldState } from './field';
 import type { RouteProgress } from './routes';
 import type { RosterPiece, RunState } from './run/run';
+
+/** 購入した回数（駒は駒種ごと、アビリティは id ごと） */
+export interface Bought {
+  pieces: Record<string, number>;
+  abilities: Record<string, number>;
+}
 import { unlockedStages, type StageId } from './stages';
 
 /** イベントで変わったオブジェクトの状態（変えたところだけ） */
@@ -37,11 +43,17 @@ export interface StoryProgress {
   routes: Record<string, RouteProgress>;
   /** 常駐駒（ステージに連れていける駒）。まだ最初の駒を選んでいなければ undefined */
   roster?: RosterPiece[];
+  /** 手持ちのアビリティ（付けていないもの）の数 */
+  abilities?: Record<string, number>;
+  /** 購入した回数（値段の上がり方と、同じ駒種を購入できる数に使う。クリア報酬は数えない） */
+  bought?: Bought;
   /** プライズ（PZ）：ステージのクリアで得て、拠点で使う */
   pz: number;
   /** 中断した連戦（戦いの間でセーブしたとき） */
   run?: RunState;
 }
+
+const sortedRecord = (r: Record<string, number>) => Object.fromEntries(Object.entries(r).filter(([, v]) => v > 0).sort((a, b) => (a[0] < b[0] ? -1 : 1)));
 
 export function newProgress(field: FieldState, cleared: StageId[] = [], flags: string[] = []): StoryProgress {
   return { field: { ...field }, cleared: [...cleared], flags: [...flags], done: [], visited: [], objects: {}, routes: {}, pz: 0 };
@@ -69,6 +81,9 @@ export class StoryRuntime implements ObjectView {
   /** 区域を出たら元に戻る変化 */
   private readonly temp = new Map<string, ObjState>();
   roster: RosterPiece[] | undefined;
+  /** 手持ちのアビリティ（付けていないもの）の数 */
+  abilities: Record<string, number>;
+  bought: Bought;
   pz: number;
   /** 連戦の途中（戦いの間にいる間だけ。戦闘中は直前の戦いの間の状態のまま） */
   run: RunState | undefined;
@@ -82,6 +97,8 @@ export class StoryRuntime implements ObjectView {
     this.saved = new Map(Object.entries(p.objects).map(([k, v]) => [k, { ...v }]));
     this.routes = new Map(Object.entries(p.routes ?? {}).map(([k, v]) => [k, { ...v }]));
     this.roster = p.roster ? structuredClone(p.roster) : undefined;
+    this.abilities = { ...(p.abilities ?? {}) };
+    this.bought = { pieces: { ...(p.bought?.pieces ?? {}) }, abilities: { ...(p.bought?.abilities ?? {}) } };
     this.pz = p.pz ?? 0;
     this.run = p.run ? structuredClone(p.run) : undefined;
   }
@@ -93,6 +110,9 @@ export class StoryRuntime implements ObjectView {
       objects: Object.fromEntries([...this.saved.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([k, v]) => [k, { ...v }])),
       routes: Object.fromEntries([...this.routes.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([k, v]) => [k, { ...v }])),
       ...(this.roster ? { roster: structuredClone(this.roster) } : {}),
+      ...(Object.keys(this.abilities).length ? { abilities: sortedRecord(this.abilities) } : {}),
+      ...(Object.keys(this.bought.pieces).length || Object.keys(this.bought.abilities).length
+        ? { bought: { pieces: sortedRecord(this.bought.pieces), abilities: sortedRecord(this.bought.abilities) } } : {}),
       pz: this.pz,
       ...(this.run ? { run: structuredClone(this.run) } : {}),
     };

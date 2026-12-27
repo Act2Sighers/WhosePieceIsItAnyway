@@ -1,5 +1,5 @@
 {
-  "format": 3,
+  "format": 4,
   "start": {"area":"base","board":"A","x":4,"y":4,"facing":"right"},
   "areas": [
     {
@@ -138,7 +138,19 @@
         {"id":"base-I-88","board":"I","x":8,"y":8,"kind":"black"},
         {"id":"obj1","board":"A","x":2,"y":2,"kind":"image","image":"shogi_Fruit_1"},
         {"id":"obj2","board":"A","x":3,"y":3,"kind":"image","image":"shogi_Gyokusho-Chan"},
-        {"id":"obj3","board":"A","x":2,"y":3,"kind":"image","image":"shogi_Hisha-Chan"}
+        {"id":"obj3","board":"A","x":2,"y":3,"kind":"image","image":"shogi_Hisha-Chan"},
+        {"id":"base-shopkeeper","name":"駒の店番（仮）","board":"A","x":6,"y":2,"kind":"image","image":"shogi_Kinsho-Chan","facing":"left","events":[
+          {"id":"shop-talk","name":"駒の店を開く","trigger":{"type":"interact"},"conds":[],"once":false,"freeze":true,"bounce":true,"dim":true,"commands":[
+              {"type":"text","speaker":"店番","text":"いらっしゃい！　常駐駒を売っているよ。"},
+              {"type":"shop","shop":"base-piece-shop"}
+            ]}
+        ]},
+        {"id":"base-attach","name":"アビリティの窓口（仮）","board":"A","x":6,"y":6,"kind":"image","image":"shogi_Ginsho-Chan","facing":"left","events":[
+          {"id":"attach-talk","name":"アビリティの窓口を開く","trigger":{"type":"interact"},"conds":[],"once":false,"freeze":true,"bounce":true,"dim":true,"commands":[
+              {"type":"text","speaker":"窓口","text":"アビリティを常駐駒に付ける窓口です。付けたアビリティは外せないので、よく考えてくださいね。"},
+              {"type":"attach"}
+            ]}
+        ]}
       ]
     },
     {
@@ -276,5 +288,16 @@
   "characters": [
   ],
   "flags": [
+  ],
+  "shops": [
+    {"id":"base-piece-shop","name":"駒の店（仮）","items":[
+        {"type":"piece","kind":"FU","conds":[]},
+        {"type":"piece","kind":"KY","conds":[]},
+        {"type":"piece","kind":"KE","conds":[]},
+        {"type":"piece","kind":"HI","conds":[]},
+        {"type":"piece","kind":"KA","conds":[]},
+        {"type":"piece","kind":"GI","conds":[]},
+        {"type":"piece","kind":"KI","conds":[]}
+      ]}
   ]
 }

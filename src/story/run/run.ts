@@ -9,13 +9,20 @@ import { isStageId, stageById, type StageId, type StageRunDef } from '../stages'
 import { isBossBattle, makeEnemy } from './enemy';
 import { pieceCost, TEAM_MAX, type StatKey } from './tables';
 import { makeOffer, type Upgrade } from './upgrades';
+import { holderMods } from '../abilities/rules';
+import type { AbilityHolder } from '../abilities/types';
 
 /** 常駐駒：ステージに連れていける駒（1体ずつ別の個体） */
 export interface RosterPiece {
   id: string;
   kind: PieceId;
-  /** 永続強化（まだ無い。将来の購入画面で付く） */
-  mods?: UnitMods;
+  /** 付けているアビリティの id（付けた順。src/story/abilities） */
+  abilities?: string[];
+}
+
+/** アビリティの判定に渡す常駐駒の姿 */
+export function holderOf(p: RosterPiece): AbilityHolder {
+  return { kind: p.kind, abilities: p.abilities ?? [] };
 }
 
 /** ステージに出ている駒（持ち込んだ常駐駒と助っ人）。位置は左チームの配置区域 */
@@ -90,11 +97,11 @@ export function freeCell(taken: { x: number; y: number }[], royal = false): { x:
   return null;
 }
 
-/** 持ち込みのコストと体数（王位が固定の駒・助っ人は数えない） */
-export function loadout(def: StageRunDef, members: { kind: PieceId; royal?: boolean; helper?: boolean }[]) {
+/** 持ち込みのコストと体数（王位が固定の駒・助っ人は数えない。cost はアビリティの分を含めたその駒のコスト。省略は駒種のコスト） */
+export function loadout(def: StageRunDef, members: { kind: PieceId; royal?: boolean; helper?: boolean; cost?: number }[]) {
   const fixed = def.royal !== 'choose' ? def.royal.fixed : null;
   const counted = members.filter((m) => !m.helper && !(m.royal && m.kind === fixed));
-  return { count: counted.length, cost: counted.reduce((a, m) => a + pieceCost(m.kind), 0) };
+  return { count: counted.length, cost: counted.reduce((a, m) => a + (m.cost ?? pieceCost(m.kind)), 0) };
 }
 
 // ---------------- 進行 ----------------
@@ -104,7 +111,7 @@ export function startRun(stage: StageId, picks: { piece: RosterPiece; x: number;
   return {
     stage,
     battle: 0,
-    members: picks.map((p) => ({ id: p.piece.id, kind: p.piece.kind, royal: p.royal || undefined, mods: structuredClone(p.piece.mods ?? {}), x: p.x, y: p.y })),
+    members: picks.map((p) => ({ id: p.piece.id, kind: p.piece.kind, royal: p.royal || undefined, mods: holderMods(holderOf(p.piece)), x: p.x, y: p.y })),
     team: {},
     enemy,
     offer: null,
@@ -188,7 +195,11 @@ export function parseRoster(v: unknown): RosterPiece[] | undefined {
   for (const p of v) {
     if (!p || typeof p !== 'object' || typeof p.id !== 'string' || !isKind(p.kind) || out.some((q) => q.id === p.id)) continue;
     const r: RosterPiece = { id: p.id, kind: p.kind };
-    if (p.mods) r.mods = parseMods(p.mods);
+    // 一覧に無い id も残しておく（アビリティを外したり名前を変えたりしても、セーブデータからは消さない）
+    if (Array.isArray(p.abilities)) {
+      const ids = [...new Set((p.abilities as unknown[]).filter((x): x is string => typeof x === 'string' && x.length > 0))];
+      if (ids.length) r.abilities = ids;
+    }
     out.push(r);
   }
   return out;

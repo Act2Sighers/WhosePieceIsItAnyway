@@ -16,7 +16,9 @@ import { StoryScreen } from '../ui/storyScreen';
 import { boardOrigin, edgeAt, geometry, hitTest, renderArea, type Geo, type Hit, type Selection } from './areaCanvas';
 import { button, el, field, fill, type Kid } from './dom';
 import { allEventIds, condEditor, countRefs, EventEditor, renameRefs, triggerSummary } from './eventEditor';
-import { newEvent, walkCommands, type StoryEvent } from '../story/eventTypes';
+import { newEvent, walkCommands, type ShopItem, type StoryEvent } from '../story/eventTypes';
+import { abilityById, allAbilities } from '../story/abilities/catalog';
+import { PIECES, PLACEABLE_IDS } from '../core/pieces';
 import { DEFAULT_SPEED as DEFAULT_ROUTE_SPEED, DIR_GLYPH, SPEED_PRESETS, type Route, type RouteStep } from '../story/routes';
 import { downloadText, hashText, lastSubmission, submitStory } from './remote';
 
@@ -295,6 +297,7 @@ export class StoryEditor {
       case 'help': return this.showHelp();
       case 'characters': return this.openCharacters();
       case 'flags': return this.openFlags();
+      case 'shops': return this.openShops();
       case 'area-add': return this.addArea();
     }
   }
@@ -1105,6 +1108,56 @@ export class StoryEditor {
       })),
     ];
     this.dialog('フラグ', body, [{ label: '閉じる' }], true);
+  }
+
+  private openShops() {
+    const d = this.data;
+    const rerender = () => this.openShops();
+    const edit = (fn: (dd: StoryData) => void) => { this.change((dd) => { fn(dd); }); rerender(); };
+    const kindOpts = PLACEABLE_IDS.map((k) => el('option', { value: k, text: PIECES[k].name }));
+    const abilityOpts = (cur: string) => [
+      ...(abilityById(cur) ? [] : [el('option', { value: cur, text: cur ? `（まだ無い：${cur}）` : '（アビリティを選ぶ）', selected: true })]),
+      ...allAbilities().map((a) => el('option', { value: a.id, text: `${a.name}（${a.group}）`, selected: a.id === cur })),
+    ];
+    const itemRow = (si: number, ii: number, it: ShopItem) => {
+      const conds = structuredClone(it.conds);
+      const pick = it.type === 'piece'
+        ? el('select', { onchange: (e: Event) => edit((dd) => { (dd.shops[si].items[ii] as Extract<ShopItem, { type: 'piece' }>).kind = (e.target as HTMLSelectElement).value; }) },
+          ...kindOpts.map((o) => { const c = o.cloneNode(true) as HTMLOptionElement; c.selected = c.value === it.kind; return c; }))
+        : el('select', { onchange: (e: Event) => edit((dd) => { (dd.shops[si].items[ii] as Extract<ShopItem, { type: 'ability' }>).ability = (e.target as HTMLSelectElement).value; }) }, ...abilityOpts(it.ability));
+      const items = d.shops[si].items;
+      return el('div', { class: 'shop-item-row' },
+        el('div', { class: 'shop-item-head' },
+          el('b', { text: it.type === 'piece' ? '駒' : 'アビリティ' }), pick,
+          button('↑', () => edit((dd) => { const l = dd.shops[si].items; [l[ii - 1], l[ii]] = [l[ii], l[ii - 1]]; }), 'small', ii === 0),
+          button('↓', () => edit((dd) => { const l = dd.shops[si].items; [l[ii + 1], l[ii]] = [l[ii], l[ii + 1]]; }), 'small', ii === items.length - 1),
+          button('×', () => edit((dd) => { dd.shops[si].items.splice(ii, 1); }), 'small')),
+        el('div', { class: 'ed-label', text: '並ぶ条件（すべて満たすときだけ並ぶ）' }),
+        condEditor(conds, this.data, () => this.change((dd) => { dd.shops[si].items[ii].conds = structuredClone(conds); }), '条件なし（いつも並ぶ）'));
+    };
+    const body: Kid[] = [
+      el('p', { class: 'hint', text: '店は、イベントの処理「店を開く」で開きます。品は駒（買うと常駐駒に加わる）とアビリティ（買うと手持ちに加わる）で、並ぶ条件を満たすものだけが並びます。値段は品ごとに決まっていて、同じものを買うたびに上がります。駒は、一度手に入れたことのある駒種（常駐駒にいる駒種）だけが並び、同じ駒種を4体まで買えます。' }),
+      ...d.shops.map((sh, si) => el('div', { class: 'char-card' },
+        el('div', { class: 'char-head' },
+          field('名前', el('input', { type: 'text', value: sh.name, onchange: (e: Event) => edit((dd) => { dd.shops[si].name = (e.target as HTMLInputElement).value.trim() || dd.shops[si].id; }) })),
+          field('id', el('input', { type: 'text', value: sh.id, onchange: (e: Event) => {
+            const to = (e.target as HTMLInputElement).value.trim();
+            if (!to || /\s/.test(to) || d.shops.some((x, k) => k !== si && x.id === to)) { this.setStatus('id は空白なしで、他と重ならないように書いてください'); return rerender(); }
+            edit((dd) => { renameRefs(dd, 'shop', dd.shops[si].id, to); dd.shops[si].id = to; });
+          } })),
+          button('消す', () => edit((dd) => { dd.shops.splice(si, 1); }), 'small danger')),
+        countRefs(d, 'shop', sh.id) ? el('div', { class: 'hint', text: `イベントの処理 ${countRefs(d, 'shop', sh.id)} か所で使われています。` }) : null,
+        ...sh.items.map((it, ii) => itemRow(si, ii, it)),
+        el('div', { class: 'ed-row' },
+          button('＋駒', () => edit((dd) => { dd.shops[si].items.push({ type: 'piece', kind: 'FU', conds: [] }); }), 'small'),
+          button('＋アビリティ', () => edit((dd) => { dd.shops[si].items.push({ type: 'ability', ability: allAbilities()[0]?.id ?? '', conds: [] }); }), 'small')))),
+      button('＋店を足す', () => edit((dd) => {
+        const id = this.nextId('shop', dd.shops.map((x) => x.id));
+        dd.shops.push({ id, name: `店${dd.shops.length + 1}`, items: [] });
+      })),
+      allAbilities().length ? null : el('p', { class: 'hint', text: 'アビリティはまだ1つもありません（順に足していきます）。今は駒だけを並べられます。' }),
+    ];
+    this.dialog('店', body, [{ label: '閉じる' }], true);
   }
 
   private gateInspector(g: StoryGate): Kid[] {

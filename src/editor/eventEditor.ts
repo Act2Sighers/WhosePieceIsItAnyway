@@ -77,6 +77,8 @@ function commandSummary(c: Command, d: StoryData, area: StoryArea): string {
     case 'wait': return `${c.ms}ms`;
     case 'flag': return `「${d.flags.find((f) => f.id === c.flag)?.name ?? (c.flag || '？')}」を ${c.on ? 'ON' : 'OFF'}`;
     case 'if': return c.conds.length ? c.conds.map((x) => condSummary(x, d)).join(' かつ ') : '（条件なし）';
+    case 'shop': return `「${d.shops.find((x) => x.id === c.shop)?.name ?? (c.shop || '？')}」`;
+    case 'attach': return '';
   }
 }
 
@@ -643,6 +645,14 @@ export class EventEditor {
           condEditor(c.conds, this.d, upd, '条件なし（いつも満たす）'),
           note('どちらの枝も、終わったら「分岐の終わり」の後へ合流します。'),
         ];
+      case 'shop':
+        return [
+          this.d.shops.length ? null : el('div', { class: 'ev-warn', text: '店がありません。上の「店」で作ってください。' }),
+          field('店', select([...(this.d.shops.some((x) => x.id === c.shop) ? [] : [['', c.shop ? `（無い店：${c.shop}）` : '（店を選ぶ）'] as Opt]), ...this.d.shops.map((x): Opt => [x.id, x.name])], c.shop, (v) => { c.shop = v; upd(); })),
+          note('店の画面を開き、閉じられるまで次の処理を待ちます。並ぶ品は、上の「店」で決めます。'),
+        ];
+      case 'attach':
+        return [note('常駐駒にアビリティを付ける窓口を開き、閉じられるまで次の処理を待ちます。')];
     }
   }
 }
@@ -653,8 +663,9 @@ export function allEventIds(d: StoryData): string[] {
 }
 
 /** id の付け替え：オブジェクト・フラグ・キャラクターを指すところをすべて付け替える */
-export function renameRefs(d: StoryData, kind: 'object' | 'flag' | 'character', from: string, to: string) {
+export function renameRefs(d: StoryData, kind: 'object' | 'flag' | 'character' | 'shop', from: string, to: string) {
   const fixConds = (conds: Cond[] | undefined) => { for (const c of conds ?? []) if (kind === 'flag' && c.type === 'flag' && c.flag === from) c.flag = to; };
+  for (const s of d.shops) for (const it of s.items) fixConds(it.conds);
   for (const a of d.areas) for (const o of a.objects) {
     fixConds(o.appear);
     for (const e of o.events ?? []) {
@@ -664,15 +675,17 @@ export function renameRefs(d: StoryData, kind: 'object' | 'flag' | 'character', 
         if (kind === 'flag' && c.type === 'flag' && c.flag === from) c.flag = to;
         if (kind === 'flag' && c.type === 'if') fixConds(c.conds);
         if (kind === 'character' && (c.type === 'show' || c.type === 'change' || c.type === 'hide') && c.character === from) c.character = to;
+        if (kind === 'shop' && c.type === 'shop' && c.shop === from) c.shop = to;
       }
     }
   }
 }
 
-/** そのフラグ・キャラクターを使っている所の数 */
-export function countRefs(d: StoryData, kind: 'flag' | 'character', id: string): number {
+/** そのフラグ・キャラクター・店を使っている所の数 */
+export function countRefs(d: StoryData, kind: 'flag' | 'character' | 'shop', id: string): number {
   let n = 0;
   const conds = (cs: Cond[] | undefined) => { for (const c of cs ?? []) if (kind === 'flag' && c.type === 'flag' && c.flag === id) n++; };
+  for (const s of d.shops) for (const it of s.items) conds(it.conds);
   for (const a of d.areas) for (const o of a.objects) {
     conds(o.appear);
     for (const e of o.events ?? []) {
@@ -681,6 +694,7 @@ export function countRefs(d: StoryData, kind: 'flag' | 'character', id: string):
         if (kind === 'flag' && c.type === 'flag' && c.flag === id) n++;
         if (c.type === 'if') conds(c.conds);
         if (kind === 'character' && (c.type === 'show' || c.type === 'change' || c.type === 'hide') && c.character === id) n++;
+        if (kind === 'shop' && c.type === 'shop' && c.shop === id) n++;
       }
     }
   }

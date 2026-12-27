@@ -56,7 +56,11 @@ export type Command =
   /** フラグを ON／OFF にする */
   | { type: 'flag'; flag: string; on: boolean }
   /** 条件で分ける（満たすとき then、満たさないとき else。終わったら合流） */
-  | { type: 'if'; conds: Cond[]; then: Command[]; else: Command[] };
+  | { type: 'if'; conds: Cond[]; then: Command[]; else: Command[] }
+  /** 店を開く（閉じるまで待つ） */
+  | { type: 'shop'; shop: string }
+  /** アビリティの付け外しの窓口を開く（閉じるまで待つ） */
+  | { type: 'attach' };
 
 export type CommandType = Command['type'];
 
@@ -65,6 +69,7 @@ export const COMMAND_LABEL: Record<CommandType, string> = {
   show: '立ち絵の登場', change: '立ち絵の遷移', hide: '立ち絵の退場', fx: '立ち絵の演出の切り替え',
   place: 'オブジェクトを置く', move: 'オブジェクトを動かす', remove: 'オブジェクトを取り除く',
   wait: 'ウェイト', flag: 'フラグの ON／OFF', if: '条件分岐',
+  shop: '店を開く', attach: '付け外しの窓口を開く',
 };
 
 export interface StoryEvent {
@@ -113,6 +118,8 @@ export function newCommand(type: CommandType): Command {
     case 'wait': return { type, ms: 1000 };
     case 'flag': return { type, flag: '', on: true };
     case 'if': return { type, conds: [], then: [], else: [] };
+    case 'shop': return { type, shop: '' };
+    case 'attach': return { type };
   }
 }
 
@@ -173,6 +180,8 @@ export function parseCommands(v: unknown, where: string): Command[] {
       case 'wait': return { type: 'wait', ms: num(c.ms, 1000, 0, 600000) };
       case 'flag': return { type: 'flag', flag: str(c.flag), on: bool(c.on, true) };
       case 'if': return { type: 'if', conds: parseConds(c.conds, where), then: parseCommands(c.then, where), else: parseCommands(c.else, where) };
+      case 'shop': return { type: 'shop', shop: str(c.shop) };
+      case 'attach': return { type: 'attach' };
     }
     throw new EventFormatError(`${where}の処理の種類「${String(c.type)}」が分かりません`);
   });
@@ -210,6 +219,40 @@ export function parseFlags(v: unknown): FlagDef[] {
     if (ids.has(f.id)) throw new EventFormatError(`フラグの id「${f.id}」が重なっています`);
     ids.add(f.id);
     return { id: f.id, name: str(f.name, f.id) };
+  });
+}
+
+// ---------------- 店 ----------------
+/** 店の品：駒（常駐駒に加わる）かアビリティ（手持ちに加わる）。conds をすべて満たすときだけ並ぶ */
+export type ShopItem =
+  | { type: 'piece'; kind: string; conds: Cond[] }
+  | { type: 'ability'; ability: string; conds: Cond[] };
+
+export interface ShopDef {
+  id: string;
+  /** 店の名前（画面の見出し） */
+  name: string;
+  items: ShopItem[];
+}
+
+export function parseShops(v: unknown, isKind: (k: string) => boolean): ShopDef[] {
+  if (v === undefined) return [];
+  if (!Array.isArray(v)) throw new EventFormatError('店の一覧が正しくありません');
+  const ids = new Set<string>();
+  return v.map((s): ShopDef => {
+    if (!isObj(s) || typeof s.id !== 'string' || !s.id) throw new EventFormatError('店の id が正しくありません');
+    if (ids.has(s.id)) throw new EventFormatError(`店の id「${s.id}」が重なっています`);
+    ids.add(s.id);
+    const w = `店「${s.id}」`;
+    const items: ShopItem[] = [];
+    for (const it of Array.isArray(s.items) ? s.items : []) {
+      if (!isObj(it)) continue;
+      const conds = parseConds(it.conds, w);
+      // 駒種の名前が分からないもの（無くなった駒種）は読み飛ばす。アビリティはまだ無いものも残す（後で足すため）
+      if (it.type === 'piece' && typeof it.kind === 'string' && isKind(it.kind)) items.push({ type: 'piece', kind: it.kind, conds });
+      else if (it.type === 'ability' && typeof it.ability === 'string') items.push({ type: 'ability', ability: it.ability, conds });
+    }
+    return { id: s.id, name: str(s.name, s.id), items };
   });
 }
 

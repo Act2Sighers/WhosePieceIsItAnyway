@@ -173,3 +173,6 @@ body.story-editor .hint { order: initial; grid-column: auto; }
 .route-pad button { padding: 0; font-size: 16px; }
 .route-pad .route-wait { font-size: 11px; }
 .route-add-side { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.shop-item-row { border-top: 1px dashed var(--line); padding-top: 6px; display: flex; flex-direction: column; gap: 4px; }
+.shop-item-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto; gap: 6px; align-items: center; }
+.shop-item-head select { min-width: 0; width: 100%; background: #1d1f24; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; font: inherit; font-size: 13px; }

@@ -12,6 +12,7 @@ import { stageById, stageTitle, type StageId } from '../story/stages';
 import { PIECES, type PieceId } from '../core/pieces';
 import { CANVAS_PX, setupCanvas } from './draw';
 import { StageScreen, type DialogButton } from './stageScreen';
+import { ShopScreen } from './shopScreen';
 import { drawEventLayer, layoutEventText } from './eventView';
 import { FieldView } from './fieldView';
 
@@ -89,6 +90,8 @@ export class StoryScreen {
   private mapArea = '';
   /** ステージ（連戦）の画面 */
   private readonly stage: StageScreen;
+  /** 店・付け外しの窓口の画面 */
+  private readonly shop: ShopScreen;
   /** 確認の窓を Escape で閉じられないようにしているか（選ばないと進めない窓） */
   private modal = false;
 
@@ -116,6 +119,12 @@ export class StoryScreen {
       leave: (id, cleared) => this.leaveStage(id, cleared),
     });
     root.insertBefore(this.stage.el, this.dialogEl());
+    this.shop = new ShopScreen({
+      rt: () => this.rt,
+      dialog: (text, buttons) => this.openDialog(text, buttons, true),
+      changed: () => this.updateItems(),
+    });
+    root.insertBefore(this.shop.el, this.dialogEl());
     this.q<HTMLButtonElement>('.story-save').addEventListener('click', () => {
       if (opts.testPlay) opts.testPlay.onExit();
       else this.requestSave();
@@ -126,7 +135,8 @@ export class StoryScreen {
     document.addEventListener('keydown', (e) => {
       if (!this.root.isConnected || this.root.offsetParent === null) return;
       if (e.key === 'Escape' && !this.modal && !this.dialogEl().classList.contains('hidden')) this.closeDialog();
-      else if ((e.key === 'Enter' || e.key === ' ' || e.key === 'z') && this.runner.busy && !e.repeat) {
+      else if (e.key === 'Escape' && this.shop.isOpen && this.dialogEl().classList.contains('hidden')) this.shop.close();
+      else if ((e.key === 'Enter' || e.key === ' ' || e.key === 'z') && this.runner.busy && !this.shop.isOpen && !e.repeat) {
         e.preventDefault();
         this.runner.tap(nowSec());
       }
@@ -140,6 +150,16 @@ export class StoryScreen {
       area: () => this.world.area(this.field.area),
       layout: layoutEventText,
       objectFx: (id, fx) => this.view.onObjectFx(id, fx, nowSec()),
+      openShop: (id, done) => {
+        const def = this.world.data.shops.find((x) => x.id === id);
+        if (!def) return done();
+        this.hold = null;
+        this.shop.openShop(def, done);
+      },
+      openAttach: (done) => {
+        this.hold = null;
+        this.shop.openAttach(done);
+      },
     });
   }
 
@@ -164,6 +184,7 @@ export class StoryScreen {
   /** 始める。saved を渡すと、それを最後のセーブとして扱う（「つづきから」） */
   start(progress: StoryProgress, fromSave: boolean) {
     this.setInStage(false);
+    this.shop.close();
     this.field = { ...progress.field };
     this.rt = new StoryRuntime(cloneProgress(progress));
     this.runner = this.newRunner();

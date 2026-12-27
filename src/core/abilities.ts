@@ -298,6 +298,8 @@ export type LongingLook = 'Agile' | 'Charge' | 'Veteran' | 'Legend';
 /** 【憧れ】で置き換わった駒種に応じた歩兵ちゃんの見た目 */
 /** 動きからは決めない見た目（トランプ・麻雀・花札の駒） */
 const LONGING_LOOK: Partial<Record<PieceId, LongingLook>> = {
+  // ストーリーモードの【憧れ】だけで加わる5種
+  KE: 'Agile', KY: 'Charge', RS: 'Charge', BS: 'Charge', FS: 'Legend',
   AC: 'Legend', JK: 'Charge', TH: 'Veteran', TW: 'Veteran', EL: 'Agile',
   MS: 'Legend', MN: 'Veteran', MJ: 'Agile', MF: 'Charge', MW: 'Charge',
   FC: 'Veteran', FM: 'Veteran', FB: 'Charge', FD: 'Agile', FL: 'Agile',

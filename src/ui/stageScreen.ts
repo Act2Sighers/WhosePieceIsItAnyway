@@ -7,9 +7,10 @@ import type { Placement, UnitMods } from '../core/types';
 import { makeEnemy } from '../story/run/enemy';
 import {
   addHelper, afterWin, battleSetups, freeCell, inPlayerZone, isBoss, loadout, runDef, startRun, withRng,
-  type RosterPiece, type RunMember, type RunState,
+  holderOf, type RosterPiece, type RunMember, type RunState,
 } from '../story/run/run';
-import { pieceCost, STORY_BATTLE, storyPieceDef } from '../story/run/tables';
+import { STORY_BATTLE, storyPieceDef } from '../story/run/tables';
+import { attachedDefs, holderCost, holderMods } from '../story/abilities/rules';
 import { applyUpgrade, describeMods, needsTarget, targetNote, targetsOf, upgradeText, upgradeTitle, type Upgrade } from '../story/run/upgrades';
 import type { StoryRuntime } from '../story/runtime';
 import { stageById, stageTitle, type StageId, type StageRunDef } from '../story/stages';
@@ -18,6 +19,9 @@ import { pieceIcon } from './codexView';
 import { CANVAS_PX, CELL, PAD, cellCenter, drawBoard, drawCrown, drawPiece, setupCanvas } from './draw';
 import { RosterView } from './roster';
 import { setStyleOverride } from './sprites';
+
+/** 常駐駒の使用コスト（付けているアビリティの分を含む） */
+const rosterCost = (p: RosterPiece) => holderCost(holderOf(p));
 
 export interface DialogButton { label: string; primary?: boolean; act?: () => void }
 
@@ -128,7 +132,7 @@ export class StageScreen {
     }
     for (const p of roster) {
       if (p === royal) continue;
-      const next = loadout(def, [...picks.map((q) => ({ kind: q.piece.kind, royal: q.royal })), { kind: p.kind }]);
+      const next = loadout(def, [...picks.map((q) => ({ kind: q.piece.kind, royal: q.royal, cost: rosterCost(q.piece) })), { kind: p.kind, cost: rosterCost(p) }]);
       if (next.count > def.maxPieces || next.cost > def.maxCost) continue;
       const c = freeCell(picks);
       if (c) picks.push({ piece: p, ...c, royal: false });
@@ -206,7 +210,7 @@ export class StageScreen {
   // ---------------- 出撃準備 ----------------
 
   private prepPanel(p: Extract<Phase, { kind: 'prep' }>, def: StageRunDef): string {
-    const lo = loadout(def, p.picks.map((q) => ({ kind: q.piece.kind, royal: q.royal })));
+    const lo = loadout(def, p.picks.map((q) => ({ kind: q.piece.kind, royal: q.royal, cost: rosterCost(q.piece) })));
     const fixed = def.royal !== 'choose' ? def.royal.fixed : null;
     const rows = (this.rt.roster ?? []).map((r) => {
       const pick = p.picks.find((q) => q.piece === r);
@@ -215,12 +219,12 @@ export class StageScreen {
       if (isFixed) act = '<span class="stage-fixed">王位（固定）</span>';
       else if (pick) act = `<button type="button" data-drop="${r.id}">外す</button>`;
       else {
-        const next = loadout(def, [...p.picks.map((q) => ({ kind: q.piece.kind, royal: q.royal })), { kind: r.kind }]);
+        const next = loadout(def, [...p.picks.map((q) => ({ kind: q.piece.kind, royal: q.royal, cost: rosterCost(q.piece) })), { kind: r.kind, cost: rosterCost(r) }]);
         const ok = next.count <= def.maxPieces && next.cost <= def.maxCost && p.picks.length < 18;
         act = `<button type="button" data-add="${r.id}"${ok ? '' : ' disabled'}>持ち込む</button>`;
       }
       if (def.royal === 'choose' && pick) act += ` <button type="button" class="${pick.royal ? 'active' : ''}" data-crown="${r.id}">王位</button>`;
-      return `<li class="stage-roster-row${pick ? ' on' : ''}" data-icon="${r.kind}"><span class="sr-name">${esc(PIECES[r.kind].name)}</span><span class="sr-cost">${isFixed ? '' : `コスト ${pieceCost(r.kind)}`}</span><span class="sr-act">${act}</span></li>`;
+      return `<li class="stage-roster-row${pick ? ' on' : ''}" data-icon="${r.kind}"><span class="sr-name">${esc(PIECES[r.kind].name)}</span><span class="sr-cost">${isFixed ? '' : `コスト ${rosterCost(r)}`}</span><span class="sr-act">${act}</span></li>`;
     }).join('');
     return `
       <h3>出撃準備</h3>
@@ -259,7 +263,7 @@ export class StageScreen {
   }
 
   private prepError(p: Extract<Phase, { kind: 'prep' }>, def: StageRunDef): string | null {
-    const lo = loadout(def, p.picks.map((q) => ({ kind: q.piece.kind, royal: q.royal })));
+    const lo = loadout(def, p.picks.map((q) => ({ kind: q.piece.kind, royal: q.royal, cost: rosterCost(q.piece) })));
     if (p.picks.filter((q) => q.royal).length !== 1) return '王位を持つ駒を1体選んでください。';
     if (p.picks.length < 2) return '王位の駒のほかに、少なくとも1体は持ち込んでください。';
     if (lo.count > def.maxPieces || lo.cost > def.maxCost) return '体数かコストが上限を超えています。';
@@ -488,7 +492,7 @@ export class StageScreen {
     const { x, y } = this.info;
     const team = p.kind === 'prep' ? {} : p.run.team;
     const mine: { kind: PieceId; mods: UnitMods; royal?: boolean; helper?: boolean } | undefined = p.kind === 'prep'
-      ? (() => { const q = p.picks.find((m) => m.x === x && m.y === y); return q && { kind: q.piece.kind, mods: q.piece.mods ?? {}, royal: q.royal }; })()
+      ? (() => { const q = p.picks.find((m) => m.x === x && m.y === y); return q && { kind: q.piece.kind, mods: holderMods(holderOf(q.piece)), royal: q.royal }; })()
       : p.run.members.find((m) => m.x === x && m.y === y);
     const foe = (p.kind === 'prep' ? p.enemy : p.run.enemy).find((e) => e.x === x && e.y === y);
     const t = mine ?? (foe && { kind: foe.kind, mods: foe.mods ?? {}, royal: foe.king });
@@ -498,6 +502,10 @@ export class StageScreen {
     }
     const d = storyPieceDef(t.kind);
     const lines = describeMods(t.kind, t.mods, mine ? team : {});
+    // 付けているアビリティ（常駐駒の id から引く。助っ人・敵には無い）
+    const owner = mine && 'id' in mine ? this.rt.roster?.find((r) => r.id === mine.id) : p.kind === 'prep' ? p.picks.find((m) => m.x === x && m.y === y)?.piece : undefined;
+    const abil = owner ? attachedDefs(holderOf(owner)).map((d) => d.name) : [];
+    if (abil.length) lines.unshift(`アビリティ：${abil.join('・')}`);
     const tags = [mine ? '味方' : '敵', t.royal ? '王位' : '', mine && 'helper' in t && t.helper ? '助っ人' : ''].filter(Boolean).join('・');
     box.innerHTML = `
       <p class="si-name"><b>${esc(PIECES[t.kind].name)}</b>　<span class="muted">${tags}</span></p>
