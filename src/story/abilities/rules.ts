@@ -44,7 +44,8 @@ export function checkAttach(h: AbilityHolder, def: AbilityDef, owned: number): A
   const over = attached.find((d) => d.supersedes?.includes(def.id));
   if (over) return no(`上書きするもの（${over.name}）を付けています`);
   if (def.requires?.length && !def.requires.some((id) => h.abilities.includes(id))) {
-    const names = def.requires.map((id) => abilityById(id)?.name ?? id);
+    // この駒種に付けられる前提だけを挙げる
+    const names = def.requires.map((id) => abilityById(id)).filter((d) => d && (!d.kinds || d.kinds.includes(h.kind))).map((d) => d!.name);
     return no(`前提のアビリティが要ります（${names.length > 3 ? `${names.slice(0, 3).join('・')} など` : names.join('・')}）`);
   }
   const extra = def.check?.(h, attached);

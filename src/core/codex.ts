@@ -112,7 +112,7 @@ const ROYAL = '王位を得たとき（試合開始時を含む）';
 const READY = (k: PieceId) => `すぐ（試合開始時、または【憧れ】などで${P(k)}になったとき）`;
 const ACTIONS = `攻撃または移動を合計 ${RICH.exploitActions} 回行ったとき`;
 const OUTNUMBERED = (n: number) => `味方の駒の数が、敵の駒の数より ${n} 以上少ないとき（どちらも王駒を含む）`;
-const RULUM_FULL = '法力が初めて上限に達したとき';
+const RULUM_FULL = `法力が初めて ${RICH.oracleRulum} 溜まったとき`;
 const SAGE = (spell: SpellId, big: SpellId, oracle: string) =>
   `【${oracle}】で法術「${SPELLS[spell].name}」を修得すると、あわせて大技「${SPELLS[big].name}」を修得する（王位を得る前に修得していれば、王位を得たときに修得する）`;
 const r = (cat: Ref['cat'], ...ids: string[]): Ref[] => ids.map((id) => ({ cat, id }));

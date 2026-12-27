@@ -1,7 +1,7 @@
 // 戦いの間に選ぶアップグレード（ステージ内の一時強化）。
 // 表から重複なしで3つ出し、プレイヤーはそのうち1つを選ぶ（見送りもできる。選び直しは無い）。
 // 1体向けのものは、選んだ後で対象の駒を選ぶ。
-import { PROMO_EASE_MAX, awakeningOf, easablePromotion, promotionOf, type PromotionInfo } from '../../core/abilities';
+import { PROMO_EASE_MAX, RICH, awakeningOf, easablePromotion, promotionOf, type PromotionInfo } from '../../core/abilities';
 import { PIECES, type PieceId, type Vec } from '../../core/pieces';
 import type { Rng } from '../../core/rng';
 import type { UnitMods } from '../../core/types';
@@ -97,7 +97,8 @@ export function promotionLabel(kind: PieceId, style: 'standard' | 'rich'): strin
 export function easeLabel(p: PromotionInfo, level: number): string {
   if (level >= PROMO_EASE_MAX) return '開始直後に即座に';
   if (p.trigger === 'lastColumn') return `最奥${(p.zone ?? 1) + level}列に入ったとき`;
-  if (p.trigger === 'actions') return `必要な回数が減る（${level}段階目）`;
+  if (p.trigger === 'actions') return `攻撃・移動を${RICH.exploitActions - 2 * level}回行ったとき`;
+  if (p.trigger === 'rulumFull') return `法力を${RICH.oracleRulum - level}溜めたとき`;
   return '開始直後に即座に';
 }
 

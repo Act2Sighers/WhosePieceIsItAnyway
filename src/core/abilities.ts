@@ -29,12 +29,12 @@ export interface PromotionInfo {
   en: string;
   /**
    * 発動条件：lastColumn＝相手陣営の最奥1列に到達／ready＝使えるようになったらすぐ（試合開始時、またはその駒種になったとき）／
-   * adjacent＝対象の隣に到達／kills＝撃破数が閾値以上／actions＝攻撃または移動を規定の回数行う／rulumFull＝法力が初めて上限に達する
+   * adjacent＝対象の隣に到達／kills＝撃破数が閾値以上／actions＝攻撃または移動を規定の回数行う／rulumFull＝法力を規定の量（RICH.oracleRulum）溜める
    */
   trigger: 'lastColumn' | 'ready' | 'adjacent' | 'kills' | 'actions' | 'rulumFull';
   /** lastColumn の範囲（最奥から何列か。省略時は1列） */
   zone?: number;
-  /** actions の必要回数（省略時は RICH.exploitActions。ストーリーモードの成り条件の緩和で減る） */
+  /** actions の必要回数（省略時は RICH.exploitActions）・rulumFull の必要な法力（省略時は RICH.oracleRulum）。ストーリーモードの成り条件の緩和で減る */
   need?: number;
   /** 成り先（決まっている場合） */
   to?: PieceId[];
@@ -199,6 +199,8 @@ export const RICH = {
   galeBase: 5,
   /** 【開発】【発見】発動に必要な攻撃・移動の回数 */
   exploitActions: 8,
+  /** 【神託】発動に必要な法力（上限の5と同じ。法力の上限が上がっても変わらない） */
+  oracleRulum: 5,
   /** AI：【開発】【発見】で技を得ることの価値 */
   techniqueValue: 12,
   /** 【手管】【人形教典】歯車にする数 */
@@ -541,13 +543,15 @@ export function unitPromotion(rule: RuleSet, u: Unit): PromotionInfo | null {
   const ease = Math.min(PROMO_EASE_MAX - 1, m?.promoEase ?? 0);
   if (!p || ease <= 0) return p;
   if (p.trigger === 'lastColumn') return { ...p, zone: (p.zone ?? 1) + ease };
-  if (p.trigger === 'actions') return { ...p, need: Math.max(1, Math.round(RICH.exploitActions * (1 - ease / PROMO_EASE_MAX))) };
+  // 回数：8 → 6 → 4、法力：5 → 4 → 3（最上位は開始直後に即座に）
+  if (p.trigger === 'actions') return { ...p, need: Math.max(1, RICH.exploitActions - 2 * ease) };
+  if (p.trigger === 'rulumFull') return { ...p, need: Math.max(1, RICH.oracleRulum - ease) };
   return p;
 }
 
-/** 成り条件を緩和できるか（成り区域・回数で決まる成りだけ。撃破数は開始直後への緩和だけ） */
+/** 成り条件を緩和できるか（成り区域・回数・法力で決まる成りだけ。撃破数は開始直後への緩和だけ） */
 export function easablePromotion(p: PromotionInfo): boolean {
-  return p.trigger === 'lastColumn' || p.trigger === 'actions' || p.trigger === 'kills';
+  return p.trigger === 'lastColumn' || p.trigger === 'actions' || p.trigger === 'rulumFull' || p.trigger === 'kills';
 }
 
 /** 駒種の「王位覚醒」（スタンダードルールでは常に null） */
@@ -619,10 +623,8 @@ export function promotionProgress(info: PromotionInfo, u: Unit, units: readonly 
   switch (info.trigger) {
     case 'kills': return Math.min(1, u.stats.kills / RICH.headhuntKills);
     case 'actions': return Math.min(1, (u.deeds ?? 0) / (info.need ?? RICH.exploitActions));
-    case 'rulumFull': {
-      const m = rulumMax(u);
-      return m ? Math.min(1, (u.rulum ?? 0) / m) : 0;
-    }
+    case 'rulumFull':
+      return rulumMax(u) ? Math.min(1, (u.rulum ?? 0) / (info.need ?? RICH.oracleRulum)) : 0;
     case 'ready': return 1;
     case 'adjacent': {
       const t = devotionTarget(rule, u, units);

@@ -1500,7 +1500,7 @@ export class Battle implements BoardLike {
     if (!p) return;
     if (!force && p.trigger === 'lastColumn' && !inPromotionZone(p, u.team, u.x)) return;
     if (!force && p.trigger === 'actions' && (u.deeds ?? 0) < (p.need ?? RICH.exploitActions)) return;
-    if (!force && p.trigger === 'rulumFull' && (!rulumMax(u) || (u.rulum ?? 0) < rulumMax(u))) return;
+    if (!force && p.trigger === 'rulumFull' && (!rulumMax(u) || (u.rulum ?? 0) < (p.need ?? RICH.oracleRulum))) return;
     if (p.trigger === 'ready' || p.trigger === 'adjacent' || p.trigger === 'kills') return;
     switch (p.id) {
       case 'mastery':

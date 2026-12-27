@@ -1,5 +1,6 @@
 // アビリティの一覧。中身は分類ごとのファイルにあり、ここで一覧に足す（docs/story-abilities.md の順に実装する）。
 import { DIRECTION_ABILITIES } from './directions';
+import { EASE_ABILITIES } from './ease';
 import { LEARN_ABILITIES } from './learn';
 import type { AbilityDef } from './types';
 
@@ -46,3 +47,4 @@ export function abilitiesOfGroup(group: string): AbilityDef[] {
 
 registerAbilities(LEARN_ABILITIES);
 registerAbilities(DIRECTION_ABILITIES);
+registerAbilities(EASE_ABILITIES);
