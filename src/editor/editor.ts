@@ -17,7 +17,7 @@ import { boardOrigin, edgeAt, geometry, hitTest, renderArea, type Geo, type Hit,
 import { button, el, field, fill, type Kid } from './dom';
 import { allEventIds, condEditor, countRefs, EventEditor, renameRefs, triggerSummary } from './eventEditor';
 import { newEvent, walkCommands, type ShopItem, type StoryEvent } from '../story/eventTypes';
-import { abilityById, allAbilities } from '../story/abilities/catalog';
+import { abilitiesOfGroup, abilityById, abilityGroups, allAbilities } from '../story/abilities/catalog';
 import { PIECES, PLACEABLE_IDS } from '../core/pieces';
 import { DEFAULT_SPEED as DEFAULT_ROUTE_SPEED, DIR_GLYPH, SPEED_PRESETS, type Route, type RouteStep } from '../story/routes';
 import { downloadText, hashText, lastSubmission, submitStory } from './remote';
@@ -1124,11 +1124,15 @@ export class StoryEditor {
       const pick = it.type === 'piece'
         ? el('select', { onchange: (e: Event) => edit((dd) => { (dd.shops[si].items[ii] as Extract<ShopItem, { type: 'piece' }>).kind = (e.target as HTMLSelectElement).value; }) },
           ...kindOpts.map((o) => { const c = o.cloneNode(true) as HTMLOptionElement; c.selected = c.value === it.kind; return c; }))
-        : el('select', { onchange: (e: Event) => edit((dd) => { (dd.shops[si].items[ii] as Extract<ShopItem, { type: 'ability' }>).ability = (e.target as HTMLSelectElement).value; }) }, ...abilityOpts(it.ability));
+        : it.type === 'ability'
+          ? el('select', { onchange: (e: Event) => edit((dd) => { (dd.shops[si].items[ii] as Extract<ShopItem, { type: 'ability' }>).ability = (e.target as HTMLSelectElement).value; }) }, ...abilityOpts(it.ability))
+          : el('select', { onchange: (e: Event) => edit((dd) => { (dd.shops[si].items[ii] as Extract<ShopItem, { type: 'abilityGroup' }>).group = (e.target as HTMLSelectElement).value; }) },
+            ...(abilityGroups().includes(it.group) ? [] : [el('option', { value: it.group, text: it.group ? `（まだ無い：${it.group}）` : '（分類を選ぶ）', selected: true })]),
+            ...abilityGroups().map((g) => el('option', { value: g, text: `${g}（${abilitiesOfGroup(g).length}）`, selected: g === it.group })));
       const items = d.shops[si].items;
       return el('div', { class: 'shop-item-row' },
         el('div', { class: 'shop-item-head' },
-          el('b', { text: it.type === 'piece' ? '駒' : 'アビリティ' }), pick,
+          el('b', { text: it.type === 'piece' ? '駒' : it.type === 'ability' ? 'アビリティ' : '分類' }), pick,
           button('↑', () => edit((dd) => { const l = dd.shops[si].items; [l[ii - 1], l[ii]] = [l[ii], l[ii - 1]]; }), 'small', ii === 0),
           button('↓', () => edit((dd) => { const l = dd.shops[si].items; [l[ii + 1], l[ii]] = [l[ii], l[ii + 1]]; }), 'small', ii === items.length - 1),
           button('×', () => edit((dd) => { dd.shops[si].items.splice(ii, 1); }), 'small')),
@@ -1136,7 +1140,7 @@ export class StoryEditor {
         condEditor(conds, this.data, () => this.change((dd) => { dd.shops[si].items[ii].conds = structuredClone(conds); }), '条件なし（いつも並ぶ）'));
     };
     const body: Kid[] = [
-      el('p', { class: 'hint', text: '店は、イベントの処理「店を開く」で開きます。品は駒（買うと常駐駒に加わる）とアビリティ（買うと手持ちに加わる）で、並ぶ条件を満たすものだけが並びます。値段は品ごとに決まっていて、同じものを買うたびに上がります。駒は、一度手に入れたことのある駒種（常駐駒にいる駒種）だけが並び、同じ駒種を4体まで買えます。' }),
+      el('p', { class: 'hint', text: '店は、イベントの処理「店を開く」で開きます。品は駒（買うと常駐駒に加わる）・アビリティ（買うと手持ちに加わる）・アビリティの分類（その分類のアビリティをすべて並べる）で、並ぶ条件を満たすものだけが並びます。値段は品ごとに決まっていて、同じものを買うたびに上がります。駒は、一度手に入れたことのある駒種（常駐駒にいる駒種）だけが並び、同じ駒種を4体まで買えます。付けられる駒種が決まっているアビリティは、その駒種が常駐駒にいるときだけ並びます。' }),
       ...d.shops.map((sh, si) => el('div', { class: 'char-card' },
         el('div', { class: 'char-head' },
           field('名前', el('input', { type: 'text', value: sh.name, onchange: (e: Event) => edit((dd) => { dd.shops[si].name = (e.target as HTMLInputElement).value.trim() || dd.shops[si].id; }) })),
@@ -1150,7 +1154,8 @@ export class StoryEditor {
         ...sh.items.map((it, ii) => itemRow(si, ii, it)),
         el('div', { class: 'ed-row' },
           button('＋駒', () => edit((dd) => { dd.shops[si].items.push({ type: 'piece', kind: 'FU', conds: [] }); }), 'small'),
-          button('＋アビリティ', () => edit((dd) => { dd.shops[si].items.push({ type: 'ability', ability: allAbilities()[0]?.id ?? '', conds: [] }); }), 'small')))),
+          button('＋アビリティ', () => edit((dd) => { dd.shops[si].items.push({ type: 'ability', ability: allAbilities()[0]?.id ?? '', conds: [] }); }), 'small'),
+          button('＋アビリティの分類', () => edit((dd) => { dd.shops[si].items.push({ type: 'abilityGroup', group: abilityGroups()[0] ?? '', conds: [] }); }), 'small')))),
       button('＋店を足す', () => edit((dd) => {
         const id = this.nextId('shop', dd.shops.map((x) => x.id));
         dd.shops.push({ id, name: `店${dd.shops.length + 1}`, items: [] });

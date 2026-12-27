@@ -1,10 +1,10 @@
 // 拠点の店と、アビリティの付け外しの窓口の画面（イベントの処理「店を開く」「付け外しの窓口を開く」で開く）。
 // フィールドの上に重ねて出し、閉じるとイベントの続きへ戻る。買う・付けるときは確認の窓を出す。
 import { PIECES, type PieceId } from '../core/pieces';
-import { abilityById } from '../story/abilities/catalog';
+import { abilitiesOfGroup, abilityById, allAbilities } from '../story/abilities/catalog';
 import { ABILITY_MAX, abilityPrice, attach, attachedDefs, checkAttach, holderCost, PIECE_BUY_MAX, piecePrice } from '../story/abilities/rules';
 import type { AbilityDef } from '../story/abilities/types';
-import type { ShopDef, ShopItem } from '../story/eventTypes';
+import type { ShopDef } from '../story/eventTypes';
 import { addToRoster, holderOf, type RosterPiece } from '../story/run/run';
 import { pieceCost } from '../story/run/tables';
 import type { StoryRuntime } from '../story/runtime';
@@ -20,6 +20,9 @@ export interface ShopHost {
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+
+/** 店に並ぶ品1つ */
+type Offer = { type: 'piece'; kind: PieceId } | { type: 'ability'; def: AbilityDef };
 
 type Mode = { kind: 'shop'; def: ShopDef } | { kind: 'attach'; sel: string | null };
 
@@ -88,20 +91,40 @@ export class ShopScreen {
   // ---------------- 店 ----------------
 
   /**
-   * 並んでいる品（条件を満たすもの）。駒は、一度手に入れたことのある駒種（常駐駒にいる駒種）だけが並ぶ。
-   * まだ無いアビリティは並べない
+   * 並んでいる品（条件を満たすもの。分類の品はその分類のアビリティすべてに広げ、重なりは除く）。
+   * 駒は、一度手に入れたことのある駒種（常駐駒にいる駒種）だけが並ぶ。
+   * 付けられる駒種が決まっているアビリティは、その駒種が常駐駒にいるときだけ並ぶ。まだ無いアビリティは並べない
    */
-  private items(def: ShopDef): ShopItem[] {
+  private items(def: ShopDef): Offer[] {
     const kinds = new Set((this.rt.roster ?? []).map((p) => p.kind as string));
-    return def.items.filter((it) => this.rt.condsOk(it.conds) && (it.type === 'piece' ? kinds.has(it.kind) : !!abilityById(it.ability)));
+    const out: Offer[] = [];
+    const seen = new Set<string>();
+    const add = (o: Offer) => {
+      const k = o.type === 'piece' ? `p:${o.kind}` : `a:${o.def.id}`;
+      if (!seen.has(k)) { seen.add(k); out.push(o); }
+    };
+    const addAbility = (d: AbilityDef | undefined) => {
+      if (d && (!d.kinds || d.kinds.some((k) => kinds.has(k)))) add({ type: 'ability', def: d });
+    };
+    for (const it of def.items) {
+      if (!this.rt.condsOk(it.conds)) continue;
+      if (it.type === 'piece') { if (kinds.has(it.kind)) add({ type: 'piece', kind: it.kind as PieceId }); }
+      else if (it.type === 'ability') addAbility(abilityById(it.ability));
+      else for (const d of abilitiesOfGroup(it.group)) addAbility(d);
+    }
+    return out;
   }
 
   private shopBody(def: ShopDef): string {
     const items = this.items(def);
     if (!items.length) return '<p class="muted">今は何も並んでいません。</p>';
+    let group = '';
     const rows = items.map((it, i) => {
       const o = this.offer(it);
-      return `<li class="shop-row"${o.icon ? ` data-icon="${o.icon}"` : ''}>
+      const g = it.type === 'piece' ? '駒' : it.def.group;
+      const head = g !== group ? `<li class="shop-group">${esc(g)}</li>` : '';
+      group = g;
+      return `${head}<li class="shop-row"${o.icon ? ` data-icon="${o.icon}"` : ''}>
         <div class="shop-row-main"><b>${esc(o.name)}</b><span class="muted">${esc(o.sub)}</span>${o.text ? `<span class="shop-text">${esc(o.text)}</span>` : ''}</div>
         <span class="shop-price">${o.price === null ? '' : `${o.price} PZ`}</span>
         <button type="button" data-buy="${i}"${o.block ? ` disabled title="${esc(o.block)}"` : ''}>${o.block && o.price === null ? esc(o.block) : '買う'}</button>
@@ -111,21 +134,21 @@ export class ShopScreen {
   }
 
   /** 品の表示と、買えない理由 */
-  private offer(it: ShopItem): { name: string; sub: string; text: string; icon?: PieceId; price: number | null; block: string | null } {
+  private offer(it: Offer): { name: string; sub: string; text: string; icon?: PieceId; price: number | null; block: string | null } {
     const rt = this.rt;
     if (it.type === 'piece') {
-      const kind = it.kind as PieceId;
+      const kind = it.kind;
       const n = rt.bought.pieces[kind] ?? 0;
       const sub = `コスト ${pieceCost(kind)}・買った数 ${n} / ${PIECE_BUY_MAX}`;
       if (n >= PIECE_BUY_MAX) return { name: PIECES[kind].name, sub, text: '', icon: kind, price: null, block: '売り切れ' };
       const price = piecePrice(kind, n);
       return { name: PIECES[kind].name, sub, text: '', icon: kind, price, block: rt.pz < price ? 'PZ が足りません' : null };
     }
-    const def = abilityById(it.ability)!;
+    const def = it.def;
     const n = rt.bought.abilities[def.id] ?? 0;
     const owned = rt.abilities[def.id] ?? 0;
     const held = owned + this.attachedCount(def.id);
-    const sub = `${def.group}・手持ち ${owned}${def.cost ? `・付けるとコスト +${def.cost}` : ''}`;
+    const sub = `手持ち ${owned}${def.cost ? `・付けるとコスト +${def.cost}` : ''}`;
     if (def.maxOwned !== undefined && held >= def.maxOwned) return { name: def.name, sub, text: def.text, price: null, block: '持てる数の上限です' };
     const price = abilityPrice(def, n);
     return { name: def.name, sub, text: def.text, price, block: rt.pz < price ? 'PZ が足りません' : null };
@@ -135,7 +158,7 @@ export class ShopScreen {
     return (this.rt.roster ?? []).reduce((a, p) => a + (p.abilities?.includes(id) ? 1 : 0), 0);
   }
 
-  private buy(it: ShopItem) {
+  private buy(it: Offer) {
     const o = this.offer(it);
     if (o.block || o.price === null) return;
     const price = o.price;
@@ -145,12 +168,13 @@ export class ShopScreen {
         if (rt.pz < price) return;
         rt.pz -= price;
         if (it.type === 'piece') {
-          addToRoster(rt.roster ??= [], [it.kind as PieceId]);
+          addToRoster(rt.roster ??= [], [it.kind]);
           rt.bought.pieces[it.kind] = (rt.bought.pieces[it.kind] ?? 0) + 1;
           this.note = `常駐駒に「${o.name}」が加わりました。`;
         } else {
-          rt.abilities[it.ability] = (rt.abilities[it.ability] ?? 0) + 1;
-          rt.bought.abilities[it.ability] = (rt.bought.abilities[it.ability] ?? 0) + 1;
+          const id = it.def.id;
+          rt.abilities[id] = (rt.abilities[id] ?? 0) + 1;
+          rt.bought.abilities[id] = (rt.bought.abilities[id] ?? 0) + 1;
           this.note = `「${o.name}」を手に入れました。付け外しの窓口で常駐駒に付けられます。`;
         }
         this.host.changed();
@@ -171,7 +195,9 @@ export class ShopScreen {
   private ownedDefs(): { def: AbilityDef; n: number }[] {
     return Object.entries(this.rt.abilities)
       .map(([id, n]) => ({ def: abilityById(id), n }))
-      .filter((x): x is { def: AbilityDef; n: number } => !!x.def && x.n > 0);
+      .filter((x): x is { def: AbilityDef; n: number } => !!x.def && x.n > 0)
+      // 一覧の順（分類ごと）に並べる
+      .sort((a, b) => allAbilities().indexOf(a.def) - allAbilities().indexOf(b.def));
   }
 
   private attachBody(m: Extract<Mode, { kind: 'attach' }>): string {

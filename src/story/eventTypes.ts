@@ -223,10 +223,11 @@ export function parseFlags(v: unknown): FlagDef[] {
 }
 
 // ---------------- 店 ----------------
-/** 店の品：駒（常駐駒に加わる）かアビリティ（手持ちに加わる）。conds をすべて満たすときだけ並ぶ */
+/** 店の品：駒（常駐駒に加わる）・アビリティ（手持ちに加わる）・アビリティの分類（その分類のアビリティすべて）。conds をすべて満たすときだけ並ぶ */
 export type ShopItem =
   | { type: 'piece'; kind: string; conds: Cond[] }
-  | { type: 'ability'; ability: string; conds: Cond[] };
+  | { type: 'ability'; ability: string; conds: Cond[] }
+  | { type: 'abilityGroup'; group: string; conds: Cond[] };
 
 export interface ShopDef {
   id: string;
@@ -251,6 +252,7 @@ export function parseShops(v: unknown, isKind: (k: string) => boolean): ShopDef[
       // 駒種の名前が分からないもの（無くなった駒種）は読み飛ばす。アビリティはまだ無いものも残す（後で足すため）
       if (it.type === 'piece' && typeof it.kind === 'string' && isKind(it.kind)) items.push({ type: 'piece', kind: it.kind, conds });
       else if (it.type === 'ability' && typeof it.ability === 'string') items.push({ type: 'ability', ability: it.ability, conds });
+      else if (it.type === 'abilityGroup' && typeof it.group === 'string') items.push({ type: 'abilityGroup', group: it.group, conds });
     }
     return { id: s.id, name: str(s.name, s.id), items };
   });

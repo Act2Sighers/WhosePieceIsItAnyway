@@ -10,7 +10,7 @@ import {
   type Character, type Cond, type FlagDef, type ShopDef, type StoryEvent,
 } from './eventTypes';
 import { PIECES } from '../core/pieces';
-import { abilityById } from './abilities/catalog';
+import { abilityById, abilityGroups } from './abilities/catalog';
 import { parseRoute, routePath, type Route } from './routes';
 
 /**
@@ -358,6 +358,7 @@ function checkEvents(d: StoryData, out: StoryIssue[]) {
     s.items.forEach((it, i) => {
       condIssues(it.conds, `${w}の${i + 1}番目の品`);
       if (it.type === 'ability' && !abilityById(it.ability)) out.push({ level: 'warning', text: `${w}の${i + 1}番目の品のアビリティ「${it.ability}」はまだありません（並びません）` });
+      if (it.type === 'abilityGroup' && !abilityGroups().includes(it.group)) out.push({ level: 'warning', text: `${w}の${i + 1}番目の品のアビリティの分類「${it.group}」はまだありません（並びません）` });
     });
   }
   for (const a of d.areas) {

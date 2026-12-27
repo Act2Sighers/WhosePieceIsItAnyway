@@ -33,7 +33,7 @@ export function attachedDefs(h: AbilityHolder): AbilityDef[] {
 /** そのアビリティを付けられるか（owned：付けていない手持ちの数） */
 export function checkAttach(h: AbilityHolder, def: AbilityDef, owned: number): AttachCheck {
   const attached = attachedDefs(h);
-  const replaces = def.series ? attached.filter((d) => d.series?.key === def.series!.key && d.series.tier < def.series!.tier) : [];
+  const replaces = attached.filter((d) => (def.series && d.series?.key === def.series.key && d.series.tier < def.series.tier) || def.supersedes?.includes(d.id));
   const costAfter = holderCost(h) + (def.cost ?? 0) - replaces.reduce((a, d) => a + (d.cost ?? 0), 0);
   const no = (reason: string): AttachCheck => ({ ok: false, reason, replaces, costAfter });
   if (owned <= 0) return no('手持ちがありません');
@@ -41,11 +41,13 @@ export function checkAttach(h: AbilityHolder, def: AbilityDef, owned: number): A
   if (attached.some((d) => d.name === def.name)) return no('同じアビリティを付けています');
   const higher = def.series && attached.find((d) => d.series?.key === def.series!.key && d.series.tier >= def.series!.tier);
   if (higher) return no(`上位の段階（${higher.name}）を付けています`);
+  const over = attached.find((d) => d.supersedes?.includes(def.id));
+  if (over) return no(`上書きするもの（${over.name}）を付けています`);
   if (def.requires?.length && !def.requires.some((id) => h.abilities.includes(id))) {
     const names = def.requires.map((id) => abilityById(id)?.name ?? id);
     return no(`前提のアビリティが要ります（${names.length > 3 ? `${names.slice(0, 3).join('・')} など` : names.join('・')}）`);
   }
-  const extra = def.check?.(h);
+  const extra = def.check?.(h, attached);
   if (extra) return no(extra);
   if (h.abilities.length - replaces.length + 1 > ABILITY_MAX) return no(`1体に付けられるのは ${ABILITY_MAX} 個までです`);
   return { ok: true, replaces, costAfter };

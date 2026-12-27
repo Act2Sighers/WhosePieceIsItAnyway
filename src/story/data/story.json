@@ -139,13 +139,19 @@
         {"id":"obj1","board":"A","x":2,"y":2,"kind":"image","image":"shogi_Fruit_1"},
         {"id":"obj2","board":"A","x":3,"y":3,"kind":"image","image":"shogi_Gyokusho-Chan"},
         {"id":"obj3","board":"A","x":2,"y":3,"kind":"image","image":"shogi_Hisha-Chan"},
-        {"id":"base-shopkeeper","name":"駒の店番（仮）","board":"A","x":6,"y":2,"kind":"image","image":"shogi_Kinsho-Chan","facing":"left","events":[
+        {"id":"base-shopkeeper","board":"A","x":6,"y":2,"kind":"image","name":"駒の店番（仮）","image":"shogi_Kinsho-Chan","facing":"left","events":[
           {"id":"shop-talk","name":"駒の店を開く","trigger":{"type":"interact"},"conds":[],"once":false,"freeze":true,"bounce":true,"dim":true,"commands":[
               {"type":"text","speaker":"店番","text":"いらっしゃい！　常駐駒を売っているよ。"},
               {"type":"shop","shop":"base-piece-shop"}
             ]}
         ]},
-        {"id":"base-attach","name":"アビリティの窓口（仮）","board":"A","x":6,"y":6,"kind":"image","image":"shogi_Ginsho-Chan","facing":"left","events":[
+        {"id":"base-ability-seller","name":"アビリティの店番（仮）","board":"A","x":6,"y":4,"kind":"image","image":"shogi_Kakugyo-Chan","facing":"left","events":[
+          {"id":"ability-shop-talk","name":"アビリティの店を開く","trigger":{"type":"interact"},"conds":[],"once":false,"freeze":true,"bounce":true,"dim":true,"commands":[
+              {"type":"text","speaker":"店番","text":"アビリティの店へようこそ。買ったアビリティは、隣の窓口で常駐駒に付けられます。"},
+              {"type":"shop","shop":"base-ability-shop"}
+            ]}
+        ]},
+        {"id":"base-attach","board":"A","x":6,"y":6,"kind":"image","name":"アビリティの窓口（仮）","image":"shogi_Ginsho-Chan","facing":"left","events":[
           {"id":"attach-talk","name":"アビリティの窓口を開く","trigger":{"type":"interact"},"conds":[],"once":false,"freeze":true,"bounce":true,"dim":true,"commands":[
               {"type":"text","speaker":"窓口","text":"アビリティを常駐駒に付ける窓口です。付けたアビリティは外せないので、よく考えてくださいね。"},
               {"type":"attach"}
@@ -298,6 +304,13 @@
         {"type":"piece","kind":"KA","conds":[]},
         {"type":"piece","kind":"GI","conds":[]},
         {"type":"piece","kind":"KI","conds":[]}
+      ]},
+    {"id":"base-ability-shop","name":"アビリティの店（仮）","items":[
+        {"type":"abilityGroup","group":"成りの修得","conds":[]},
+        {"type":"abilityGroup","group":"王位覚醒の修得","conds":[]},
+        {"type":"abilityGroup","group":"行動方向（攻撃だけ）","conds":[]},
+        {"type":"abilityGroup","group":"行動方向（移動と攻撃）","conds":[]},
+        {"type":"abilityGroup","group":"行動方向（突進）","conds":[]}
       ]}
   ]
 }

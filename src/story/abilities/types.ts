@@ -28,8 +28,10 @@ export interface AbilityDef {
   kinds?: readonly PieceId[];
   /** 前提：このうちどれか1つを付けていること（アビリティ id） */
   requires?: readonly string[];
-  /** そのほかの付けられる条件。付けられないなら理由を返す */
-  check?: (holder: AbilityHolder) => string | null;
+  /** 付けると上書きして消す、付けているアビリティの id（直列のほかに。例：「攻撃だけ」を「移動と攻撃」で） */
+  supersedes?: readonly string[];
+  /** そのほかの付けられる条件。付けられないなら理由を返す（attached は付けているアビリティ） */
+  check?: (holder: AbilityHolder, attached: readonly AbilityDef[]) => string | null;
   /** 戦闘での効果（駒の強化の内容に足す） */
   effect: UnitMods;
   /** 説明文 */
