@@ -309,6 +309,21 @@ export function describeMods(kind: PieceId, m: UnitMods, team: Partial<Record<St
   if (m.awaken) out.push(`王位覚醒：【${awakeningOf('rich', kind)?.name ?? '?'}】`);
   if (m.medals?.length) out.push(`【憧れ】でなる駒：${m.medals.map((k) => PIECES[k].name).join('・')}`);
   if (m.honors?.length) out.push(`王位が無くても成りを使える【憧れ】の成り先：${m.honors.map((k) => PIECES[k].name).join('・')}`);
+  if (m.longingHeal || m.reviveHp) out.push(`強がり：【憧れ】で${Math.round((m.longingHeal ?? RICH.longingHeal) * 100)}%回復・【目覚め】で${Math.round((m.reviveHp ?? RICH.reviveHp) * 100)}%で復活`);
+  if (m.allyLottery) out.push(`【憧れ】で味方にいる駒種が選ばれやすい（1体ごと+${Math.round(m.allyLottery * 100)}%）`);
+  if (m.retaliate) out.push(`倒れたとき、倒した敵に${m.retaliate}ダメージ`);
+  if (m.bomb) {
+    const b = m.bomb;
+    const parts = [b.touchy && '攻撃を受けたら発動してすぐ爆発', b.zombie && `${b.zombie}秒歩いてから爆発`, b.radius && `範囲${b.radius * 2 + 1}×${b.radius * 2 + 1}`, b.medic && `味方を${Math.round(b.medic * 100)}%回復`].filter(Boolean);
+    if (parts.length) out.push(`【インナー・ボム】：${parts.join('・')}`);
+  }
+  if (m.remains) {
+    const r = m.remains;
+    const parts = [r.mercy && '救いの偶像', r.wrath && '怒りの偶像', r.living && '生き仏', r.gospel && '福音'].filter(Boolean);
+    if (parts.length) out.push(`【聖骸】：${parts.join('・')}`);
+  }
+  if (m.goodDog) out.push(`【名犬】の後：法力を一度に2得る確率+${Math.round(m.goodDog * 100)}%`);
+  if (m.field) out.push(`【開拓】で${m.field.type === 'altar' ? '祭壇' : m.field.type === 'tower' ? '物見櫓' : '開拓地'}になる${m.field.power ? `（効果${m.field.power}倍）` : ''}`);
   if (m.onPromote) {
     const parts = [...(m.onPromote.techniques ?? []).map((t) => TECHNIQUE_NAME[t]), ...(m.onPromote.spells ?? []).map((sp) => `法術「${SPELLS[sp].name}」`)];
     if (parts.length) out.push(`【昇格】で修得：${parts.join('・')}`);

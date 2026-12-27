@@ -5,11 +5,11 @@ import {
 import { Rng } from './rng';
 import { allCells, fullBounds, inBounds as inBoard, useBounds, type Bounds } from './bounds';
 import {
-  KNIGHT_JUMPS, aimLightning, flameOf, hasTech, techFor, morphOf, speedFactor, attackMultiplier, blazeCells, blessCells, cutCells, gatePath, dashPath, evokeFactor, evokeTargets, foesOn, strikeLine, waveDamage, waveStreams, canAct, canBeHealed, chattyFactor, dayPhase, defOf, isEdgeCell, lunarFactor, onSunLine, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
+  KNIGHT_JUMPS, aimLightning, flameOf, forgetModded, remainsAura, type RemainsAura, hasTech, techFor, morphOf, speedFactor, attackMultiplier, blazeCells, blessCells, cutCells, gatePath, dashPath, evokeFactor, evokeTargets, foesOn, strikeLine, waveDamage, waveStreams, canAct, canBeHealed, chattyFactor, dayPhase, defOf, isEdgeCell, lunarFactor, onSunLine, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
   aimOnslaught, canNaki, hanOf, isBlooming, monthOf, lightningCells, lightningDamageAt, liveCogs, nakiResult, royalTrait, slideDamage,
   type BoardLike,
 } from './rules';
-import { chooseAction } from './ai';
+import { chooseAction, zombieAction } from './ai';
 import {
   DEATH_ABILITY_KINDS, LONGING_POOL, PAWN_CLASS, RICH, SPELLS, awakeningOf, rulumMax, devotionTarget, inPromotionZone, longingLook, promotionOf, unitPromotion, PROMO_EASE_MAX,
   type AwakeningInfo, type PromotionInfo, type SpellId,
@@ -204,10 +204,18 @@ export class Battle implements BoardLike {
   }
 
   /** 開拓地の数（チームごと） */
-  private fields(team: Team): number {
+  private fields(team: Team, type?: 'altar' | 'tower'): number {
     let n = 0;
-    for (const u of this.units) if (u.alive && u.team === team && u.kind === 'CV') n++;
+    // 地下室増築の開拓地・祭壇・物見櫓は、1つで本来の倍率ぶん数える
+    for (const u of this.units) if (u.alive && u.team === team && u.kind === 'CV' && u.fieldType === type) n += u.fieldPower ?? 1;
     return n;
+  }
+
+  /** 本当に良い子：【名犬】でカウレヤカになった味方がいれば、法力を一度に2得る確率を足す */
+  private goodDogs(team: Team): number {
+    let p = 0;
+    for (const d of this.units) if (d.team === team && d.kind === 'KL' && isCounted(d) && d.mods?.goodDog) p += d.mods.goodDog;
+    return p;
   }
 
   /** 開拓地の数による行動ゲージの速さ（チームごと） */
@@ -220,7 +228,8 @@ export class Battle implements BoardLike {
     const max = rulumMax(u);
     if (!max) return;
     const n = this.fields(u.team);
-    const amount = n > 0 && this.rng.next() < Math.min(1, RICH.cultivateRulum * n) ? 2 : 1;
+    const dogs = this.learnedOnly ? this.goodDogs(u.team) : 0;
+    const amount = (n > 0 || dogs > 0) && this.rng.next() < Math.min(1, RICH.cultivateRulum * n + dogs) ? 2 : 1;
     const before = u.rulum ?? 0;
     u.rulum = Math.min(max, before + amount);
     if (u.rulum > before) this.emit({ type: 'rulum', uid: u.uid, amount: u.rulum - before, time: this.time });
@@ -532,7 +541,7 @@ export class Battle implements BoardLike {
     if (this.rule !== 'rich') return bloom;
     let r = this.haste(u.team);
     for (const h of this.units) {
-      if (h.alive && h.kind === 'HR' && h.team !== u.team && cheb(h.x, h.y, u.x, u.y) <= RICH.remainsRadius) {
+      if (h.team !== u.team && cheb(h.x, h.y, u.x, u.y) <= RICH.remainsRadius && (remainsAura(h)?.slow ?? 1) < 1) {
         r *= RICH.remainsSlow;
         break;
       }
@@ -578,6 +587,11 @@ export class Battle implements BoardLike {
       }
     }
 
+    // ゾンビ爆弾：歩き終えたら爆発待ちになる
+    for (const u of this.units) {
+      if (u.alive && u.zombieUntil !== undefined && this.time >= u.zombieUntil) this.armBomb(u);
+    }
+
     // 爆発待ちの駒
     for (const u of this.units) {
       if (u.alive && u.bombAt !== undefined && this.time >= u.bombAt) {
@@ -620,14 +634,14 @@ export class Battle implements BoardLike {
     const ready: Unit[] = [];
     if (this.rule === 'rich') {
       const haste = [this.haste(0), this.haste(1)];
-      const remains = this.units.filter((h) => h.alive && h.kind === 'HR');
+      const remains = this.units.map((h) => ({ h, aura: remainsAura(h) })).filter((x): x is { h: Unit; aura: RemainsAura } => !!x.aura);
       for (const u of this.units) {
         // 【無縫の稲妻】溜め中は行動しない（溜め始めの間は移動できる）
         if (!canAct(u) || (u.channel && this.time >= u.channel.freeUntil)) continue;
         // 【鬼神の一撃】予告された線上で竦んでいる間は行動ゲージが止まる
         if (this.onslaughts.length && this.onslaughts.some((o) => o.held.includes(u))) continue;
         let r = haste[u.team];
-        if (remains.some((h) => h.team !== u.team && cheb(h.x, h.y, u.x, u.y) <= RICH.remainsRadius)) r *= RICH.remainsSlow;
+        if (remains.some(({ h, aura }) => aura.slow < 1 && h.team !== u.team && cheb(h.x, h.y, u.x, u.y) <= RICH.remainsRadius)) r *= RICH.remainsSlow;
         if (u.chatty) r *= chattyFactor(this, u);
         if (u.lunar) r *= lunarFactor(this.units, u);
         if (u.hasteUntil !== undefined && this.time < u.hasteUntil) r *= RICH.deliveryHaste;
@@ -643,11 +657,25 @@ export class Battle implements BoardLike {
       this.healClock += dt;
       if (this.healClock >= 1) {
         this.healClock -= 1;
-        for (const h of remains) {
+        for (const { h, aura } of remains) {
+          // 怒りの偶像：範囲内の敵に毎秒ダメージ
+          if (aura.dmg > 0 && h.alive) {
+            this.atOnce(() => {
+              for (const e of this.units) {
+                if (this.result) return;
+                if (e.team === h.team || !isTargetable(e) || cheb(h.x, h.y, e.x, e.y) > RICH.remainsRadius) continue;
+                const dmg = this.armorCut(e, aura.dmg);
+                this.emit({ type: 'hurt', uid: h.uid, target: e.uid, dmg, time: this.time, guard: this.guardOf(e)?.uid });
+                this.damage(h, e, dmg);
+              }
+            });
+            if (this.result) return;
+          }
+          if (aura.heal <= 0) continue;
           for (const a of this.units) {
             if (a === h || a.team !== h.team || !isCounted(a) || a.hp >= a.maxHp) continue;
             if (cheb(h.x, h.y, a.x, a.y) > RICH.remainsRadius) continue;
-            const amount = this.heal(a, RICH.remainsHeal);
+            const amount = this.heal(a, aura.heal);
             if (amount > 0) this.emit({ type: 'heal', uid: a.uid, amount, time: this.time });
           }
         }
@@ -671,9 +699,10 @@ export class Battle implements BoardLike {
     for (const u of ready) {
       if (this.result) break;
       if (!canAct(u)) continue;
-      const act = chooseAction(this, u);
+      const act = u.zombieUntil !== undefined ? zombieAction(this, u, !!u.mods?.bomb?.medic) : chooseAction(this, u);
       this.atOnce(() => {
         this.execute(u, act);
+        this.watchTowers();
         if (u.count !== undefined && (GROWTH.mode === 'action' || (GROWTH.mode === 'deed' && act.kind !== 'wait'))) {
           u.growActs = (u.growActs ?? 0) + 1;
           if (u.growActs >= GROWTH.every) {
@@ -712,6 +741,7 @@ export class Battle implements BoardLike {
   }
 
   private moveUnit(u: Unit, x: number, y: number) {
+    if (x !== u.x && this.towersUp) u.enteredColumn = true;
     this.vacate(u);
     u.x = x;
     u.y = y;
@@ -851,8 +881,13 @@ export class Battle implements BoardLike {
       overwhelm: overwhelm || undefined, snap: a.snap || undefined,
     });
     this.setCooldown(u, def.interval * (1 - range) + (a.mode === 'slide' ? STIFF_PER_SQUARE * (a.dist + (a.kick?.dist ?? 0)) * (1 - morphOf(u, 'stiff')) : 0));
+    const hp0 = t.hp;
     this.damage(u, t, dmg);
     if (this.result) return;
+    if (t.mods?.bomb?.touchy && t.hp < hp0) {
+      this.touchyBomb(t, u);
+      if (this.result) return;
+    }
     // 【圧倒】当たった駒を突進と同じ方向へ1マス押し出す
     if (overwhelm) {
       const pushed = this.push(u, t, Math.sign(tx - u.x), Math.sign(ty - u.y));
@@ -998,7 +1033,9 @@ export class Battle implements BoardLike {
       dmg, mode: 'slide', dist: dist1 + k.dist, time: this.time, armored: dmg !== raw, guard: this.guardOf(t)?.uid,
       snap: k.snap || undefined, chain: true,
     });
+    const hp0 = t.hp;
     this.damage(u, t, dmg);
+    if (!this.result && t.mods?.bomb?.touchy && t.hp < hp0) this.touchyBomb(t, u);
   }
 
   /** 【スタミナ・デリバリー】味方に配達する */
@@ -1388,6 +1425,51 @@ export class Battle implements BoardLike {
       return;
     }
     this.cogLoss(t, master, by);
+    if (this.learnedOnly) this.afterDeath(t, by);
+  }
+
+  /** ストーリーモードのアビリティ：倒れたあとの処理（人畜無害・捧げたがり） */
+  private afterDeath(t: Unit, by: Unit) {
+    // 捧げたがり：味方が敵を倒すたびに、祭壇の数に応じて味方全員が回復
+    if (by.team !== t.team) {
+      const altars = this.fields(by.team, 'altar');
+      if (altars > 0) {
+        for (const a of this.units) {
+          if (a.team !== by.team || !isCounted(a) || a.hp >= a.maxHp) continue;
+          const amount = this.heal(a, RICH.altarHeal * altars);
+          if (amount > 0) this.emit({ type: 'heal', uid: a.uid, amount, time: this.time });
+        }
+      }
+    }
+    // 人畜無害：倒した敵に僅かにダメージ
+    const r = t.mods?.retaliate;
+    if (r && by.team !== t.team && isTargetable(by)) {
+      const dmg = this.armorCut(by, r);
+      this.emit({ type: 'hurt', uid: t.uid, target: by.uid, dmg, time: this.time, guard: this.guardOf(by)?.uid });
+      this.damage(t, by, dmg);
+    }
+  }
+
+  // ---------------- 狩り専門（物見櫓） ----------------
+
+  /** 物見櫓が盤上にあるか（無ければ列の出入りを記録しない） */
+  private get towersUp(): boolean {
+    return this.learnedOnly && this.units.some((u) => u.alive && u.kind === 'CV' && u.fieldType === 'tower');
+  }
+
+  /** 行動の後：別の列に入った敵が、物見櫓と同じ列なら少しダメージ（同じ列に複数あっても増えない。地下室増築の櫓があればその倍率） */
+  private watchTowers() {
+    for (const e of this.units) {
+      if (!e.enteredColumn) continue;
+      e.enteredColumn = false;
+      if (this.result || !isTargetable(e)) continue;
+      const towers = this.units.filter((w) => w.alive && w.kind === 'CV' && w.fieldType === 'tower' && w.team !== e.team && w.x === e.x);
+      if (!towers.length) continue;
+      const w = towers.reduce((a, b) => ((b.fieldPower ?? 1) > (a.fieldPower ?? 1) ? b : a));
+      const dmg = this.armorCut(e, Math.max(1, Math.round(RICH.towerDamage * (w.fieldPower ?? 1))));
+      this.emit({ type: 'hurt', uid: w.uid, target: e.uid, dmg, time: this.time, guard: this.guardOf(e)?.uid });
+      this.damage(w, e, dmg);
+    }
   }
 
   // ---------------- 【手管】【人形教典】 ----------------
@@ -1573,9 +1655,19 @@ export class Battle implements BoardLike {
         const from = u.kind;
         u.promoKind = null;
         u.kind = 'CV';
-        u.skin = { image: 'chaturanga_Padati-Chan_Cultivate', label: false };
+        // 捧げたがり・狩り専門：開拓地の代わりに祭壇・物見櫓になる／地下室増築：効果が増える
+        const f = u.mods?.field;
+        if (f?.type) u.fieldType = f.type;
+        if (f?.power) u.fieldPower = f.power;
+        u.skin = f?.type === 'altar' ? { image: 'chaturanga_Padati-Chan_Altar', label: false, name: '祭壇' }
+          : f?.type === 'tower' ? { image: 'chaturanga_Padati-Chan_Watchtower', label: false, name: '物見櫓' }
+          : { image: 'chaturanga_Padati-Chan_Cultivate', label: false };
         u.stats.promotedAt = this.time;
         this.emit({ type: 'promote', uid: u.uid, from, to: 'CV', time: this.time, name: p.name });
+        if (f?.type || f?.power) {
+          const what = f.type === 'altar' ? '祭壇' : f.type === 'tower' ? '物見櫓' : '開拓地';
+          this.emit({ type: 'ability', uid: u.uid, name: p.name, royal: false, text: `${what}になった${f.power ? `（地下室増築：効果 ${f.power} 倍）` : ''}`, time: this.time });
+        }
         break;
       }
     }
@@ -1656,11 +1748,11 @@ export class Battle implements BoardLike {
     const from = u.kind;
     // 勲章があれば、その中から同じ確率で選ぶ（ストーリーモード）
     const medals = u.mods?.medals?.length ? u.mods.medals : null;
-    const to = medals ? this.rng.pick(medals) : this.pickLottery(u, this.longingPool);
+    const to = medals ? this.rng.pick(medals) : this.pickLottery(u, this.longingPool, this.allyWeights(u));
     this.changeKind(u, to);
     // 王位を持っている歩兵は、なった先の駒の成りも使える（ストーリーモードでは、その駒種の栄誉があれば王位が無くても）
     u.promoKind = (u.isKing || !!u.mods?.honors?.includes(to)) && promotionOf(this.rule, to) ? to : null;
-    this.heal(u, u.maxHp * RICH.longingHeal);
+    this.heal(u, u.maxHp * (u.mods?.longingHeal ?? RICH.longingHeal));
     u.skin = { image: `shogi_Hohei-Chan_Longing(${longingLook(to)})`, label: true };
     u.stats.promotedAt = this.time;
     this.emit({ type: 'promote', uid: u.uid, from, to, time: this.time, name: '憧れ' });
@@ -1677,11 +1769,20 @@ export class Battle implements BoardLike {
     if (parts.length) this.emit({ type: 'ability', uid: u.uid, name, royal: false, text: `${parts.join('・')}を修得した`, time: this.time });
   }
 
+  /** 抽選優先／味方：味方にいる駒種（今の駒種）の倍率。同じ駒種が複数いれば重なる */
+  private allyWeights(u: Unit): Partial<Record<PieceId, number>> | undefined {
+    const per = u.mods?.allyLottery;
+    if (!per) return undefined;
+    const out: Partial<Record<PieceId, number>> = {};
+    for (const a of this.units) if (a !== u && a.team === u.team && isCounted(a)) out[a.kind] = (out[a.kind] ?? 1) + per;
+    return out;
+  }
+
   /** 成り先の抽選（優先抽選の倍率があれば重み付き。無ければ同じ確率） */
-  private pickLottery(u: Unit, pool: readonly PieceId[]): PieceId {
+  private pickLottery(u: Unit, pool: readonly PieceId[], extra?: Partial<Record<PieceId, number>>): PieceId {
     const w = u.mods?.lotteryWeights;
-    if (!w) return this.rng.pick(pool);
-    const ws = pool.map((k) => w[k] ?? 1);
+    if (!w && !extra) return this.rng.pick(pool);
+    const ws = pool.map((k) => (w?.[k] ?? 1) * (extra?.[k] ?? 1));
     let r = this.rng.next() * ws.reduce((a, b) => a + b, 0);
     for (let i = 0; i < pool.length; i++) if ((r -= ws[i]) < 0) return pool[i];
     return pool[pool.length - 1];
@@ -1938,7 +2039,7 @@ export class Battle implements BoardLike {
         t.awakenUsed = true;
         const fx = t.x, fy = t.y;
         this.moveUnit(t, cell[0], cell[1]);
-        t.hp = Math.max(1, Math.round(t.maxHp * RICH.reviveHp));
+        t.hp = Math.max(1, Math.round(t.maxHp * (t.mods?.reviveHp ?? RICH.reviveHp)));
         this.announce(t, aw.name, '復活した');
         this.emit({ type: 'revive', uid: t.uid, fx, fy, tx: t.x, ty: t.y, time: this.time });
         // 【憧れ】が未発動なら、すぐに発動する
@@ -1954,10 +2055,12 @@ export class Battle implements BoardLike {
         this.unlink(t);
         const lostMaster = this.detachWiles(t);
         this.cogLoss(t, lostMaster, by);
-        t.bombAt = this.time + RICH.bombDelay;
         t.promoKind = null;
-        t.skin = { image: 'chess_ChronoPawn-Chan_InnerBomb', label: false };
-        by.stats.kills++;
+        // ゾンビ爆弾：しばらく歩いてから爆発待ちになる（歩いている間は普段の見た目）
+        const walk = t.mods?.bomb?.zombie;
+        if (walk) t.zombieUntil = this.time + walk;
+        else this.armBomb(t);
+        if (by.team !== t.team) by.stats.kills++;
         heir.isKing = true;
         this.setMaxHp(heir, heir.maxHp + ROYAL_HP_BONUS, 'add');
         this.announce(t, aw.name, `王位を ${PIECES[heir.kind].name} に譲った`);
@@ -1977,11 +2080,40 @@ export class Battle implements BoardLike {
         t.skin = { image: 'chess_SyronoPawn-Chan_HolyRemains', label: false };
         this.announce(t, aw.name, '聖骸になった');
         this.emit({ type: 'promote', uid: t.uid, from, to: 'HR', time: this.time, name: aw.name });
+        if (t.mods?.remains?.gospel) this.gospel(t);
         return true;
       }
       default:
         return false;
     }
+  }
+
+  /** 【インナー・ボム】爆発待ちになる（一触即発ならすぐに爆発する） */
+  private armBomb(t: Unit) {
+    t.zombieUntil = undefined;
+    t.bombAt = this.time + (t.mods?.bomb?.touchy ? 0 : RICH.bombDelay);
+    t.skin = { image: 'chess_ChronoPawn-Chan_InnerBomb', label: false };
+  }
+
+  /** 一触即発：王位を持った黒のポーンが攻撃でダメージを受けて倒れなかったときも【インナー・ボム】が発動する */
+  private touchyBomb(t: Unit, by: Unit) {
+    if (!t.alive || !t.isKing || t.awakenUsed || !this.awakens(t) || by.team === t.team) return;
+    const aw = awakeningOf(this.rule, t.stats.originalKind);
+    if (aw?.id !== 'innerBomb' || !this.deathAwakening(t, aw, by)) return;
+    if (this.onlyKingLeft(t.team)) this.finish(t.team === 0 ? 1 : 0, `チェックメイト：${t.team === 0 ? '左' : '右'}チームが王駒のみ`);
+  }
+
+  /** 福音：自身以外で最も価値の高い味方を使徒にする（全てのパラメータが少し上がり、HPを回復） */
+  private gospel(t: Unit) {
+    const a = this.pickHeir(t);
+    if (!a) return;
+    const k = RICH.apostleBoost;
+    a.mods = { ...(a.mods ?? {}), hp: (a.mods?.hp ?? 0) + k, atk: (a.mods?.atk ?? 0) + k, speed: (a.mods?.speed ?? 0) + k };
+    forgetModded(a);
+    this.setMaxHp(a, this.maxHpFor(a, a.kind), 'add');
+    const amount = this.heal(a, a.maxHp * RICH.apostleHeal);
+    if (amount > 0) this.emit({ type: 'heal', uid: a.uid, amount, time: this.time });
+    this.announce(t, '福音', `${PIECES[a.kind].name} を使徒にした`);
   }
 
   /** 【目覚め】の復活先：自陣の最手前中央 → 手前2列のなるべく手前・中央寄り → さらに前の列 */
@@ -2020,8 +2152,19 @@ export class Battle implements BoardLike {
     b.alive = false;
     b.diedAt = this.time;
     this.vacate(b);
-    const r = RICH.bombRadius;
-    this.emit({ type: 'explode', uid: b.uid, x: b.x, y: b.y, radius: r, time: this.time });
+    const r = b.mods?.bomb?.radius ?? RICH.bombRadius;
+    const medic = b.mods?.bomb?.medic;
+    this.emit({ type: 'explode', uid: b.uid, x: b.x, y: b.y, radius: r, time: this.time, medic: !!medic || undefined });
+    // 緊急投薬：範囲内の味方を回復する（敵には効かない）
+    if (medic) {
+      for (const a of this.units) {
+        if (a === b || a.team !== b.team || !isCounted(a) || cheb(b.x, b.y, a.x, a.y) > r) continue;
+        const amount = this.heal(a, a.maxHp * medic);
+        b.stats.healDone += amount;
+        if (amount > 0) this.emit({ type: 'heal', uid: a.uid, amount, time: this.time });
+      }
+      return;
+    }
     const targets = this.units.filter((e) => e.team !== b.team && isTargetable(e) && cheb(b.x, b.y, e.x, e.y) <= r);
     for (const e of targets) {
       if (this.result) return;

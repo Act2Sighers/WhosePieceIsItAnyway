@@ -398,6 +398,24 @@ function dangerCost(dmg: number, u: Unit, selfValue: number, risk: number): numb
   return c;
 }
 
+/**
+ * ゾンビ爆弾：歩き続ける間の行動。いちばん近い敵（緊急投薬なら味方）に、移動だけで近づく。
+ * 近づける移動が無ければ待機する
+ */
+export function zombieAction(ctx: AiContext, u: Unit, toAllies: boolean): Action {
+  const goals = ctx.units.filter((o) => o !== u && (toAllies ? o.team === u.team && isCounted(o) : o.team !== u.team && isTargetable(o)));
+  const near = (x: number, y: number) => goals.reduce((m, o) => Math.min(m, Math.max(Math.abs(o.x - x), Math.abs(o.y - y))), Infinity);
+  const now = near(u.x, u.y);
+  let best: Action = { kind: 'wait' };
+  let bestD = now;
+  for (const a of generateActions(ctx, u)) {
+    if (a.kind !== 'move') continue;
+    const d = near(a.x, a.y);
+    if (d < bestD) { best = a; bestD = d; }
+  }
+  return best;
+}
+
 export function chooseAction(ctx: AiContext, u: Unit): Action {
   const actions = generateActions(ctx, u);
   if (actions.length === 1) return actions[0];

@@ -54,6 +54,37 @@ export interface UnitMods {
   onPromote?: { techniques?: Technique[]; spells?: SpellId[] };
   /** 法力体質：法力の上限（元の上限と比べて大きい方。法力を持つ駒種だけ） */
   rulumMax?: number;
+  /** 強がり：【憧れ】で回復する割合・【目覚め】で復活するときのHPの割合（RICH の値の代わり） */
+  longingHeal?: number;
+  reviveHp?: number;
+  /** 抽選優先／味方：【憧れ】で、味方にいる駒種の選ばれやすさを、その駒種の味方1体ごとにこの割合ずつ上げる */
+  allyLottery?: number;
+  /** 人畜無害：倒れたとき、倒した敵に与えるダメージ */
+  retaliate?: number;
+  /** 黒のポーン専用：【インナー・ボム】の変化 */
+  bomb?: BombMods;
+  /** 白のポーン専用：【聖骸】の変化 */
+  remains?: RemainsMods;
+  /** 本当に良い子：【名犬】の発動以降、法力を持つ味方が法力を得るときに一度に2得る確率 */
+  goodDog?: number;
+  /** パダーティ専用：【開拓】でなるもの（type）と、その効果の倍率（power） */
+  field?: { type?: 'altar' | 'tower'; power?: number };
+}
+
+/** touchy＝敵の攻撃でダメージを受けたときに発動し、すぐに爆発する／zombie＝爆発待ちの前に歩き続ける秒数／radius＝範囲／medic＝範囲内の味方を最大HPのこの割合だけ回復する（敵には効かない） */
+export interface BombMods {
+  touchy?: boolean;
+  zombie?: number;
+  radius?: number;
+  medic?: number;
+}
+
+/** mercy＝味方の回復が増え、敵には効かない／wrath＝回復・遅くする代わりに敵に毎秒ダメージ／living＝王位を持っている間、聖骸になる前から範囲効果が働く／gospel＝発動時に使徒を選ぶ */
+export interface RemainsMods {
+  mercy?: boolean;
+  wrath?: boolean;
+  living?: boolean;
+  gospel?: boolean;
 }
 
 /**
@@ -161,7 +192,14 @@ export interface Unit {
   /** 持ち数：成長に向けて数えている行動の回数（成長の条件が action・deed のとき） */
   growActs?: number;
   /** 見た目の差し替え（graphics/unique/ の画像のファイル名）。label なら駒種名を添える */
-  skin?: { image: string; label: boolean };
+  skin?: { image: string; label: boolean; name?: string };
+  /** ゾンビ爆弾：歩き続ける終わりの時刻（この間は数えられず、狙われず、移動だけする） */
+  zombieUntil?: number;
+  /** パダーティ専用：開拓地の種類（無し＝開拓地）と効果の倍率 */
+  fieldType?: 'altar' | 'tower';
+  fieldPower?: number;
+  /** 狩り専門：この行動で別の列に入った（行動の後に物見櫓の判定をする） */
+  enteredColumn?: boolean;
   /** インナー・ボムの爆発待ち：この時刻に爆発して消える */
   bombAt?: number;
   /** これまでの合計移動距離（マス。【龍化】の条件） */
@@ -349,7 +387,7 @@ export type BattleEvent =
   /** 王位の譲渡 */
   | { type: 'crown'; uid: number; from: number; time: number }
   /** 爆発（半径はチェビシェフ距離） */
-  | { type: 'explode'; uid: number; x: number; y: number; radius: number; time: number }
+  | { type: 'explode'; uid: number; x: number; y: number; radius: number; time: number; medic?: boolean }
   /** 攻撃以外によるダメージ（爆発など） */
   | { type: 'hurt'; uid: number; target: number; dmg: number; time: number; guard?: number }
   | { type: 'heal'; uid: number; amount: number; time: number }

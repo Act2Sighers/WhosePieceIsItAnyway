@@ -42,12 +42,6 @@ export const awakenId = (kind: PieceId) => `learn.awaken.${kind}`;
 export const LEARN_PRICE = 60;
 export const LEARN_COST = 1;
 
-/** 1体が修得できる成りは1つ（スタンダードの成りと駒種固有の成りは、どちらか一方） */
-const onePromo = (_h: unknown, attached: readonly AbilityDef[]) => {
-  const other = attached.find((d) => d.effect.promo);
-  return other ? `別の成り（${other.name}）を修得しています` : null;
-};
-
 function build(): AbilityDef[] {
   const out: AbilityDef[] = [];
   for (const [k, n] of Object.entries(PROMO_NAMES) as [PieceId, { std?: string; rich?: string }][]) {
@@ -58,7 +52,7 @@ function build(): AbilityDef[] {
         id: promoId(k, style), name: `修得：${name}`, group: '成りの修得', price: LEARN_PRICE, cost: LEARN_COST, kinds: [k],
         // 黒・白のポーンの昇格はスタンダードとリッチで同じ内容。駒種固有の成りとして修得する
         effect: { promo: style === 'std' ? 'standard' : 'rich' },
-        check: onePromo,
+        slot: 'promo',
         text: `${name}を修得する（1体が修得できる成りは1つ）。`,
       });
     }
@@ -67,7 +61,8 @@ function build(): AbilityDef[] {
       out.push({
         id: awakenId(k), name: `修得：【${aw.name}】`, group: '王位覚醒の修得', price: LEARN_PRICE, cost: LEARN_COST, kinds: [k],
         effect: { awaken: true },
-        text: `王位覚醒【${aw.name}】を修得する。王位を持って戦うときだけ働く。`,
+        slot: 'awaken',
+        text: `王位覚醒【${aw.name}】を修得する。王位を持って戦うときだけ働く（1体が修得できる王位覚醒は1つ）。`,
       });
     }
   }

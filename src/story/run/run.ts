@@ -201,6 +201,28 @@ export function parseMods(v: unknown): UnitMods {
     if (techs.length || spells.length) out.onPromote = { ...(techs.length ? { techniques: techs } : {}), ...(spells.length ? { spells } : {}) };
   }
   if (isNum(o.rulumMax) && (o.rulumMax as number) > 0) out.rulumMax = o.rulumMax as number;
+  for (const k of ['longingHeal', 'reviveHp', 'allyLottery', 'retaliate', 'goodDog'] as const) if (isNum(o[k]) && (o[k] as number) > 0) out[k] = o[k] as number;
+  const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : null);
+  const bomb = obj(o.bomb);
+  if (bomb) {
+    const bm: NonNullable<UnitMods['bomb']> = {};
+    if (bomb.touchy === true) bm.touchy = true;
+    for (const k of ['zombie', 'radius', 'medic'] as const) if (isNum(bomb[k]) && (bomb[k] as number) > 0) bm[k] = bomb[k] as number;
+    if (Object.keys(bm).length) out.bomb = bm;
+  }
+  const rem = obj(o.remains);
+  if (rem) {
+    const rm: NonNullable<UnitMods['remains']> = {};
+    for (const k of ['mercy', 'wrath', 'living', 'gospel'] as const) if (rem[k] === true) rm[k] = true;
+    if (Object.keys(rm).length) out.remains = rm;
+  }
+  const field = obj(o.field);
+  if (field) {
+    const fm: NonNullable<UnitMods['field']> = {};
+    if (field.type === 'altar' || field.type === 'tower') fm.type = field.type;
+    if (isNum(field.power) && (field.power as number) > 0) fm.power = field.power as number;
+    if (Object.keys(fm).length) out.field = fm;
+  }
   if (o.flame && typeof o.flame === 'object') {
     const f = o.flame as Record<string, unknown>;
     const on = Array.isArray(f.on) ? (f.on as unknown[]).filter(isKind) : [];

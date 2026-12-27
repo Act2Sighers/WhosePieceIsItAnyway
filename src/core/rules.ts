@@ -307,6 +307,24 @@ export function techFor(u: Unit, t: Technique, dx: number, dy: number): boolean 
   }
 }
 
+/** 聖骸の範囲効果（無ければ null）。聖骸のほか、生き仏の王駒は聖骸になる前から働く */
+export interface RemainsAura {
+  heal: number;
+  /** 範囲内の敵の行動ゲージの倍率（1 なら遅くしない） */
+  slow: number;
+  /** 範囲内の敵への毎秒のダメージ */
+  dmg: number;
+  look: 'normal' | 'mercy' | 'wrath';
+}
+export function remainsAura(h: Unit): RemainsAura | null {
+  if (!h.alive) return null;
+  const r = h.mods?.remains;
+  if (h.kind !== 'HR' && !(r?.living && h.isKing && !h.awakenUsed)) return null;
+  if (r?.wrath) return { heal: 0, slow: 1, dmg: RICH.wrathDamage, look: 'wrath' };
+  if (r?.mercy) return { heal: RICH.mercyHeal, slow: 1, dmg: 0, look: 'mercy' };
+  return { heal: RICH.remainsHeal, slow: RICH.remainsSlow, dmg: 0, look: 'normal' };
+}
+
 /** 炎の強化（今の駒種が【成り】の成り先でなければ無し） */
 export function flameOf(u: Unit): FlameMods | undefined {
   const f = u.mods?.flame;
@@ -320,6 +338,10 @@ export function speedFactor(u: Unit): number {
 
 /** ストーリーモードの強化を足した駒の定義（駒種が変わるまで駒ごとに覚えておく） */
 const moddedCache = new WeakMap<Unit, { base: PieceDef; def: PieceDef }>();
+/** 戦いの途中で駒の強化（mods）を変えたときに、覚えておいた定義を捨てる（福音の使徒） */
+export function forgetModded(u: Unit) {
+  moddedCache.delete(u);
+}
 function moddedDef(u: Unit, d: PieceDef): PieceDef {
   const c = moddedCache.get(u);
   if (c && c.base === d) return c.def;
@@ -349,7 +371,7 @@ function moddedDef(u: Unit, d: PieceDef): PieceDef {
 
 /** 敵の攻撃・爆発の対象になるか（開拓地・爆発待ちは対象外） */
 export function isTargetable(u: Unit): boolean {
-  return u.alive && !PIECES[u.kind].untargetable && u.bombAt === undefined;
+  return u.alive && !PIECES[u.kind].untargetable && u.bombAt === undefined && u.zombieUntil === undefined;
 }
 
 /** 【フルオート・タレット】u が置いた、まだ壊れていないタレット */
@@ -371,7 +393,7 @@ export function canReceive(u: Unit, a: Unit | null): a is Unit {
 
 /** 生き残っている駒として数えるか（開拓地・爆発待ちは数えない） */
 export function isCounted(u: Unit): boolean {
-  return u.alive && !PIECES[u.kind].uncounted && u.bombAt === undefined;
+  return u.alive && !PIECES[u.kind].uncounted && u.bombAt === undefined && u.zombieUntil === undefined;
 }
 
 /** 自分の番が来て行動するか（聖骸・開拓地・爆発待ちは行動しない） */

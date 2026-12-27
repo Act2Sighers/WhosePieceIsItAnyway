@@ -1,7 +1,7 @@
 import type { Battle } from '../core/battle';
 import { RICH, SPELLS, promotionProgress, rulumMax, unitPromotion } from '../core/abilities';
 import { BOARD_SIZE as BOARD_N, MONTH, PIECES, TILE_COLOR_LABEL } from '../core/pieces';
-import { dayPhase, hanOf, isCounted, monthOf, isEdgeCell, lightningCells, lightningDamageAt, liveCogs, onSunLine, royalTrait } from '../core/rules';
+import { dayPhase, hanOf, isCounted, monthOf, isEdgeCell, lightningCells, lightningDamageAt, liveCogs, onSunLine, remainsAura, royalTrait } from '../core/rules';
 import type { BattleEvent, Unit } from '../core/types';
 import { CANVAS_PX, CELL, PAD, TEAM_COLOR, TEAM_PLATE, TILE_COLOR_HEX, cellCenter, drawBoard, drawCrown, drawPiece, hpColor } from './draw';
 import { resolveSprite, shortName } from './sprites';
@@ -51,7 +51,7 @@ type Fx =
   /** 着弾の波紋 */
   | { kind: 'ring'; x: number; y: number; color: string; t0: number }
   /** 爆発（中心マスから radius マスの正方形） */
-  | { kind: 'blast'; cx: number; cy: number; radius: number; t0: number }
+  | { kind: 'blast'; cx: number; cy: number; radius: number; t0: number; medic?: boolean }
   /** 復活・王位継承の光の柱 */
   | { kind: 'pillar'; x: number; y: number; color: string; t0: number }
   /** 攻撃した駒の光 */
@@ -537,9 +537,9 @@ export class BattleView {
         }
         case 'explode': {
           const [px, py] = cellCenter(e.x, e.y);
-          this.fx.push({ kind: 'blast', cx: px, cy: py, radius: e.radius, t0: e.time });
+          this.fx.push({ kind: 'blast', cx: px, cy: py, radius: e.radius, t0: e.time, medic: e.medic });
           this.v(e.uid).deathT = e.time;
-          this.onLog({ time: e.time, text: `${this.label(this.unit(e.uid))} が爆発した`, cls: 'royal' });
+          this.onLog({ time: e.time, text: `${this.label(this.unit(e.uid))} が${e.medic ? '弾けて味方を回復した' : '爆発した'}`, cls: 'royal' });
           break;
         }
         case 'hurt': {
@@ -1070,13 +1070,14 @@ export class BattleView {
           ctx.save();
           ctx.globalAlpha = Math.max(0, 1 - p) * 0.75;
           const g = ctx.createRadialGradient(f.cx, f.cy, 0, f.cx, f.cy, half * 1.2);
-          g.addColorStop(0, '#fff6c8');
-          g.addColorStop(0.4, '#ffb03a');
-          g.addColorStop(1, 'rgba(200,40,20,0.2)');
+          // 緊急投薬の爆発は、回復らしい緑
+          g.addColorStop(0, f.medic ? '#eaffe8' : '#fff6c8');
+          g.addColorStop(0.4, f.medic ? '#5fd67a' : '#ffb03a');
+          g.addColorStop(1, f.medic ? 'rgba(30,150,70,0.2)' : 'rgba(200,40,20,0.2)');
           ctx.fillStyle = g;
           ctx.fillRect(f.cx - half, f.cy - half, half * 2, half * 2);
           ctx.globalAlpha = Math.max(0, 1 - p);
-          ctx.strokeStyle = '#ffe08a';
+          ctx.strokeStyle = f.medic ? '#a8f0b4' : '#ffe08a';
           ctx.lineWidth = 3;
           ctx.strokeRect(f.cx - half, f.cy - half, half * 2, half * 2);
           ctx.restore();
@@ -1682,14 +1683,16 @@ export class BattleView {
       ctx.restore();
     }
 
-    // 聖骸の範囲
+    // 聖骸の範囲（救いの偶像は緑、怒りの偶像は赤に寄せる。生き仏は聖骸になる前から王駒の周りに）
     for (const h of b.units) {
-      if (!h.alive || h.kind !== 'HR') continue;
+      const aura = remainsAura(h);
+      if (!aura) continue;
       const [hx, hy] = cellCenter(h.x, h.y);
       const half = CELL * (RICH.remainsRadius + 0.5);
       const pulse = 0.5 + 0.5 * Math.sin(t * 3);
+      const rgb = aura.look === 'mercy' ? '170,255,180' : aura.look === 'wrath' ? '255,120,100' : '255,250,220';
       ctx.save();
-      ctx.fillStyle = `rgba(255,250,220,${0.12 + 0.06 * pulse})`;
+      ctx.fillStyle = `rgba(${rgb},${0.12 + 0.06 * pulse})`;
       ctx.fillRect(hx - half, hy - half, half * 2, half * 2);
       ctx.strokeStyle = TEAM_COLOR[h.team];
       ctx.globalAlpha = 0.5 + 0.3 * pulse;

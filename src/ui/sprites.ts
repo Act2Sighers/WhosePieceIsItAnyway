@@ -297,7 +297,7 @@ function countSprite(kind: PieceId, count?: number): Sprite | undefined {
  */
 export function resolveSprite(
   kind: PieceId, original: PieceId = kind, promoted = kind !== original,
-  skin?: { image: string; label: boolean }, variant?: number, look?: number, count?: number,
+  skin?: { image: string; label: boolean; name?: string }, variant?: number, look?: number, count?: number,
 ): Resolved {
   const style = pieceStyle();
   if (style === 'unique' && skin) {
@@ -310,15 +310,16 @@ export function resolveSprite(
     // 成り先・召喚物の専用の絵（と金・海霊・実りなど）。絵で分かるので名前の札は付けない
     const e = UNIQUE_EXTRA[kind];
     const x = e ? spriteNamed(`unique/${e}`, variant) : undefined;
-    if (x) return { sprite: x };
+    // 専用の絵がまだ無い見た目（祭壇・物見櫓など）は、代わりの絵に skin の名前の札を付ける
+    if (x) return { sprite: x, label: skin?.name };
     const f = UNIQUE[original];
     const u = f ? sprites.get(`unique/${f}`) : undefined;
-    if (u) return { sprite: u, label: kind !== original ? shortName(kind) : undefined };
+    if (u) return { sprite: u, label: skin?.name ?? (kind !== original ? shortName(kind) : undefined) };
   }
   const c = countSprite(kind, count);
   if (c) return { sprite: c, counted: true };
   // 編成の look は置いた駒の種類のもの。成り・変身の後（筒子 → 赤牌など）は使わない
-  return { sprite: typicalFor(kind, promoted, variant, kind === original ? look : undefined) };
+  return { sprite: typicalFor(kind, promoted, variant, kind === original ? look : undefined), label: skin?.name };
 }
 
 /** unique 画像を名前で取り出す（ストーリーモードの操作キャラクターなど、駒の種類に結びつかない絵） */

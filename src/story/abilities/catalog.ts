@@ -6,6 +6,7 @@ import { LONGING_ABILITIES } from './longing';
 import { MORPH_ABILITIES } from './morph';
 import { FLAME_ABILITIES } from './flame';
 import { PROMOTE_ABILITIES } from './promote';
+import { PAWN_ABILITIES } from './pawns';
 import type { AbilityDef } from './types';
 
 const LIST: AbilityDef[] = [];
@@ -56,3 +57,4 @@ registerAbilities(LONGING_ABILITIES);
 registerAbilities(MORPH_ABILITIES);
 registerAbilities(FLAME_ABILITIES);
 registerAbilities(PROMOTE_ABILITIES);
+registerAbilities(PAWN_ABILITIES);

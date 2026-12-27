@@ -4,10 +4,9 @@ import type { PieceId, Vec } from '../../core/pieces';
 import type { MorphKey, MorphPart, UnitMods } from '../../core/types';
 import { pieceCost } from '../run/tables';
 import { abilityById } from './catalog';
-import type { AbilityDef, AbilityHolder } from './types';
+import { ABILITY_MAX, type AbilityDef, type AbilityHolder } from './types';
 
-/** 1体に付けられるアビリティの数 */
-export const ABILITY_MAX = 10;
+export { ABILITY_MAX } from './types';
 /** 同じ駒種を購入できる数（クリア報酬でもらったものは数えない） */
 export const PIECE_BUY_MAX = 4;
 /** 値段の上がり方：同じものを買うたびに、最初の値段にこの割合ずつ足す */
@@ -48,6 +47,11 @@ export function checkAttach(h: AbilityHolder, def: AbilityDef, owned: number): A
     const names = def.requires.map((id) => abilityById(id)).filter((d) => d && (!d.kinds || d.kinds.includes(h.kind))).map((d) => d!.name);
     return no(`前提のアビリティが要ります（${names.length > 3 ? `${names.slice(0, 3).join('・')} など` : names.join('・')}）`);
   }
+  const SLOT = { promo: '成りの修得', awaken: '王位覚醒の修得' } as const;
+  const sameSlot = def.slot && attached.find((d) => d.slot === def.slot);
+  if (sameSlot) return no(`${SLOT[def.slot!]}は1体に1つまでです（${sameSlot.name}を付けています。修得させ直すには取り外しが要ります）`);
+  const clash = attached.find((d) => def.excludes?.includes(d.id) || d.excludes?.includes(def.id));
+  if (clash) return no(`共存できないアビリティ（${clash.name}）を付けています`);
   const extra = def.check?.(h, attached);
   if (extra) return no(extra);
   if (h.abilities.length - replaces.length + 1 > ABILITY_MAX) return no(`1体に付けられるのは ${ABILITY_MAX} 個までです`);
@@ -81,6 +85,11 @@ export function mergeMods(a: UnitMods, b: UnitMods): UnitMods {
   if (b.promoEase !== undefined) out.promoEase = Math.max(out.promoEase ?? 0, b.promoEase);
   if (b.awaken) out.awaken = true;
   for (const k of ['medals', 'honors'] as const) if (b[k]?.length) out[k] = [...new Set([...(out[k] ?? []), ...b[k]!])];
+  for (const k of ['longingHeal', 'reviveHp'] as const) if (b[k] !== undefined) out[k] = Math.max(out[k] ?? 0, b[k]!);
+  for (const k of ['allyLottery', 'retaliate', 'goodDog'] as const) if (b[k]) out[k] = (out[k] ?? 0) + b[k]!;
+  if (b.bomb) out.bomb = { ...(out.bomb ?? {}), ...b.bomb };
+  if (b.remains) out.remains = { ...(out.remains ?? {}), ...b.remains };
+  if (b.field) out.field = { ...(out.field ?? {}), ...b.field };
   if (b.onPromote) {
     const o = out.onPromote ?? {};
     out.onPromote = {
@@ -119,7 +128,7 @@ export function mergeMods(a: UnitMods, b: UnitMods): UnitMods {
 
 /** 常駐駒の、付けているアビリティから決まる強化の内容（出撃のときに戦闘へ渡す） */
 export function holderMods(h: AbilityHolder): UnitMods {
-  return attachedDefs(h).reduce<UnitMods>((m, d) => mergeMods(m, d.effect), {});
+  return attachedDefs(h).reduce<UnitMods>((m, d) => mergeMods(m, d.effectFor ? d.effectFor(h) : d.effect), {});
 }
 
 /** 常駐駒の使用コスト（駒種のコストに、付けているアビリティの分を足す） */
