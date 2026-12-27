@@ -283,8 +283,15 @@ export const PAWN_CLASS: PieceId[] = kindsOfStanding('pawn');
 /** 倒れたときに発動する能力を持つ駒種（【調略】の対象にできない） */
 export const DEATH_ABILITY_KINDS: PieceId[] = ['FU', 'BP', 'WP'];
 
-/** 【憧れ】の候補（チェスの駒は黒・白をランダムに選ぶ） */
-export const LONGING_POOL = ['HI', 'KA', 'GI', 'KI', 'OU', 'N', 'R', 'B', 'Q', 'K', 'CA', 'CG', 'CR', 'CM', 'CK', 'AC', 'JK', 'TH', 'TW', 'EL', 'MS', 'MN', 'MJ', 'MF', 'MW', 'FC', 'FM', 'FB', 'FD', 'FL'] as const;
+/** 【憧れ】の候補。どの駒種も同じ確率で、1回の抽選で選ぶ（チェスの駒も黒・白を別の駒種として並べる） */
+export const LONGING_POOL: readonly PieceId[] = [
+  'HI', 'KA', 'GI', 'KI', 'OU',
+  'BN', 'BR', 'BB', 'BQ', 'BK', 'WN', 'WR', 'WB', 'WQ', 'WK',
+  'CA', 'CG', 'CR', 'CM', 'CK',
+  'AC', 'JK', 'TH', 'TW', 'EL',
+  'MS', 'MN', 'MJ', 'MF', 'MW',
+  'FC', 'FM', 'FB', 'FD', 'FL',
+];
 
 export type LongingLook = 'Agile' | 'Charge' | 'Veteran' | 'Legend';
 
@@ -569,8 +576,7 @@ export function promotionGain(rule: RuleSet, kind: PieceId): number {
   const avg = (ids: readonly PieceId[]) => ids.reduce((a, k) => a + val(k), 0) / ids.length;
   switch (p.id) {
     case 'longing': {
-      const ids = LONGING_POOL.map((k) => (k.length === 1 ? (`B${k}` as PieceId) : (k as PieceId)));
-      return avg(ids) - val(kind);
+      return avg(LONGING_POOL) - val(kind);
     }
     case 'cultivate':
       return RICH.cultivateValue;

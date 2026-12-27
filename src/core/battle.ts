@@ -1619,8 +1619,7 @@ export class Battle implements BoardLike {
   /** 【憧れ】ランダムな駒種になり、HPを回復する */
   private longing(u: Unit) {
     const from = u.kind;
-    const pick = this.rng.pick(LONGING_POOL);
-    const to = (pick.length === 1 ? (this.rng.next() < 0.5 ? 'B' : 'W') + pick : pick) as PieceId;
+    const to = this.rng.pick(LONGING_POOL);
     this.changeKind(u, to);
     // 王位を持っている歩兵は、なった先の駒の成りも使える
     u.promoKind = u.isKing && promotionOf(this.rule, to) ? to : null;

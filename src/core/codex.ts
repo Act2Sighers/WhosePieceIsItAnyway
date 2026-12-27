@@ -17,7 +17,7 @@ const pct = (v: number) => `${Math.round(v * 100)}%`;
 const P = (k: PieceId) => PIECES[k].name;
 
 /** 【憧れ】の候補の名前（チェスの駒は黒・白を省く） */
-const LONGING_NAMES = LONGING_POOL.map((k) => (k.length === 1 ? P(`B${k}` as PieceId).replace(/^黒の/, '') : P(k as PieceId)));
+const LONGING_NAMES = LONGING_POOL.map((k) => P(k));
 
 /** 成長の条件の説明 */
 export function growthText(): string {
@@ -124,7 +124,7 @@ const TEXTS: Partial<Record<PieceId, Texts>> = {
     promo: {
       cond: LAST,
       effect: [
-        `次の${LONGING_POOL.length}種からランダムに1つになり、HPを最大HPの ${pct(RICH.longingHeal)} 回復する：${LONGING_NAMES.join('・')}（チェスの駒は黒・白のどちらか）`,
+        `次の${LONGING_POOL.length}種からランダムに1つになり、HPを最大HPの ${pct(RICH.longingHeal)} 回復する（どれも同じ確率）：${LONGING_NAMES.join('・')}`,
         'エースになったときは持ち数1から始まり、成長する（王位を持っているかどうかに関わらない）',
         'なった先の駒の成りは使えない。ただし王位を持っている歩兵なら使える（【献身】だけは王位を持っている間は使えない）',
       ],
