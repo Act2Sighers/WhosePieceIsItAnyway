@@ -70,6 +70,13 @@ const UNIQUE: Partial<Record<PieceId, string>> = {
   KI: 'shogi_Kinsho-Chan', OU: 'shogi_Gyokusho-Chan', HI: 'shogi_Hisha-Chan', KA: 'shogi_Kakugyo-Chan',
   CP: 'chaturanga_Padati-Chan', CA: 'chaturanga_Ashva-Chan', CG: 'chaturanga_Gaja-Chan',
   CR: 'chaturanga_Ratha-Chan', CM: 'chaturanga_Mantri-Chan', CK: 'chaturanga_Raja-Chan',
+  // トランプ・麻雀・花札は柄違いの絵が無く、各駒種1枚（持ち数・翻・月は駒の右上の札で示す）
+  NU: 'trump_Numbers-Chan', RS: 'trump_RedSueto-Chan', BS: 'trump_BlackSueto-Chan', EL: 'trump_Eleven-Chan',
+  TW: 'trump_Twelve-Chan', TH: 'trump_Thirteen-Chan', JK: 'trump_Joker-Chan', AC: 'trump_Ace-Chan',
+  MD: 'mahjong_Pinz-Chan', MJ: 'mahjong_Sangenpai-Chan', MF: 'mahjong_Hanahai-Chan', MW: 'mahjong_Kazehai-Chan',
+  MN: 'mahjong_Queman-Chan', MS: 'mahjong_Iysaw-Chan',
+  FJ: 'hanafuda_Sufuda-Chan', FB: 'hanafuda_Inoshishi-Chan', FD: 'hanafuda_Shika-Chan', FL: 'hanafuda_Chou-Chan',
+  FC: 'hanafuda_SakuraniMaku-Chan', FM: 'hanafuda_SusukiniTsuki-Chan', FS: 'hanafuda_KikuniSakazuki-Chan',
 };
 /**
  * 成り先・召喚物などの unique 画像（駒の種類 → ファイル名）。
