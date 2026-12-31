@@ -4,8 +4,7 @@
 // 戦いの間の状態はセーブに入れられる（中断セーブ）。次の戦いの敵とアップグレードの3択は、戦いの間に入った時点で決まる。
 import { PIECES, type PieceId, type Vec } from '../../core/pieces';
 import { Rng } from '../../core/rng';
-import type { MorphKey, Placement, TeamSetup, Technique, UnitMods } from '../../core/types';
-import { SPELLS, type SpellId } from '../../core/abilities';
+import type { Placement, TeamSetup, UnitMods } from '../../core/types';
 import { isStageId, stageById, type StageId, type StageRunDef } from '../stages';
 import { isBossBattle, makeEnemy } from './enemy';
 import { pieceCost, TEAM_MAX, type StatKey } from './tables';
@@ -13,8 +12,6 @@ import { makeOffer, type Upgrade } from './upgrades';
 import { holderMods } from '../abilities/rules';
 import type { AbilityHolder } from '../abilities/types';
 
-const MORPH_KEYS: MorphKey[] = ['hp', 'atk', 'speed', 'near', 'far', 'stiff'];
-const TECHNIQUES: Technique[] = ['ricochet', 'overwhelm', 'wallKick', 'hail', 'cannon', 'gale'];
 
 /** 常駐駒：ステージに連れていける駒（1体ずつ別の個体） */
 export interface RosterPiece {
@@ -194,14 +191,8 @@ export function parseMods(v: unknown): UnitMods {
     const ks = Array.isArray(o[k]) ? (o[k] as unknown[]).filter(isKind) : [];
     if (ks.length) out[k] = ks;
   }
-  if (o.onPromote && typeof o.onPromote === 'object') {
-    const p = o.onPromote as Record<string, unknown>;
-    const techs = Array.isArray(p.techniques) ? (p.techniques as unknown[]).filter((t): t is Technique => typeof t === 'string' && TECHNIQUES.includes(t as Technique)) : [];
-    const spells = Array.isArray(p.spells) ? (p.spells as unknown[]).filter((s): s is SpellId => typeof s === 'string' && s in SPELLS) : [];
-    if (techs.length || spells.length) out.onPromote = { ...(techs.length ? { techniques: techs } : {}), ...(spells.length ? { spells } : {}) };
-  }
   if (isNum(o.rulumMax) && (o.rulumMax as number) > 0) out.rulumMax = o.rulumMax as number;
-  for (const k of ['longingHeal', 'reviveHp', 'allyLottery', 'retaliate', 'goodDog'] as const) if (isNum(o[k]) && (o[k] as number) > 0) out[k] = o[k] as number;
+  for (const k of ['longingHeal', 'reviveHp'] as const) if (isNum(o[k]) && (o[k] as number) > 0) out[k] = o[k] as number;
   const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : null);
   const bomb = obj(o.bomb);
   if (bomb) {
@@ -213,7 +204,7 @@ export function parseMods(v: unknown): UnitMods {
   const rem = obj(o.remains);
   if (rem) {
     const rm: NonNullable<UnitMods['remains']> = {};
-    for (const k of ['mercy', 'wrath', 'living', 'gospel'] as const) if (rem[k] === true) rm[k] = true;
+    for (const k of ['mercy', 'wrath', 'gospel'] as const) if (rem[k] === true) rm[k] = true;
     if (Object.keys(rm).length) out.remains = rm;
   }
   const field = obj(o.field);
@@ -228,24 +219,9 @@ export function parseMods(v: unknown): UnitMods {
     const on = Array.isArray(f.on) ? (f.on as unknown[]).filter(isKind) : [];
     if (on.length) {
       const fl: NonNullable<UnitMods['flame']> = { on };
-      for (const k of ['orange', 'blue', 'green', 'silver'] as const) if (isNum(f[k]) && (f[k] as number) > 0) fl[k] = f[k] as number;
-      if (f.gold === true) fl.gold = true;
+      for (const k of ['orange', 'blue', 'green', 'silver', 'gold'] as const) if (isNum(f[k]) && (f[k] as number) > 0) fl[k] = f[k] as number;
       out.flame = fl;
     }
-  }
-  if (o.morph && typeof o.morph === 'object') {
-    const mo: NonNullable<UnitMods['morph']> = {};
-    for (const [k, v] of Object.entries(o.morph as Record<string, unknown>)) {
-      const part = v as { amount?: unknown; on?: unknown };
-      if (!MORPH_KEYS.includes(k as MorphKey) || !part || !isNum(part.amount) || !Array.isArray(part.on)) continue;
-      mo[k as MorphKey] = { amount: part.amount as number, on: (part.on as unknown[]).filter(isKind) };
-    }
-    if (Object.keys(mo).length) out.morph = mo;
-  }
-  if (o.lotteryWeights && typeof o.lotteryWeights === 'object') {
-    const w: Partial<Record<PieceId, number>> = {};
-    for (const [k, v] of Object.entries(o.lotteryWeights)) if (isKind(k) && isNum(v) && (v as number) > 0) w[k] = v as number;
-    if (Object.keys(w).length) out.lotteryWeights = w;
   }
   return out;
 }

@@ -205,7 +205,7 @@ export class ShopScreen {
     if (!roster.length) return '<p class="muted">常駐駒がいません。</p>';
     const sel = roster.find((p) => p.id === m.sel) ?? roster[0];
     const list = roster.map((p) => `<li><button type="button" class="shop-piece${p === sel ? ' active' : ''}" data-sel="${p.id}" data-icon="${p.kind}">
-      <span>${esc(this.pieceLabel(p))}</span><small class="muted">アビリティ ${p.abilities?.length ?? 0} / ${ABILITY_MAX}・コスト ${holderCost(holderOf(p))}</small></button></li>`).join('');
+      <span>${esc(this.pieceLabel(p))}</span><small class="muted">アビリティ ${attachedDefs(holderOf(p)).length} / ${ABILITY_MAX}・コスト ${holderCost(holderOf(p))}</small></button></li>`).join('');
     const h = holderOf(sel);
     const attached = attachedDefs(h);
     const owned = this.ownedDefs();

@@ -5,7 +5,7 @@ import {
 import { Rng } from './rng';
 import { allCells, fullBounds, inBounds as inBoard, useBounds, type Bounds } from './bounds';
 import {
-  KNIGHT_JUMPS, aimLightning, flameOf, forgetModded, remainsAura, type RemainsAura, hasTech, techFor, morphOf, speedFactor, attackMultiplier, blazeCells, blessCells, cutCells, gatePath, dashPath, evokeFactor, evokeTargets, foesOn, strikeLine, waveDamage, waveStreams, canAct, canBeHealed, chattyFactor, dayPhase, defOf, isEdgeCell, lunarFactor, onSunLine, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
+  KNIGHT_JUMPS, aimLightning, flameOf, forgetModded, remainsAura, type RemainsAura, hasTech, speedFactor, attackMultiplier, blazeCells, blessCells, cutCells, gatePath, dashPath, evokeFactor, evokeTargets, foesOn, strikeLine, waveDamage, waveStreams, canAct, canBeHealed, chattyFactor, dayPhase, defOf, isEdgeCell, lunarFactor, onSunLine, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
   aimOnslaught, canNaki, hanOf, isBlooming, monthOf, lightningCells, lightningDamageAt, liveCogs, nakiResult, royalTrait, slideDamage,
   type BoardLike,
 } from './rules';
@@ -211,13 +211,6 @@ export class Battle implements BoardLike {
     return n;
   }
 
-  /** 本当に良い子：【名犬】でカウレヤカになった味方がいれば、法力を一度に2得る確率を足す */
-  private goodDogs(team: Team): number {
-    let p = 0;
-    for (const d of this.units) if (d.team === team && d.kind === 'KL' && isCounted(d) && d.mods?.goodDog) p += d.mods.goodDog;
-    return p;
-  }
-
   /** 開拓地の数による行動ゲージの速さ（チームごと） */
   private haste(team: Team): number {
     return 1 + RICH.cultivateHaste * this.fields(team);
@@ -228,8 +221,7 @@ export class Battle implements BoardLike {
     const max = rulumMax(u);
     if (!max) return;
     const n = this.fields(u.team);
-    const dogs = this.learnedOnly ? this.goodDogs(u.team) : 0;
-    const amount = (n > 0 || dogs > 0) && this.rng.next() < Math.min(1, RICH.cultivateRulum * n + dogs) ? 2 : 1;
+    const amount = n > 0 && this.rng.next() < Math.min(1, RICH.cultivateRulum * n) ? 2 : 1;
     const before = u.rulum ?? 0;
     u.rulum = Math.min(max, before + amount);
     if (u.rulum > before) this.emit({ type: 'rulum', uid: u.uid, amount: u.rulum - before, time: this.time });
@@ -741,7 +733,7 @@ export class Battle implements BoardLike {
   }
 
   private moveUnit(u: Unit, x: number, y: number) {
-    if (x !== u.x && this.towersUp) u.enteredColumn = true;
+    if (y !== u.y && this.towersUp) u.enteredRow = true;
     this.vacate(u);
     u.x = x;
     u.y = y;
@@ -770,7 +762,8 @@ export class Battle implements BoardLike {
     if (a.kind === 'heal') {
       // 【灯篭】移動・攻撃の代わりに味方を回復する
       const t = a.target;
-      const amount = this.heal(t, RICH.lamplightHeal);
+      // 金の炎：【灯篭】の回復量が増える
+      const amount = this.heal(t, Math.round(RICH.lamplightHeal * (1 + (flameOf(u)?.gold ?? 0))));
       u.stats.healDone += amount;
       this.emit({ type: 'mend', uid: u.uid, target: t.uid, amount, time: this.time });
       this.setCooldown(u, def.interval);
@@ -813,18 +806,17 @@ export class Battle implements BoardLike {
       if (avoid) u.recentDirs = [...(u.recentDirs ?? []), [Math.sign(a.x - fx), Math.sign(a.y - fy)] as [number, number]].slice(-avoid);
       this.emit({ type: 'move', uid: u.uid, fx, fy, tx: a.x, ty: a.y, time: this.time, slide: a.slide, via: a.via, path: a.path, warp: a.warp });
       // ナーガの連続移動は動いたマス数の硬直、デーヴァの瞬間移動は行動間隔が長くなる
-      const ease = 1 - morphOf(u, 'stiff');
-      this.setCooldown(u, a.warp ? def.interval * (1 + (RICH.warpFactor - 1) * ease) : def.interval + (a.slide || a.path ? STIFF_PER_SQUARE * a.dist * ease : 0));
+      this.setCooldown(u, a.warp ? def.interval * RICH.warpFactor : def.interval + (a.slide || a.path ? STIFF_PER_SQUARE * a.dist : 0));
       this.growFruit(u, fx, fy);
       this.landOn(u);
       if (this.result) return;
       const moved = a.slide ? a.dist : cheb(fx, fy, a.x, a.y);
       // 【氷雨】【鎌鼬】
-      if (techFor(u, 'hail', a.x - fx, a.y - fy)) {
+      if (hasTech(u, 'hail')) {
         this.sweep(u, 'hail', hailCells(fx, fy, a.x, a.y), RICH.hailDamage);
         if (this.result || !u.alive) return;
       }
-      if (techFor(u, 'gale', a.x - fx, a.y - fy)) this.sweep(u, 'gale', galeCells(a.x, a.y), galeDamage(RICH.galeBase, moved));
+      if (hasTech(u, 'gale')) this.sweep(u, 'gale', galeCells(a.x, a.y), galeDamage(RICH.galeBase, moved));
       if (this.result || !u.alive) return;
       // 【マタタビ・アクロバット】
       if (royalTrait(u).gust) {
@@ -859,13 +851,10 @@ export class Battle implements BoardLike {
     if (a.snap) base *= RICH.snapRatio;
     // 【壁蹴り】折り返した突進／【圧倒】1マス以上進んでからの突進
     if (a.mode === 'slide' && a.via) base *= RICH.wallKickSlide;
-    const overwhelm = a.mode === 'slide' && a.dist > 0 && techFor(u, 'overwhelm', a.target.x - fx, a.target.y - fy);
+    const overwhelm = a.mode === 'slide' && a.dist > 0 && hasTech(u, 'overwhelm');
     if (overwhelm) base *= 1 + RICH.overwhelmBonus;
     base *= mul;
-    // 変身系の近距離・遠距離強化（突進でない1マス先・2マス先への攻撃）
     const reach = a.mode === 'step' ? cheb(u.x, u.y, a.target.x, a.target.y) : 0;
-    const range = reach === 1 ? morphOf(u, 'near') : reach === 2 ? morphOf(u, 'far') : 0;
-    base *= 1 + range;
     // 橙の炎・翠の炎（突進でない1マス先・2マス先への攻撃）
     if (flame) base *= 1 + ((reach === 1 ? flame.orange : reach === 2 ? flame.green : 0) ?? 0);
     const t = a.target;
@@ -880,7 +869,7 @@ export class Battle implements BoardLike {
       dmg, mode: a.mode, dist: a.dist, time: this.time, armored, guard: this.guardOf(t)?.uid, via: a.via,
       overwhelm: overwhelm || undefined, snap: a.snap || undefined,
     });
-    this.setCooldown(u, def.interval * (1 - range) + (a.mode === 'slide' ? STIFF_PER_SQUARE * (a.dist + (a.kick?.dist ?? 0)) * (1 - morphOf(u, 'stiff')) : 0));
+    this.setCooldown(u, def.interval + (a.mode === 'slide' ? STIFF_PER_SQUARE * (a.dist + (a.kick?.dist ?? 0)) : 0));
     const hp0 = t.hp;
     this.damage(u, t, dmg);
     if (this.result) return;
@@ -899,12 +888,12 @@ export class Battle implements BoardLike {
       }
     }
     // 【跳弾】（【フルオート・タレット】のタレットは、持ち主が跳弾を修得していれば跳弾が起きる）
-    if (techFor(u, 'ricochet', tx - fx, ty - fy) || (u.kind === 'TR' && hasTech(u.summoner, 'ricochet'))) {
+    if (hasTech(u, 'ricochet') || (u.kind === 'TR' && hasTech(u.summoner, 'ricochet'))) {
       this.ricochet(u, t, tx, ty, raw);
       if (this.result) return;
     }
     // 【鎌鼬】突進攻撃で動いた場合も起きる
-    if (a.mode === 'slide' && a.dist > 0 && techFor(u, 'gale', tx - fx, ty - fy)) {
+    if (a.mode === 'slide' && a.dist > 0 && hasTech(u, 'gale')) {
       this.sweep(u, 'gale', galeCells(u.x, u.y).filter(([x, y]) => this.at(x, y) !== t), galeDamage(RICH.galeBase, a.dist));
       if (this.result || !u.alive) return;
     }
@@ -1052,7 +1041,7 @@ export class Battle implements BoardLike {
     u.stats.healDone += amount;
     t.hasteUntil = this.time + RICH.deliveryDuration;
     this.emit({ type: 'deliver', uid: u.uid, target: t.uid, fx, fy, ax: u.x, ay: u.y, amount, mode: a.mode, time: this.time });
-    this.setCooldown(u, def.interval + STIFF_PER_SQUARE * moved * (1 - morphOf(u, 'stiff')));
+    this.setCooldown(u, def.interval + STIFF_PER_SQUARE * moved);
     if (moved > 0) {
       this.landOn(u);
       if (this.result || !u.alive) return;
@@ -1441,29 +1430,22 @@ export class Battle implements BoardLike {
         }
       }
     }
-    // 人畜無害：倒した敵に僅かにダメージ
-    const r = t.mods?.retaliate;
-    if (r && by.team !== t.team && isTargetable(by)) {
-      const dmg = this.armorCut(by, r);
-      this.emit({ type: 'hurt', uid: t.uid, target: by.uid, dmg, time: this.time, guard: this.guardOf(by)?.uid });
-      this.damage(t, by, dmg);
-    }
   }
 
   // ---------------- 狩り専門（物見櫓） ----------------
 
-  /** 物見櫓が盤上にあるか（無ければ列の出入りを記録しない） */
+  /** 物見櫓が盤上にあるか（無ければ行の出入りを記録しない） */
   private get towersUp(): boolean {
     return this.learnedOnly && this.units.some((u) => u.alive && u.kind === 'CV' && u.fieldType === 'tower');
   }
 
-  /** 行動の後：別の列に入った敵が、物見櫓と同じ列なら少しダメージ（同じ列に複数あっても増えない。地下室増築の櫓があればその倍率） */
+  /** 行動の後：別の行に入った敵が、物見櫓と同じ行（同じ y 座標の横一列）なら少しダメージ（同じ行に複数あっても増えない。地下室増築の櫓があればその倍率） */
   private watchTowers() {
     for (const e of this.units) {
-      if (!e.enteredColumn) continue;
-      e.enteredColumn = false;
+      if (!e.enteredRow) continue;
+      e.enteredRow = false;
       if (this.result || !isTargetable(e)) continue;
-      const towers = this.units.filter((w) => w.alive && w.kind === 'CV' && w.fieldType === 'tower' && w.team !== e.team && w.x === e.x);
+      const towers = this.units.filter((w) => w.alive && w.kind === 'CV' && w.fieldType === 'tower' && w.team !== e.team && w.y === e.y);
       if (!towers.length) continue;
       const w = towers.reduce((a, b) => ((b.fieldPower ?? 1) > (a.fieldPower ?? 1) ? b : a));
       const dmg = this.armorCut(e, Math.max(1, Math.round(RICH.towerDamage * (w.fieldPower ?? 1))));
@@ -1617,12 +1599,9 @@ export class Battle implements BoardLike {
       case 'standard':
       case 'promotion': {
         const from = u.kind;
-        const to = this.pickLottery(u, PIECES[u.promoKind].promoteTo!);
+        const to = this.rng.pick(PIECES[u.promoKind].promoteTo!);
         u.promoKind = null;
         this.changeKind(u, to);
-        // 金の炎：攻撃の代わりに回復を選べるようになる
-        if (flameOf(u)?.gold) u.canMend = true;
-        if (u.mods?.onPromote && this.rule === 'rich') this.promoteLearn(u, p.name);
         u.stats.promotedAt = this.time;
         this.emit({ type: 'promote', uid: u.uid, from, to, time: this.time, name: this.rule === 'rich' ? p.name : undefined });
         break;
@@ -1686,9 +1665,7 @@ export class Battle implements BoardLike {
   private maxHpFor(u: Unit, kind: PieceId): number {
     const hp = maxHpOf(kind, u.isKing, !!u.rich);
     if (!u.mods) return hp;
-    // 変身系の耐久上昇は、変身先の駒種のときだけ（駒種が変わるときにHPの残り割合を引き継いで総量が増える）
-    const m = u.mods.morph?.hp;
-    const add = (u.mods.hp ?? 0) + (m && m.on.includes(kind) ? m.amount : 0);
+    const add = u.mods.hp ?? 0;
     return add ? Math.round(hp * (1 + add)) : hp;
   }
 
@@ -1748,7 +1725,7 @@ export class Battle implements BoardLike {
     const from = u.kind;
     // 勲章があれば、その中から同じ確率で選ぶ（ストーリーモード）
     const medals = u.mods?.medals?.length ? u.mods.medals : null;
-    const to = medals ? this.rng.pick(medals) : this.pickLottery(u, this.longingPool, this.allyWeights(u));
+    const to = medals ? this.rng.pick(medals) : this.rng.pick(this.longingPool);
     this.changeKind(u, to);
     // 王位を持っている歩兵は、なった先の駒の成りも使える（ストーリーモードでは、その駒種の栄誉があれば王位が無くても）
     u.promoKind = (u.isKing || !!u.mods?.honors?.includes(to)) && promotionOf(this.rule, to) ? to : null;
@@ -1757,35 +1734,6 @@ export class Battle implements BoardLike {
     u.stats.promotedAt = this.time;
     this.emit({ type: 'promote', uid: u.uid, from, to, time: this.time, name: '憧れ' });
     this.activateReady(u);
-  }
-
-  /** 【昇格】専用（ストーリーモード）：昇格の発動時に技・法術を修得する */
-  private promoteLearn(u: Unit, name: string) {
-    const o = u.mods!.onPromote!;
-    const techs = (o.techniques ?? []).filter((t) => !hasTech(u, t));
-    if (techs.length) u.techniques = [...(u.techniques ?? []), ...techs];
-    const spells = (o.spells ?? []).filter((s) => this.learnSpell(u, s));
-    const parts = [...techs.map((t) => TECHNIQUE_NAME[t]), ...spells.map((s) => `法術「${SPELLS[s].name}」`)];
-    if (parts.length) this.emit({ type: 'ability', uid: u.uid, name, royal: false, text: `${parts.join('・')}を修得した`, time: this.time });
-  }
-
-  /** 抽選優先／味方：味方にいる駒種（今の駒種）の倍率。同じ駒種が複数いれば重なる */
-  private allyWeights(u: Unit): Partial<Record<PieceId, number>> | undefined {
-    const per = u.mods?.allyLottery;
-    if (!per) return undefined;
-    const out: Partial<Record<PieceId, number>> = {};
-    for (const a of this.units) if (a !== u && a.team === u.team && isCounted(a)) out[a.kind] = (out[a.kind] ?? 1) + per;
-    return out;
-  }
-
-  /** 成り先の抽選（優先抽選の倍率があれば重み付き。無ければ同じ確率） */
-  private pickLottery(u: Unit, pool: readonly PieceId[], extra?: Partial<Record<PieceId, number>>): PieceId {
-    const w = u.mods?.lotteryWeights;
-    if (!w && !extra) return this.rng.pick(pool);
-    const ws = pool.map((k) => (w?.[k] ?? 1) * (extra?.[k] ?? 1));
-    let r = this.rng.next() * ws.reduce((a, b) => a + b, 0);
-    for (let i = 0; i < pool.length; i++) if ((r -= ws[i]) < 0) return pool[i];
-    return pool[pool.length - 1];
   }
 
   /** 使えるようになったらすぐ発動する成り（【灯篭】） */

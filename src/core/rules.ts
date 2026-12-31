@@ -2,7 +2,7 @@ import { BOARD_SIZE, MONTH, PIECES, hanFactor, nakiDelta, pieceDefAt, slideMulti
 import { bounds, farColumn, inBounds } from './bounds';
 export { inBounds } from './bounds';
 import { PAWN_CLASS, RICH, SPELLS, type SpellId } from './abilities';
-import type { Action, CutAxis, FlameMods, MorphKey, MoveTable, Team, Technique, Unit, Via } from './types';
+import type { Action, CutAxis, FlameMods, MoveTable, Team, Technique, Unit, Via } from './types';
 
 export interface BoardLike {
   at(x: number, y: number): Unit | null;
@@ -278,36 +278,12 @@ export function movedDef(table: MoveTable, kind: PieceId, d: PieceDef): PieceDef
   return out;
 }
 
-/** 変身系の強化の大きさ（今の駒種が変身先でなければ 0） */
-export function morphOf(u: Unit, key: MorphKey): number {
-  const m = u.mods?.morph?.[key];
-  return m && m.on.includes(u.kind) ? m.amount : 0;
-}
-
 /** 技を持っているか */
 export function hasTech(u: Unit | undefined, t: Technique): boolean {
-  return !!u && (u.technique === t || !!u.techniques?.includes(t));
+  return !!u && u.technique === t;
 }
 
-/**
- * 技が、向き (dx,dy) の行動に働くか。成りで修得した技（technique）は向きによらず働く。
- * 【昇格】専用で修得した技（techniques）は、圧倒は縦横の突進、壁蹴り・鎌鼬は斜めの行動、跳弾・氷雨は桂馬跳びの位置への行動にだけ働く
- */
-export function techFor(u: Unit, t: Technique, dx: number, dy: number): boolean {
-  if (u.technique === t) return true;
-  if (!u.techniques?.includes(t)) return false;
-  const ax = Math.abs(dx), ay = Math.abs(dy);
-  switch (t) {
-    case 'overwhelm': return ax === 0 || ay === 0;
-    case 'wallKick':
-    case 'gale': return ax !== 0 && ay !== 0 && ax === ay;
-    case 'ricochet':
-    case 'hail': return (ax === 1 && ay === 2) || (ax === 2 && ay === 1);
-    default: return true;
-  }
-}
-
-/** 聖骸の範囲効果（無ければ null）。聖骸のほか、生き仏の王駒は聖骸になる前から働く */
+/** 聖骸の範囲効果（無ければ null） */
 export interface RemainsAura {
   heal: number;
   /** 範囲内の敵の行動ゲージの倍率（1 なら遅くしない） */
@@ -319,7 +295,7 @@ export interface RemainsAura {
 export function remainsAura(h: Unit): RemainsAura | null {
   if (!h.alive) return null;
   const r = h.mods?.remains;
-  if (h.kind !== 'HR' && !(r?.living && h.isKing && !h.awakenUsed)) return null;
+  if (h.kind !== 'HR') return null;
   if (r?.wrath) return { heal: 0, slow: 1, dmg: RICH.wrathDamage, look: 'wrath' };
   if (r?.mercy) return { heal: RICH.mercyHeal, slow: 1, dmg: 0, look: 'mercy' };
   return { heal: RICH.remainsHeal, slow: RICH.remainsSlow, dmg: 0, look: 'normal' };
@@ -333,7 +309,7 @@ export function flameOf(u: Unit): FlameMods | undefined {
 
 /** 行動ゲージの溜まる速さの倍率（ストーリーモードの強化） */
 export function speedFactor(u: Unit): number {
-  return 1 + (u.mods?.speed ?? 0) + morphOf(u, 'speed');
+  return 1 + (u.mods?.speed ?? 0);
 }
 
 /** ストーリーモードの強化を足した駒の定義（駒種が変わるまで駒ごとに覚えておく） */
@@ -352,7 +328,7 @@ function moddedDef(u: Unit, d: PieceDef): PieceDef {
     for (const v of b) if (!out.some((w) => w[0] === v[0] && w[1] === v[1])) out.push(v);
     return out;
   };
-  const atk = 1 + (m.atk ?? 0) + morphOf(u, 'atk');
+  const atk = 1 + (m.atk ?? 0);
   const steps = add(d.steps, m.steps);
   const slides = add(d.slides, m.slides);
   // 「攻撃だけできる」方向は、同じ方向に移動と攻撃（突進なら隣のマス）ができるようになったら、そちらで上書きする
@@ -571,7 +547,7 @@ function generateAll(board: BoardLike, u: Unit): Action[] {
   // 突進型（【海峡渡り】の王駒は味方を飛び越えて進める。【壁蹴り】なら盤の端で1回折り返せる）
   for (const v of def.slides) {
     const [dx, dy] = toWorld(v, u.team);
-    const { cells, bounce } = slideLine(u.x, u.y, dx, dy, techFor(u, 'wallKick', dx, dy));
+    const { cells, bounce } = slideLine(u.x, u.y, dx, dy, hasTech(u, 'wallKick'));
     const via: Via | undefined = bounce > 0 ? cells[bounce - 1] : undefined;
     for (let i = 0; i < cells.length; i++) {
       const [x, y] = cells[i];
@@ -651,7 +627,7 @@ function snapActions(board: BoardLike, u: Unit, cells: [number, number][], bounc
       if (!t) continue;
       out.push({ kind: 'attack', mode: 'slide', target: t, endX: ex, endY: ey, dist: k, via: v2, snap: true });
       // 壁蹴り：スナップした敵を壁にして、その側の向きだけ反転する
-      if (!techFor(u, 'wallKick', dx0, dy0) || bounced) continue;
+      if (!hasTech(u, 'wallKick') || bounced) continue;
       const other = snaps[1 - s];
       if (!free(other[0], other[1])) continue;
       const ndx = s === 0 ? -dx : dx, ndy = s === 1 ? -dy : dy;

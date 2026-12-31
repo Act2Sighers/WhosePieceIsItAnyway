@@ -1,8 +1,7 @@
 // 戦いの間に選ぶアップグレード（ステージ内の一時強化）。
 // 表から重複なしで3つ出し、プレイヤーはそのうち1つを選ぶ（見送りもできる。選び直しは無い）。
 // 1体向けのものは、選んだ後で対象の駒を選ぶ。
-import { PROMO_EASE_MAX, RICH, SPELLS, awakeningOf, easablePromotion, promotionOf, type PromotionInfo } from '../../core/abilities';
-import { TECHNIQUE_NAME } from '../../core/battle';
+import { PROMO_EASE_MAX, RICH, awakeningOf, easablePromotion, promotionOf, type PromotionInfo } from '../../core/abilities';
 import { PIECES, type PieceId, type Vec } from '../../core/pieces';
 import type { Rng } from '../../core/rng';
 import type { UnitMods } from '../../core/types';
@@ -310,8 +309,6 @@ export function describeMods(kind: PieceId, m: UnitMods, team: Partial<Record<St
   if (m.medals?.length) out.push(`【憧れ】でなる駒：${m.medals.map((k) => PIECES[k].name).join('・')}`);
   if (m.honors?.length) out.push(`王位が無くても成りを使える【憧れ】の成り先：${m.honors.map((k) => PIECES[k].name).join('・')}`);
   if (m.longingHeal || m.reviveHp) out.push(`強がり：【憧れ】で${Math.round((m.longingHeal ?? RICH.longingHeal) * 100)}%回復・【目覚め】で${Math.round((m.reviveHp ?? RICH.reviveHp) * 100)}%で復活`);
-  if (m.allyLottery) out.push(`【憧れ】で味方にいる駒種が選ばれやすい（1体ごと+${Math.round(m.allyLottery * 100)}%）`);
-  if (m.retaliate) out.push(`倒れたとき、倒した敵に${m.retaliate}ダメージ`);
   if (m.bomb) {
     const b = m.bomb;
     const parts = [b.touchy && '攻撃を受けたら発動してすぐ爆発', b.zombie && `${b.zombie}秒歩いてから爆発`, b.radius && `範囲${b.radius * 2 + 1}×${b.radius * 2 + 1}`, b.medic && `味方を${Math.round(b.medic * 100)}%回復`].filter(Boolean);
@@ -319,32 +316,18 @@ export function describeMods(kind: PieceId, m: UnitMods, team: Partial<Record<St
   }
   if (m.remains) {
     const r = m.remains;
-    const parts = [r.mercy && '救いの偶像', r.wrath && '怒りの偶像', r.living && '生き仏', r.gospel && '福音'].filter(Boolean);
+    const parts = [r.mercy && '救いの偶像', r.wrath && '怒りの偶像', r.gospel && '福音'].filter(Boolean);
     if (parts.length) out.push(`【聖骸】：${parts.join('・')}`);
   }
-  if (m.goodDog) out.push(`【名犬】の後：法力を一度に2得る確率+${Math.round(m.goodDog * 100)}%`);
   if (m.field) out.push(`【開拓】で${m.field.type === 'altar' ? '祭壇' : m.field.type === 'tower' ? '物見櫓' : '開拓地'}になる${m.field.power ? `（効果${m.field.power}倍）` : ''}`);
-  if (m.onPromote) {
-    const parts = [...(m.onPromote.techniques ?? []).map((t) => TECHNIQUE_NAME[t]), ...(m.onPromote.spells ?? []).map((sp) => `法術「${SPELLS[sp].name}」`)];
-    if (parts.length) out.push(`【昇格】で修得：${parts.join('・')}`);
-  }
   if (m.rulumMax) out.push(`法力の上限：${m.rulumMax}以上`);
   if (m.flame) {
     const f = m.flame;
     const parts = [
       f.orange && `1マス先への攻撃+${Math.round(f.orange * 100)}%`, f.blue && `突進の距離の上乗せ+${Math.round(f.blue * 100)}%`,
-      f.green && `2マス先への攻撃+${Math.round(f.green * 100)}%`, f.silver && `${f.silver}秒ごとに装甲1`, f.gold && '回復を選べる',
+      f.green && `2マス先への攻撃+${Math.round(f.green * 100)}%`, f.silver && `${f.silver}秒ごとに装甲1`, f.gold && `【灯篭】の回復量+${Math.round(f.gold * 100)}%`,
     ].filter(Boolean);
-    if (parts.length) out.push(`【成り】の後：${parts.join('・')}`);
-  }
-  if (m.morph) {
-    const NAME = { hp: 'HP', atk: '攻撃力', speed: '行動速度', near: '1マス先への攻撃', far: '2マス先への攻撃', stiff: '特殊な移動の硬直の短縮' } as const;
-    const parts = (Object.entries(m.morph) as [keyof typeof NAME, { amount: number }][]).map(([k, v]) => `${NAME[k]}+${Math.round(v.amount * 100)}%`);
-    if (parts.length) out.push(`変身先で：${parts.join('・')}`);
-  }
-  if (m.lotteryWeights) {
-    const ks = (Object.entries(m.lotteryWeights) as [PieceId, number][]).filter(([, v]) => v > 1).sort((a, b) => b[1] - a[1]);
-    if (ks.length) out.push(`選ばれやすい成り先：${ks.map(([k, v]) => `${PIECES[k].name}×${v}`).join('・')}`);
+    if (parts.length) out.push(`炎：${parts.join('・')}`);
   }
   return out;
 }

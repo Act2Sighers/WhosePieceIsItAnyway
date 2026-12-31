@@ -1,7 +1,7 @@
 // アビリティの決まり：付けられるかどうかの判定・付ける処理・戦闘への変換・使用コスト・値段。
 // 店・付ける窓口・出撃準備（と、後で作るボーナス・アビリティの抽選）は、ここの判定を共有する。
 import type { PieceId, Vec } from '../../core/pieces';
-import type { MorphKey, MorphPart, UnitMods } from '../../core/types';
+import type { UnitMods } from '../../core/types';
 import { pieceCost } from '../run/tables';
 import { abilityById } from './catalog';
 import { ABILITY_MAX, type AbilityDef, type AbilityHolder } from './types';
@@ -54,7 +54,8 @@ export function checkAttach(h: AbilityHolder, def: AbilityDef, owned: number): A
   if (clash) return no(`共存できないアビリティ（${clash.name}）を付けています`);
   const extra = def.check?.(h, attached);
   if (extra) return no(extra);
-  if (h.abilities.length - replaces.length + 1 > ABILITY_MAX) return no(`1体に付けられるのは ${ABILITY_MAX} 個までです`);
+  // 一覧に無くなった id（セーブデータには残る）は数えない
+  if (attached.length - replaces.length + 1 > ABILITY_MAX) return no(`1体に付けられるのは ${ABILITY_MAX} 個までです`);
   return { ok: true, replaces, costAfter };
 }
 
@@ -86,17 +87,9 @@ export function mergeMods(a: UnitMods, b: UnitMods): UnitMods {
   if (b.awaken) out.awaken = true;
   for (const k of ['medals', 'honors'] as const) if (b[k]?.length) out[k] = [...new Set([...(out[k] ?? []), ...b[k]!])];
   for (const k of ['longingHeal', 'reviveHp'] as const) if (b[k] !== undefined) out[k] = Math.max(out[k] ?? 0, b[k]!);
-  for (const k of ['allyLottery', 'retaliate', 'goodDog'] as const) if (b[k]) out[k] = (out[k] ?? 0) + b[k]!;
   if (b.bomb) out.bomb = { ...(out.bomb ?? {}), ...b.bomb };
   if (b.remains) out.remains = { ...(out.remains ?? {}), ...b.remains };
   if (b.field) out.field = { ...(out.field ?? {}), ...b.field };
-  if (b.onPromote) {
-    const o = out.onPromote ?? {};
-    out.onPromote = {
-      ...(o.techniques || b.onPromote.techniques ? { techniques: [...new Set([...(o.techniques ?? []), ...(b.onPromote.techniques ?? [])])] } : {}),
-      ...(o.spells || b.onPromote.spells ? { spells: [...new Set([...(o.spells ?? []), ...(b.onPromote.spells ?? [])])] } : {}),
-    };
-  }
   if (b.rulumMax) out.rulumMax = Math.max(out.rulumMax ?? 0, b.rulumMax);
   if (b.flame) {
     const f = out.flame;
@@ -107,21 +100,8 @@ export function mergeMods(a: UnitMods, b: UnitMods): UnitMods {
       ...(f?.blue || n.blue ? { blue: (f?.blue ?? 0) + (n.blue ?? 0) } : {}),
       ...(f?.green || n.green ? { green: (f?.green ?? 0) + (n.green ?? 0) } : {}),
       ...(f?.silver || n.silver ? { silver: Math.min(f?.silver ?? Infinity, n.silver ?? Infinity) } : {}),
-      ...(f?.gold || n.gold ? { gold: true } : {}),
+      ...(f?.gold || n.gold ? { gold: (f?.gold ?? 0) + (n.gold ?? 0) } : {}),
     };
-  }
-  if (b.morph) {
-    const mo = { ...(out.morph ?? {}) };
-    for (const [k, v] of Object.entries(b.morph) as [MorphKey, MorphPart][]) {
-      const cur = mo[k];
-      mo[k] = cur ? { amount: cur.amount + v.amount, on: [...new Set([...cur.on, ...v.on])] } : { amount: v.amount, on: [...v.on] };
-    }
-    out.morph = mo;
-  }
-  if (b.lotteryWeights) {
-    const w = { ...(out.lotteryWeights ?? {}) };
-    for (const [k, v] of Object.entries(b.lotteryWeights) as [PieceId, number][]) w[k] = (w[k] ?? 1) * v;
-    out.lotteryWeights = w;
   }
   return out;
 }

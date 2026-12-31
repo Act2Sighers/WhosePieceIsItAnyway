@@ -44,29 +44,17 @@ export interface UnitMods {
   medals?: PieceId[];
   /** 【憧れ】でこの駒種になったとき、王位が無くてもその駒種の成りを使える（栄誉） */
   honors?: PieceId[];
-  /** 成り先を抽選で決める成りで、駒種ごとの選ばれやすさの倍率（優先抽選。書かれていない駒種は1） */
-  lotteryWeights?: Partial<Record<PieceId, number>>;
-  /** 変身系：成り・王位覚醒で on の駒種になっている間だけ働く強化（amount は割合） */
-  morph?: Partial<Record<MorphKey, MorphPart>>;
   /** 【成り】専用（炎）：on の駒種（【成り】の成り先）になっている間だけ働く */
   flame?: FlameMods;
-  /** 【昇格】専用：成り先を抽選で決める成り（【昇格】）の発動時に修得する技・法術 */
-  onPromote?: { techniques?: Technique[]; spells?: SpellId[] };
   /** 法力体質：法力の上限（元の上限と比べて大きい方。法力を持つ駒種だけ） */
   rulumMax?: number;
   /** 強がり：【憧れ】で回復する割合・【目覚め】で復活するときのHPの割合（RICH の値の代わり） */
   longingHeal?: number;
   reviveHp?: number;
-  /** 抽選優先／味方：【憧れ】で、味方にいる駒種の選ばれやすさを、その駒種の味方1体ごとにこの割合ずつ上げる */
-  allyLottery?: number;
-  /** 人畜無害：倒れたとき、倒した敵に与えるダメージ */
-  retaliate?: number;
   /** 黒のポーン専用：【インナー・ボム】の変化 */
   bomb?: BombMods;
   /** 白のポーン専用：【聖骸】の変化 */
   remains?: RemainsMods;
-  /** 本当に良い子：【名犬】の発動以降、法力を持つ味方が法力を得るときに一度に2得る確率 */
-  goodDog?: number;
   /** パダーティ専用：【開拓】でなるもの（type）と、その効果の倍率（power） */
   field?: { type?: 'altar' | 'tower'; power?: number };
 }
@@ -79,17 +67,16 @@ export interface BombMods {
   medic?: number;
 }
 
-/** mercy＝味方の回復が増え、敵には効かない／wrath＝回復・遅くする代わりに敵に毎秒ダメージ／living＝王位を持っている間、聖骸になる前から範囲効果が働く／gospel＝発動時に使徒を選ぶ */
+/** mercy＝味方の回復が増え、敵には効かない／wrath＝回復・遅くする代わりに敵に毎秒ダメージ／gospel＝発動時に使徒を選ぶ */
 export interface RemainsMods {
   mercy?: boolean;
   wrath?: boolean;
-  living?: boolean;
   gospel?: boolean;
 }
 
 /**
  * 炎：orange・green＝突進でない1マス先・2マス先への攻撃のダメージの上乗せ（割合）／blue＝突進の移動距離によるダメージの上乗せ（割合）／
- * silver＝装甲1を得る間隔（秒。累積しない）／gold＝攻撃の代わりに回復を選べる
+ * silver＝装甲1を得る間隔（秒。累積しない）／gold＝【灯篭】の回復量の上乗せ（割合）
  */
 export interface FlameMods {
   on: PieceId[];
@@ -97,15 +84,7 @@ export interface FlameMods {
   blue?: number;
   green?: number;
   silver?: number;
-  gold?: boolean;
-}
-
-/** 変身系の強化の種類：hp・atk・speed＝割合の上乗せ／near・far＝1マス先・2マス先への攻撃のダメージと直後の行動ゲージ／stiff＝特殊な移動の硬直が緩む */
-export type MorphKey = 'hp' | 'atk' | 'speed' | 'near' | 'far' | 'stiff';
-export interface MorphPart {
-  amount: number;
-  /** 変身先の駒種 */
-  on: PieceId[];
+  gold?: number;
 }
 
 /** 駒種の動き（steps・slides・extraAttacks は [前方, 横] のローカル座標） */
@@ -198,8 +177,8 @@ export interface Unit {
   /** パダーティ専用：開拓地の種類（無し＝開拓地）と効果の倍率 */
   fieldType?: 'altar' | 'tower';
   fieldPower?: number;
-  /** 狩り専門：この行動で別の列に入った（行動の後に物見櫓の判定をする） */
-  enteredColumn?: boolean;
+  /** 狩り専門：この行動で別の行（同じ y 座標の横一列）に入った（行動の後に物見櫓の判定をする） */
+  enteredRow?: boolean;
   /** インナー・ボムの爆発待ち：この時刻に爆発して消える */
   bombAt?: number;
   /** これまでの合計移動距離（マス。【龍化】の条件） */
@@ -239,8 +218,6 @@ export interface Unit {
   summoner?: Unit;
   /** 【開発】【発見】で得た技（跳弾・圧倒・壁蹴り・氷雨・砲撃・鎌鼬） */
   technique?: Technique;
-  /** ストーリーモードの【昇格】専用で修得した技（technique と違い、技ごとに決まった向きの行動にだけ働く） */
-  techniques?: Technique[];
   /** 【手管】この駒を歯車にしている主人（黒のクイーン） */
   master?: Unit;
   /** 【手管】この駒の歯車（主人のみ。倒れた歯車も残る） */
