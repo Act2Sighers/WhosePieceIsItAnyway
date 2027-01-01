@@ -75,11 +75,14 @@ export function drawStones(ctx: CanvasRenderingContext2D, white: boolean, x: num
   }
 }
 
-/** キャラクターなどの影（足もと） */
+/**
+ * キャラクターなどの影（足もと）。unique 画像の台座は、どの画像も同じ位置（画像の横の中央、上から約94%の高さ）にあり、
+ * 絵を一辺 s の 0.92 倍で描くと、台座の中心はマスの中心から s の約0.40倍下になる。影はその少し下に、台座の左右と下から少しはみ出す大きさで置く
+ */
 export function drawShadow(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number, k = 1) {
   ctx.fillStyle = 'rgba(0,0,0,0.28)';
   ctx.beginPath();
-  ctx.ellipse(cx, cy + s * 0.36, s * 0.3 * k, s * 0.08, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy + s * 0.425, s * 0.31 * k, s * 0.07, 0, 0, Math.PI * 2);
   ctx.fill();
 }
 
