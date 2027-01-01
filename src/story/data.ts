@@ -6,7 +6,7 @@
 import type { StageId } from './stages';
 import { isStageId } from './stages';
 import {
-  EventFormatError, parseCharacters, parseConds, parseEvent, parseFlags, parseShops, walkCommands,
+  EventFormatError, PLAYER_TARGET, parseCharacters, parseConds, parseEvent, parseFlags, parseShops, walkCommands,
   type Character, type Cond, type FlagDef, type ShopDef, type StoryEvent,
 } from './eventTypes';
 import { PIECES } from '../core/pieces';
@@ -20,8 +20,9 @@ import { parseRoute, routePath, type Route } from './routes';
  *   3：オブジェクトの移動ルートを足した（版2までは移動ルートが無いものとして読む）
  *   4：店を足した（版3までは店が無いものとして読む）
  *   5：開始時の操作キャラクターの見た目を足した（版4までは既定の見た目として読む）
+ *   6：イベントの処理「歩かせる」「向きを変える」「カメラを動かす」「画面の暗転」を足した（版5までのデータはそのまま読める）
  */
-export const STORY_FORMAT = 5;
+export const STORY_FORMAT = 6;
 /** 盤面の一辺のマス数 */
 export const BOARD_N = 9;
 
@@ -322,7 +323,7 @@ export function checkStory(d: StoryData): StoryIssue[] {
   checkRoutes(d, out);
   // イベントで取り除く・動かすオブジェクト（出入口を塞いでいても、後で退くもの）
   const movable = new Set<string>();
-  for (const ar of d.areas) for (const o of ar.objects) for (const e of o.events ?? []) for (const c of walkCommands(e.commands)) if (c.type === 'remove' || c.type === 'move') movable.add(c.target);
+  for (const ar of d.areas) for (const o of ar.objects) for (const e of o.events ?? []) for (const c of walkCommands(e.commands)) if (c.type === 'remove' || c.type === 'move' || c.type === 'walk') movable.add(c.target);
   for (const g of d.gates) {
     const label = `出入口「${g.name}」`;
     if (!g.to) out.push({ level: 'info', text: `${label}はどこにもつながっていません（今は進めない出入口）` });
@@ -395,8 +396,18 @@ function checkEvents(d: StoryData, out: StoryIssue[]) {
               if (c.character && !chars.has(c.character)) out.push({ level: 'error', text: `${w}の退場させる立ち絵のキャラクターがありません` });
               break;
             case 'place': case 'move': case 'remove':
-              if (!ids.has(c.target)) out.push({ level: 'error', text: `${w}の「${c.type === 'place' ? '置く' : c.type === 'move' ? '動かす' : '取り除く'}」オブジェクトが選ばれていない（または同じ区域に無い）` });
-              if (c.type !== 'remove' && !boards.has(c.board)) out.push({ level: 'error', text: `${w}の「${c.type === 'place' ? '置く' : '動かす'}」先の盤面がありません` });
+              if (!ids.has(c.target)) out.push({ level: 'error', text: `${w}の「${c.type === 'place' ? '置く' : c.type === 'move' ? '滑らせる' : '取り除く'}」オブジェクトが選ばれていない（または同じ区域に無い）` });
+              if (c.type !== 'remove' && !boards.has(c.board)) out.push({ level: 'error', text: `${w}の「${c.type === 'place' ? '置く' : '滑らせる'}」先の盤面がありません` });
+              break;
+            case 'walk': case 'face': {
+              const what = c.type === 'walk' ? '歩かせる' : '向きを変える';
+              if (c.target !== PLAYER_TARGET && !ids.has(c.target)) out.push({ level: 'error', text: `${w}の「${what}」ものが選ばれていない（または同じ区域に無い）` });
+              if (c.type === 'walk' && !c.steps.length) out.push({ level: 'info', text: `${w}の「歩かせる」に歩がありません` });
+              if (c.type === 'walk' && c.target === PLAYER_TARGET && c.steps.some((x) => x.type === 'leave')) out.push({ level: 'warning', text: `${w}：操作キャラクターは歩き去れません（その歩は飛ばします）` });
+              break;
+            }
+            case 'camera':
+              if (c.board && !boards.has(c.board)) out.push({ level: 'error', text: `${w}の「カメラを動かす」先の盤面がありません` });
               break;
             case 'flag':
               if (!flagIds.has(c.flag)) out.push({ level: 'error', text: `${w}の ON／OFF にするフラグが選ばれていない（または無い）` });

@@ -90,14 +90,18 @@ export function drawShadow(ctx: CanvasRenderingContext2D, cx: number, cy: number
  * オブジェクト1つ（マスの左上 x, y・一辺 s）。透明なオブジェクト（none）は描かない。
  * 画像が見つからなければ、名前の頭文字を書いた丸で代用する
  */
-export function drawObject(ctx: CanvasRenderingContext2D, o: StoryObject, x: number, y: number, s: number, seed: number) {
+/**
+ * オブジェクトを描く。pose は画像のオブジェクトの姿勢：
+ * scaleX 左右の向き（1 右向き・-1 左向き。途中はくるっと回る途中。無ければ o.facing）、lift 跳ねて浮いている高さ（影は地面に残る）
+ */
+export function drawObject(ctx: CanvasRenderingContext2D, o: StoryObject, x: number, y: number, s: number, seed: number, pose?: { scaleX?: number; lift?: number }) {
   if (o.kind === 'black' || o.kind === 'white') return drawStones(ctx, o.kind === 'white', x, y, s, seed);
   if (o.kind !== 'image') return;
-  const cx = x + s / 2, cy = y + s / 2;
-  drawShadow(ctx, cx, cy, s);
+  const cx = x + s / 2, cy = y + s / 2, lift = pose?.lift ?? 0;
+  drawShadow(ctx, cx, cy, s, 1 - lift / s);
   const sp = o.image ? uniqueSprite(o.image) : undefined;
   if (sp) {
-    drawCharacter(ctx, sp, cx, cy, s * 0.92, o.facing === 'left' ? -1 : 1, OBJECT_OUTLINE);
+    drawCharacter(ctx, sp, cx, cy - lift, s * 0.92, pose?.scaleX ?? (o.facing === 'left' ? -1 : 1), OBJECT_OUTLINE);
     return;
   }
   ctx.fillStyle = '#7a6a9a';

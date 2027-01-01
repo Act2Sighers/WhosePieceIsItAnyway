@@ -96,6 +96,8 @@ export class StoryScreen {
   private modal = false;
 
   private readonly testPlay: boolean;
+  /** 最初の常駐駒を選ぶ窓を、イベントが終わったら出す */
+  private starterPending = false;
 
   constructor(private readonly root: HTMLElement, private readonly world: World, opts: StoryScreenOptions = {}) {
     this.testPlay = !!opts.testPlay;
@@ -164,6 +166,18 @@ export class StoryScreen {
         this.hold = null;
         this.shop.openLook(done);
       },
+      player: () => this.field,
+      playerStep: (to, facing, hop) => {
+        const changedBoard = to.board !== this.field.board;
+        Object.assign(this.field, to, { facing });
+        this.view.walk(this.field, changedBoard, hop, nowSec());
+        if (changedBoard) this.updateMap();
+      },
+      playerFace: (facing) => {
+        this.field.facing = facing;
+        this.view.face(facing);
+      },
+      camera: (board, ms, ease) => this.view.setCamera(board, this.field, ms, ease, nowSec()),
     });
   }
 
@@ -172,7 +186,8 @@ export class StoryScreen {
       rt: this.rt,
       area: () => this.world.area(this.field.area),
       player: () => this.field,
-      moved: (o, from, ms) => this.view.onObjectFx(o.id, { type: 'move', from, dur: ms / 1000, ease: 'linear', walk: true }, nowSec()),
+      moved: (o, from, hop) => this.view.onObjectFx(o.id, { type: 'move', from, dur: hop, ease: 'linear', walk: true }, nowSec()),
+      busy: (o) => this.runner.isWalking(o.id),
     });
   }
 
@@ -208,11 +223,12 @@ export class StoryScreen {
       return;
     }
     this.checkTriggers();
-    if (!this.rt.roster) this.chooseStarter();
+    // 最初の常駐駒を選ぶ窓は、始めに起きるイベント（オープニングなど）が終わってから出す
+    this.starterPending = !this.rt.roster;
   }
 
   /**
-   * 最初の常駐駒を選ぶ（仮実装：「はじめから」の直後に窓で選ぶ。後で最初のイベントの終わりに移す）。
+   * 最初の常駐駒を選ぶ（仮実装：「はじめから」の直後、始めに起きるイベントが終わったら窓で選ぶ）。
    * テストプレイでは選ばずに、香車を加えた形で始める
    */
   private chooseStarter() {
@@ -545,9 +561,14 @@ export class StoryScreen {
       this.hold.next = Math.max(this.hold.next + HOLD_INTERVAL, now + HOLD_INTERVAL * 0.5);
     }
     if (this.runner.update(now)) this.checkTriggers();
+    if (this.starterPending && !this.runner.busy && this.dialogEl().classList.contains('hidden')) {
+      this.starterPending = false;
+      this.chooseStarter();
+    }
     // 移動ルート：「他のオブジェクトの自律的な動きを止める」イベントの間と、確認の窓が開いている間は止める
     this.routes.update(now, !!this.runner.running?.freeze || !this.dialogEl().classList.contains('hidden'));
     this.view.look = this.rt.look ?? PLAYER_LOOK;
+    this.view.quiet = this.runner.busy;
     this.view.render(this.ctx, this.field, this.rt, now);
     drawEventLayer(this.ctx, this.runner.stage, now);
   }

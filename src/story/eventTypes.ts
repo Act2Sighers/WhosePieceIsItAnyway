@@ -1,5 +1,6 @@
 // ストーリーデータのイベントまわりの形（イベント・起動条件・条件・処理・キャラクター・フラグ）と、その読み込み。
 // 実行は src/story/eventRunner.ts、編集は src/editor/eventEditor.ts。
+import type { RouteStep } from './routes';
 import { isStageId, type StageId } from './stages';
 
 // ---------------- 条件 ----------------
@@ -29,6 +30,15 @@ export type MoveEase = 'smooth' | 'linear' | 'instant';
 export type FlipChange = 'keep' | 'toggle' | 'normal' | 'mirrored';
 export type Toggle = 'keep' | 'on' | 'off';
 
+/** 「歩かせる」「向きを変える」の対象で、操作キャラクターを指すもの（オブジェクトの id の代わり） */
+export const PLAYER_TARGET = '@player';
+/** 「歩かせる」の歩：移動ルートの歩（動く・待つ・向きを変える）と、歩き去る（その向きへカメラに映る範囲の外まで歩いて、取り除かれる。最後にだけ置ける） */
+export type WalkStep = RouteStep | { type: 'leave'; dx: number; dy: number };
+/** 「歩かせる」の速さ（1マス動くのにかかるミリ秒）の選択肢 */
+export const WALK_SPEEDS: [number, string][] = [[800, 'ゆっくり'], [400, 'ふつう'], [250, '速い'], [200, '操作キャラクターと同じ'], [150, 'とても速い']];
+export const DEFAULT_WALK_SPEED = 400;
+export type FaceTo = 'left' | 'right' | 'toggle';
+
 /** 立ち絵の位置（0 左端・1 左寄り・2 中央・3 右寄り・4 右端） */
 export const PORTRAIT_POS_LABEL = ['左端', '左寄り', '中央', '右寄り', '右端'] as const;
 
@@ -47,10 +57,18 @@ export type Command =
   | { type: 'fx'; bounce: Toggle; dim: Toggle }
   /** オブジェクトを置く（その区域の盤面のマスに。time ミリ秒で浮かび上がる） */
   | { type: 'place'; target: string; board: string; x: number; y: number; time: number; wait: boolean; keep: boolean }
-  /** オブジェクトを動かす（同じ区域の盤面のマスへ） */
+  /** オブジェクトを滑らせる（同じ区域の盤面のマスへ、まっすぐ動かす） */
   | { type: 'move'; target: string; board: string; x: number; y: number; ease: MoveEase; time: number; wait: boolean; keep: boolean }
   /** オブジェクトを取り除く（time ミリ秒で薄れて沈む） */
   | { type: 'remove'; target: string; time: number; wait: boolean; keep: boolean }
+  /** 歩かせる（操作キャラクターかオブジェクト。1マスずつ跳ねて進む。ぶつかるものは通り抜ける。出入口は踏んでも働かない） */
+  | { type: 'walk'; target: string; steps: WalkStep[]; speed: number; wait: boolean; keep: boolean }
+  /** 向きを変える（操作キャラクターかオブジェクト。くるっと回って変わる） */
+  | { type: 'face'; target: string; facing: FaceTo; wait: boolean; keep: boolean }
+  /** カメラを動かす（今いる区域の盤面を映す。board が空なら操作キャラクターへ戻す。イベントが終わると自動で戻る） */
+  | { type: 'camera'; board: string; ease: MoveEase; time: number; wait: boolean }
+  /** 画面（フィールド）を暗くする・明るくする。暗いままイベントが終わると自動で明るくなる */
+  | { type: 'screen'; dark: boolean; time: number; wait: boolean }
   /** 待つ */
   | { type: 'wait'; ms: number }
   /** フラグを ON／OFF にする */
@@ -69,7 +87,8 @@ export type CommandType = Command['type'];
 export const COMMAND_LABEL: Record<CommandType, string> = {
   text: 'テキストを出す', textClose: 'テキストボックスを消す',
   show: '立ち絵の登場', change: '立ち絵の遷移', hide: '立ち絵の退場', fx: '立ち絵の演出の切り替え',
-  place: 'オブジェクトを置く', move: 'オブジェクトを動かす', remove: 'オブジェクトを取り除く',
+  place: 'オブジェクトを置く', move: 'オブジェクトを滑らせる', remove: 'オブジェクトを取り除く',
+  walk: '歩かせる', face: '向きを変える', camera: 'カメラを動かす', screen: '画面の暗転',
   wait: 'ウェイト', flag: 'フラグの ON／OFF', if: '条件分岐',
   shop: '店を開く', attach: '付け外しの窓口を開く', look: '操作キャラクターの見た目を変える',
 };
@@ -117,6 +136,10 @@ export function newCommand(type: CommandType): Command {
     case 'place': return { type, target: '', board: '', x: 0, y: 0, time: 300, wait: true, keep: true };
     case 'move': return { type, target: '', board: '', x: 0, y: 0, ease: 'smooth', time: 500, wait: true, keep: true };
     case 'remove': return { type, target: '', time: 600, wait: true, keep: true };
+    case 'walk': return { type, target: '', steps: [], speed: DEFAULT_WALK_SPEED, wait: true, keep: true };
+    case 'face': return { type, target: '', facing: 'toggle', wait: true, keep: true };
+    case 'camera': return { type, board: '', ease: 'smooth', time: 400, wait: true };
+    case 'screen': return { type, dark: true, time: 500, wait: true };
     case 'wait': return { type, ms: 1000 };
     case 'flag': return { type, flag: '', on: true };
     case 'if': return { type, conds: [], then: [], else: [] };
@@ -161,6 +184,25 @@ function parseTrigger(v: unknown, where: string): Trigger {
   throw new EventFormatError(`${where}の起動条件の種類が正しくありません`);
 }
 
+const unit = (v: unknown) => num(v, 0, -1, 1);
+
+/** 「歩かせる」の歩を読む（形がおかしい歩は飛ばす。歩き去るは最後の1つだけ残す） */
+export function parseWalkSteps(v: unknown): WalkStep[] {
+  if (!Array.isArray(v)) return [];
+  const out: WalkStep[] = [];
+  for (const s of v) {
+    if (!isObj(s)) continue;
+    if (s.type === 'move' || s.type === 'leave') {
+      const dx = unit(s.dx), dy = unit(s.dy);
+      if (dx === 0 && dy === 0) continue;
+      out.push(s.type === 'move' ? { type: 'move', dx, dy, n: num(s.n, 1, 1, 99) } : { type: 'leave', dx, dy });
+    } else if (s.type === 'wait') out.push({ type: 'wait', ms: num(s.ms, 1000, 0, 600000) });
+    else if (s.type === 'face') out.push({ type: 'face', facing: s.facing === 'left' ? 'left' : 'right' });
+  }
+  const leave = out.findIndex((s) => s.type === 'leave');
+  return leave >= 0 ? out.slice(0, leave + 1) : out;
+}
+
 export function parseCommands(v: unknown, where: string): Command[] {
   if (v === undefined) return [];
   if (!Array.isArray(v)) throw new EventFormatError(`${where}の処理が正しくありません`);
@@ -180,6 +222,10 @@ export function parseCommands(v: unknown, where: string): Command[] {
       case 'place': return { type: 'place', target: str(c.target), board: str(c.board), x: num(c.x, 0, 0, 8), y: num(c.y, 0, 0, 8), time: num(c.time, 300, 0, 60000), wait: bool(c.wait, true), keep: bool(c.keep, true) };
       case 'move': return { type: 'move', target: str(c.target), board: str(c.board), x: num(c.x, 0, 0, 8), y: num(c.y, 0, 0, 8), ease, time: num(c.time, 500, 0, 60000), wait: bool(c.wait, true), keep: bool(c.keep, true) };
       case 'remove': return { type: 'remove', target: str(c.target), time: num(c.time, 600, 0, 60000), wait: bool(c.wait, true), keep: bool(c.keep, true) };
+      case 'walk': return { type: 'walk', target: str(c.target), steps: parseWalkSteps(c.steps), speed: num(c.speed, DEFAULT_WALK_SPEED, 50, 10000), wait: bool(c.wait, true), keep: bool(c.keep, true) };
+      case 'face': return { type: 'face', target: str(c.target), facing: oneOf(c.facing, ['left', 'right', 'toggle'] as const, 'toggle'), wait: bool(c.wait, true), keep: bool(c.keep, true) };
+      case 'camera': return { type: 'camera', board: str(c.board), ease: oneOf(c.ease, ['smooth', 'linear', 'instant'] as const, 'smooth'), time: num(c.time, 400, 0, 60000), wait: bool(c.wait, true) };
+      case 'screen': return { type: 'screen', dark: bool(c.dark, true), time: num(c.time, 500, 0, 60000), wait: bool(c.wait, true) };
       case 'wait': return { type: 'wait', ms: num(c.ms, 1000, 0, 600000) };
       case 'flag': return { type: 'flag', flag: str(c.flag), on: bool(c.on, true) };
       case 'if': return { type: 'if', conds: parseConds(c.conds, where), then: parseCommands(c.then, where), else: parseCommands(c.else, where) };

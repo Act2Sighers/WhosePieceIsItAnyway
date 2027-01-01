@@ -2,9 +2,10 @@
 import { BOARD_N, boardGlyph, type StoryArea, type StoryData, type StoryObject } from '../story/data';
 import { EventStage } from '../story/eventRunner';
 import {
-  COMMAND_LABEL, PORTRAIT_POS_LABEL, STAGE_IS_LABEL, newCommand, walkCommands,
-  type Command, type CommandType, type Cond, type FlipChange, type MoveEase, type StageIs, type StoryEvent, type Toggle, type Trigger,
+  COMMAND_LABEL, PLAYER_TARGET, PORTRAIT_POS_LABEL, STAGE_IS_LABEL, WALK_SPEEDS, newCommand, walkCommands,
+  type Command, type CommandType, type Cond, type FaceTo, type FlipChange, type MoveEase, type StageIs, type StoryEvent, type Toggle, type Trigger, type WalkStep,
 } from '../story/eventTypes';
+import { DIR_GLYPH } from '../story/routes';
 import { STAGES, stageTitle, type StageId } from '../story/stages';
 import { parseText } from '../story/text';
 import { drawTextPreview, layoutEventText, PREVIEW_H, PREVIEW_W, textOverflows } from '../ui/eventView';
@@ -52,10 +53,22 @@ export function condSummary(c: Cond, d: StoryData): string {
 const EASE_LABEL: Record<MoveEase, string> = { smooth: '滑らか', linear: '直線的', instant: '瞬間的' };
 const FLIP_LABEL: Record<FlipChange, string> = { keep: '変えない', toggle: '反転させる', normal: 'そのままの向きにする', mirrored: '左右反転にする' };
 const TOGGLE_LABEL: Record<Toggle, string> = { keep: '変えない', on: 'ON', off: 'OFF' };
+const FACE_LABEL: Record<FaceTo, string> = { left: '左を向く', right: '右を向く', toggle: '反対を向く' };
+const DIRS8: [number, number][] = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]];
+
+/** 「歩かせる」の歩の短い説明 */
+function walkStepSummary(s: WalkStep): string {
+  switch (s.type) {
+    case 'move': return `${DIR_GLYPH[`${s.dx},${s.dy}`] ?? '?'}${s.n}`;
+    case 'wait': return `待${s.ms}ms`;
+    case 'face': return s.facing === 'left' ? '左向き' : '右向き';
+    case 'leave': return `${DIR_GLYPH[`${s.dx},${s.dy}`] ?? '?'}へ歩き去る`;
+  }
+}
 
 function commandSummary(c: Command, d: StoryData, area: StoryArea): string {
   const ch = (id: string) => d.characters.find((x) => x.id === id)?.name ?? (id || '？');
-  const ob = (id: string) => { const o = area.objects.find((x) => x.id === id); return o ? (o.name ?? o.id) : (id || '？'); };
+  const ob = (id: string) => { if (id === PLAYER_TARGET) return '操作キャラクター'; const o = area.objects.find((x) => x.id === id); return o ? (o.name ?? o.id) : (id || '？'); };
   const ms = (t: number, wait: boolean) => `${t}ms${wait ? '' : '・待たない'}`;
   switch (c.type) {
     case 'text': return `${c.speaker ? `${c.speaker}：` : ''}${c.text.replace(/\n/g, ' ').slice(0, 60) || '（空）'}`;
@@ -74,6 +87,10 @@ function commandSummary(c: Command, d: StoryData, area: StoryArea): string {
     case 'place': return `${ob(c.target)} を盤面${boardGlyph(c.board || '?')} (${c.x},${c.y}) に（${ms(c.time, c.wait)}）${c.keep ? '' : '・区域を出るまで'}`;
     case 'move': return `${ob(c.target)} を盤面${boardGlyph(c.board || '?')} (${c.x},${c.y}) へ${EASE_LABEL[c.ease]}に（${ms(c.time, c.wait)}）${c.keep ? '' : '・区域を出るまで'}`;
     case 'remove': return `${ob(c.target)}（${ms(c.time, c.wait)}）${c.keep ? '' : '・区域を出るまで'}`;
+    case 'walk': return `${ob(c.target)}：${c.steps.map(walkStepSummary).join(' ') || '（歩なし）'}（1マス${c.speed}ms${c.wait ? '' : '・待たない'}）${c.keep || c.target === PLAYER_TARGET ? '' : '・区域を出るまで'}`;
+    case 'face': return `${ob(c.target)}：${FACE_LABEL[c.facing]}${c.wait ? '' : '（待たない）'}${c.keep || c.target === PLAYER_TARGET ? '' : '・区域を出るまで'}`;
+    case 'camera': return `${c.board ? `盤面${boardGlyph(c.board)}を映す` : '操作キャラクターへ戻す'}（${c.ease === 'instant' ? '瞬間的に' : `${EASE_LABEL[c.ease]}に ${ms(c.time, c.wait)}`}）`;
+    case 'screen': return `${c.dark ? '暗くする' : '明るくする'}（${ms(c.time, c.wait)}）`;
     case 'wait': return `${c.ms}ms`;
     case 'flag': return `「${d.flags.find((f) => f.id === c.flag)?.name ?? (c.flag || '？')}」を ${c.on ? 'ON' : 'OFF'}`;
     case 'if': return c.conds.length ? c.conds.map((x) => condSummary(x, d)).join(' かつ ') : '（条件なし）';
@@ -216,6 +233,7 @@ interface Row { kind: 'cmd' | 'end' | 'label'; list: Command[]; index: number; d
 const PALETTE: { title: string; types: CommandType[] }[] = [
   { title: 'テキスト', types: ['text', 'textClose'] },
   { title: '立ち絵', types: ['show', 'change', 'hide', 'fx'] },
+  { title: 'フィールド', types: ['walk', 'face', 'camera', 'screen'] },
   { title: 'オブジェクト', types: ['place', 'move', 'remove'] },
   { title: '進行', types: ['wait', 'flag', 'if'] },
   { title: '拠点', types: ['shop', 'attach', 'look'] },
@@ -503,10 +521,51 @@ export class EventEditor {
     return cv;
   }
 
-  private objectOptions(current: string): Opt[] {
+  private objectOptions(current: string, player = false): Opt[] {
     const opts: Opt[] = this.area.objects.map((o) => [o.id, objectName(o)]);
-    if (!this.area.objects.some((o) => o.id === current)) opts.unshift([current, current ? `（この区域に無い：${current}）` : '（オブジェクトを選ぶ）']);
+    if (player) opts.unshift([PLAYER_TARGET, '操作キャラクター']);
+    if (!(player && current === PLAYER_TARGET) && !this.area.objects.some((o) => o.id === current)) opts.unshift([current, current ? `（この区域に無い：${current}）` : '（対象を選ぶ）']);
     return opts;
+  }
+
+  /** 「歩かせる」の歩の一覧と、歩を足すボタン（steps をその場で書き換え、re を呼ぶ） */
+  private walkSteps(steps: WalkStep[], player: boolean, re: () => void): Kid[] {
+    const num = (value: number, min: number, max: number, set: (v: number) => void) => numInput(value, (v) => { set(v); re(); }, min, max);
+    const dirSel = (st: { dx: number; dy: number }) => select(DIRS8.map(([dx, dy]): Opt => [`${dx},${dy}`, DIR_GLYPH[`${dx},${dy}`]]), `${st.dx},${st.dy}`, (v) => {
+      const [dx, dy] = v.split(',').map(Number);
+      st.dx = dx; st.dy = dy; re();
+    });
+    const leaveAt = steps.findIndex((x) => x.type === 'leave');
+    const add = (st: WalkStep) => {
+      // 歩き去るは最後に置く（その後には足せない）
+      const at = leaveAt >= 0 ? leaveAt : steps.length;
+      const last = steps[at - 1];
+      if (st.type === 'move' && last?.type === 'move' && last.dx === st.dx && last.dy === st.dy && last.n < 99) last.n++;
+      else steps.splice(at, 0, st);
+      re();
+    };
+    const lastMove = [...steps].reverse().find((x) => x.type === 'move') as { dx: number; dy: number } | undefined;
+    const pad = el('div', { class: 'route-pad' }, ...[[-1, -1], [0, -1], [1, -1], [-1, 0], null, [1, 0], [-1, 1], [0, 1], [1, 1]].map((d) => d
+      ? button(DIR_GLYPH[`${d[0]},${d[1]}`], () => add({ type: 'move', dx: d[0], dy: d[1], n: 1 }), 'route-dir')
+      : button('待つ', () => add({ type: 'wait', ms: 500 }), 'route-wait')));
+    return [
+      el('div', { class: 'ed-label', text: '歩（上から順に）' }),
+      steps.length ? el('ol', { class: 'route-steps' }, ...steps.map((st, i) => el('li', {},
+        st.type === 'move' ? el('span', { class: 'route-step' }, `${DIR_GLYPH[`${st.dx},${st.dy}`]} へ`, num(st.n, 1, 99, (v) => { st.n = v; }), 'マス')
+          : st.type === 'wait' ? el('span', { class: 'route-step' }, '待つ', num(st.ms, 0, 600000, (v) => { st.ms = v; }), 'ms')
+            : st.type === 'face' ? el('span', { class: 'route-step' }, select([['left', '左を向く'], ['right', '右を向く']], st.facing, (v) => { st.facing = v === 'left' ? 'left' : 'right'; re(); }))
+              : el('span', { class: 'route-step' }, dirSel(st), 'へ歩き去る'),
+        el('span', { class: 'route-step-buttons' },
+          button('↑', () => { [steps[i - 1], steps[i]] = [steps[i], steps[i - 1]]; re(); }, 'small', i === 0 || st.type === 'leave'),
+          button('↓', () => { [steps[i + 1], steps[i]] = [steps[i], steps[i + 1]]; re(); }, 'small', i >= steps.length - 1 || steps[i + 1]?.type === 'leave'),
+          button('×', () => { steps.splice(i, 1); re(); }, 'small'))))) : el('div', { class: 'ed-note', text: 'まだ歩がありません。下のボタンで足してください。' }),
+      el('div', { class: 'route-add' }, pad, el('div', { class: 'route-add-side' },
+        button('左を向く', () => add({ type: 'face', facing: 'left' }), 'small'),
+        button('右を向く', () => add({ type: 'face', facing: 'right' }), 'small'),
+        player ? null : button('歩き去る', () => { if (leaveAt < 0) { steps.push({ type: 'leave', dx: lastMove?.dx ?? 1, dy: lastMove?.dy ?? 0 }); re(); } }, 'small', leaveAt >= 0),
+        el('p', { class: 'hint', text: '矢印で1マス動く歩を足します（同じ向きが続くとマスの数が増えます）。' }))),
+      player && leaveAt >= 0 ? el('div', { class: 'ev-warn', text: '操作キャラクターは歩き去れません（この歩は飛ばします）。' }) : null,
+    ];
   }
 
   private commandForm(c: Command, at: Place, upd: () => void, re: () => void): Kid[] {
@@ -623,7 +682,7 @@ export class EventEditor {
           keepSel(() => c.keep, (v) => { c.keep = v; }),
           note(c.type === 'place'
             ? '「最初は置かない」オブジェクトを出すとき、また取り除いたオブジェクトを戻すときに使います。同じ区域のオブジェクトだけを選べます。'
-            : '同じ区域の盤面の中で動かせます。動く途中の見た目は、選んだ動き方でまっすぐ動きます。'),
+            : '同じ区域の盤面の中で動かせます。動く途中の見た目は、選んだ動き方でまっすぐ滑ります（歩かせるときは「歩かせる」を使ってください）。'),
         ];
       }
       case 'remove':
@@ -632,6 +691,47 @@ export class EventEditor {
           timeField('消える時間（ミリ秒。0 で瞬間的に）', () => c.time, (v) => { c.time = v; }),
           waitCheck(() => c.wait, (v) => { c.wait = v; }),
           keepSel(() => c.keep, (v) => { c.keep = v; }),
+        ];
+      case 'walk': {
+        const player = c.target === PLAYER_TARGET;
+        const known = WALK_SPEEDS.some(([v]) => v === c.speed);
+        return [
+          field('歩かせるもの', select(this.objectOptions(c.target, true), c.target, (v) => { c.target = v; re(); })),
+          field('速さ（1マス動くのにかかる時間）', el('div', { class: 'ed-row' },
+            select([...WALK_SPEEDS.map(([v, l]): Opt => [String(v), `${l}（${v}ms）`]), ...(known ? [] : [['', `その他（${c.speed}ms）`] as Opt])], known ? String(c.speed) : '', (v) => { if (v) { c.speed = +v; re(); } }),
+            numInput(c.speed, (v) => { c.speed = v; re(); }, 50, 10000), 'ms')),
+          ...this.walkSteps(c.steps, player, re),
+          waitCheck(() => c.wait, (v) => { c.wait = v; }),
+          player ? null : keepSel(() => c.keep, (v) => { c.keep = v; }),
+          note('操作キャラクターと同じように、1マスずつ跳ねて進みます。左右へ動くと、その向きを向きます。ぶつかるオブジェクトや操作キャラクターは通り抜け、盤面の無い所へ出る移動は飛ばします。操作キャラクターが出入口を踏んでも、区域は移りません。'
+            + '「歩き去る」は、その向きへカメラに映る範囲の外まで歩き、そこで取り除かれます（最後にだけ置けます。オブジェクトだけ）。'
+            + '「待たない」にすると、歩いている間に次の処理へ進みます（複数を一緒に歩かせるとき）。イベントの終わりには、歩いているものが止まるのを待ちます。'),
+        ];
+      }
+      case 'face': {
+        const player = c.target === PLAYER_TARGET;
+        return [
+          field('向きを変えるもの', select(this.objectOptions(c.target, true), c.target, (v) => { c.target = v; re(); })),
+          field('向き', select((Object.keys(FACE_LABEL) as FaceTo[]).map((k): Opt => [k, FACE_LABEL[k]]), c.facing, (v) => { c.facing = v as FaceTo; upd(); })),
+          waitCheck(() => c.wait, (v) => { c.wait = v; }),
+          player ? null : keepSel(() => c.keep, (v) => { c.keep = v; }),
+          note('操作キャラクターと同じように、くるっと回って向きが変わります（画像のオブジェクトと操作キャラクター）。'),
+        ];
+      }
+      case 'camera':
+        return [
+          field('映すもの', select([['', '操作キャラクター（追うように戻す）'], ...(c.board && !boardOptions(this.area).some((o) => o[0] === c.board) ? [[c.board, `（無い盤面：${c.board}）`] as Opt] : []), ...boardOptions(this.area)], c.board, (v) => { c.board = v; re(); })),
+          field('動き方', select((Object.keys(EASE_LABEL) as MoveEase[]).map((k): Opt => [k, EASE_LABEL[k]]), c.ease, (v) => { c.ease = v as MoveEase; re(); })),
+          c.ease === 'instant' ? null : timeField('動く時間（ミリ秒）', () => c.time, (v) => { c.time = v; }),
+          waitCheck(() => c.wait, (v) => { c.wait = v; }),
+          note('盤面を選ぶと、操作キャラクターがどこにいても、その盤面を映したままにします（操作キャラクターが別の盤面へ歩いても追いません）。イベントが終わると、自動で操作キャラクターへ戻ります。操作キャラクターがいる区域の盤面を選んでください。'),
+        ];
+      case 'screen':
+        return [
+          field('どうする', select([['dark', '暗くする'], ['light', '明るくする']], c.dark ? 'dark' : 'light', (v) => { c.dark = v === 'dark'; upd(); })),
+          timeField('かかる時間（ミリ秒。0 で瞬間的に）', () => c.time, (v) => { c.time = v; }),
+          waitCheck(() => c.wait, (v) => { c.wait = v; }),
+          note('フィールド（盤面・オブジェクト・操作キャラクター）を暗くします。立ち絵とテキストボックスは暗い上に出ます。区域に入ったときに起きるイベントの最初に「0ミリ秒で暗くする」を置くと、暗い状態から始められます。暗いままイベントが終わると、自動で明るくなります。'),
         ];
       case 'wait':
         return [field('待つ時間（ミリ秒）', numInput(c.ms, (v) => { c.ms = v; upd(); }, 0, 600000, 100))];
@@ -675,7 +775,7 @@ export function renameRefs(d: StoryData, kind: 'object' | 'flag' | 'character' |
     for (const e of o.events ?? []) {
       fixConds(e.conds);
       for (const c of walkCommands(e.commands)) {
-        if (kind === 'object' && (c.type === 'place' || c.type === 'move' || c.type === 'remove') && c.target === from) c.target = to;
+        if (kind === 'object' && (c.type === 'place' || c.type === 'move' || c.type === 'remove' || c.type === 'walk' || c.type === 'face') && c.target === from) c.target = to;
         if (kind === 'flag' && c.type === 'flag' && c.flag === from) c.flag = to;
         if (kind === 'flag' && c.type === 'if') fixConds(c.conds);
         if (kind === 'character' && (c.type === 'show' || c.type === 'change' || c.type === 'hide') && c.character === from) c.character = to;

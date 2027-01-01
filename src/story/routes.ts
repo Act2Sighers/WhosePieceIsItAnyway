@@ -29,6 +29,16 @@ export interface RouteProgress {
 }
 
 export const DEFAULT_SPEED = 400;
+
+/** 操作キャラクターが1マス進む動きの時間（秒） */
+export const STEP_HOP = 0.15;
+/**
+ * 1マス speed ミリ秒で歩くときの、跳ねて進む動きの時間（秒）。
+ * 操作キャラクターと同じく、跳ねて隣のマスへ進み、残りの時間は立ち止まる（遅いほど少しゆったり跳ねる）
+ */
+export function walkHop(speed: number): number {
+  return Math.min(speed / 1000, Math.max(STEP_HOP, (speed / 1000) * 0.45));
+}
 export const SPEED_PRESETS: [number, string][] = [[800, 'ゆっくり'], [400, 'ふつう'], [250, '速い'], [150, 'とても速い']];
 
 export const DIR_GLYPH: Record<string, string> = {
@@ -93,8 +103,10 @@ export interface RouteHooks {
   rt: StoryRuntime;
   area(): FieldArea;
   player(): FieldState;
-  /** 動き始めた（描画に動く様子を付ける） */
-  moved(o: StoryObject, from: { board: string; x: number; y: number }, ms: number): void;
+  /** 動き始めた（描画に動く様子を付ける。hop 秒で跳ねて進む） */
+  moved(o: StoryObject, from: { board: string; x: number; y: number }, hop: number): void;
+  /** イベントが歩かせている途中（その間は移動ルートを進めない） */
+  busy(o: StoryObject): boolean;
 }
 
 /** 今いる区域のオブジェクトの移動ルートを進める */
@@ -125,7 +137,7 @@ export class RouteRunner {
     for (const o of area.objects) {
       if (!o.route) continue;
       const rt = this.h.rt;
-      if (!rt.present(o)) continue;
+      if (!rt.present(o) || this.h.busy(o)) continue;
       const t = this.next.get(o.id);
       if (t !== undefined && now < t) continue;
       this.advance(o, o.route, area, now);
@@ -173,7 +185,7 @@ export class RouteRunner {
       if (s.dx !== 0) patch.facing = s.dx < 0 ? 'left' : 'right';
       rt.setObject(o.id, patch, true);
       pr.moved++;
-      this.h.moved(o, p, r.speed);
+      this.h.moved(o, p, walkHop(r.speed));
       this.next.set(o.id, now + r.speed / 1000);
       return;
     }

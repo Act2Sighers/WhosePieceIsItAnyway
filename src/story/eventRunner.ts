@@ -1,8 +1,9 @@
 // イベントの実行：処理を順に進め、テキストボックス・立ち絵・黒帯の状態（EventStage）を動かす。
 // 描画は src/ui/eventView.ts。時刻は秒（performance.now() / 1000）。
-import type { StoryObject } from './data';
-import type { Character, Command, MoveEase, StoryEvent } from './eventTypes';
-import type { FieldArea, World } from './field';
+import type { Facing, StoryObject } from './data';
+import { PLAYER_TARGET, type Character, type Command, type MoveEase, type StoryEvent, type WalkStep } from './eventTypes';
+import { FIELD_N, type FieldArea, type FieldState, type World, type WorldPos } from './field';
+import { walkHop } from './routes';
 import type { StoryRuntime } from './runtime';
 import { parseText, type TextLayout, type TextToken } from './text';
 
@@ -34,6 +35,12 @@ export const SWAP_T = 0.15;
 const FLIP_T = 0.28;
 /** イベントの終わりに立ち絵が消える時間 */
 const END_FADE_T = 0.25;
+/** 暗いままイベントが終わったときに、明るくなる時間 */
+const END_LIGHT_T = 0.5;
+/** イベントが終わって、カメラが操作キャラクターへ戻る時間（ミリ秒） */
+const END_CAMERA_MS = 400;
+/** 「歩き去る」で歩く最大のマス数 */
+const LEAVE_MAX = 60;
 
 /** 立ち絵1枚の状態 */
 export interface Portrait {
@@ -73,6 +80,8 @@ export class EventStage {
   portraits = new Map<string, Portrait>();
   bounce = true;
   dim = true;
+  /** 画面（フィールド）の暗さ（0 明るい〜1 真っ暗）。立ち絵とテキストボックスはこの上に出る */
+  dark = still(0);
   private orderSeq = 0;
   nextOrder(): number { return ++this.orderSeq; }
 
@@ -87,7 +96,9 @@ export class EventStage {
 export type ObjectFx =
   | { type: 'appear'; dur: number }
   | { type: 'vanish'; dur: number }
-  | { type: 'move'; from: { board: string; x: number; y: number }; dur: number; ease: MoveEase; walk?: boolean };
+  | { type: 'move'; from: { board: string; x: number; y: number }; dur: number; ease: MoveEase; walk?: boolean }
+  /** 歩き去る：from（区域の全体の座標）から (dx, dy) へ n マス、1マス step 秒ずつ、跳ねる動きは hop 秒（dur は全体の時間） */
+  | { type: 'leave'; from: WorldPos; dx: number; dy: number; n: number; step: number; hop: number; dur: number };
 
 export interface RunnerHooks {
   world: World;
@@ -102,6 +113,30 @@ export interface RunnerHooks {
   openAttach(done: () => void): void;
   /** 操作キャラクターの見た目を選ぶ画面を開く（閉じたら done を呼ぶ） */
   openLook(done: () => void): void;
+  /** 操作キャラクターの今の位置 */
+  player(): FieldState;
+  /** 操作キャラクターを隣のマスへ歩かせる（hop 秒で跳ねて進む。出入口は働かない） */
+  playerStep(to: { board: string; x: number; y: number }, facing: Facing, hop: number): void;
+  /** 操作キャラクターの向きを変える（くるっと回る） */
+  playerFace(facing: Facing): void;
+  /** カメラを盤面へ動かす（null なら操作キャラクターへ戻す） */
+  camera(board: string | null, ms: number, ease: MoveEase): void;
+}
+
+/** 進んでいる「歩かせる」 */
+interface Walk {
+  target: string;
+  steps: WalkStep[];
+  speed: number;
+  keep: boolean;
+  /** 次に行う歩の番号・今の「動く」歩でもう動いたマスの数 */
+  i: number;
+  moved: number;
+  /** 次の歩を行える時刻 */
+  next: number;
+  /** 歩き去っている途中（next になったら取り除く） */
+  leaving: boolean;
+  done: boolean;
 }
 
 type Wait = { until: number } | { text: true } | { closed: () => boolean };
@@ -115,6 +150,9 @@ export class EventRunner {
   private current: StoryEvent | null = null;
   private readonly chars: Map<string, Character>;
   private now = 0;
+  private walks: Walk[] = [];
+  /** イベントがカメラを動かしている盤面（null なら操作キャラクターを追う） */
+  private camBoard: string | null = null;
 
   constructor(private readonly h: RunnerHooks) {
     this.chars = new Map(h.world.data.characters.map((c) => [c.id, c]));
@@ -124,6 +162,8 @@ export class EventRunner {
   get busy(): boolean { return !!this.gen || this.queue.length > 0; }
   /** 実行中のイベント */
   get running(): StoryEvent | null { return this.current; }
+  /** そのオブジェクトを「歩かせる」で歩かせている途中か */
+  isWalking(id: string): boolean { return this.walks.some((w) => !w.done && w.target === id); }
   isQueued(ev: StoryEvent): boolean { return this.current === ev || this.queue.some((q) => q.ev === ev); }
 
   enqueue(ev: StoryEvent, obj: StoryObject) {
@@ -143,6 +183,8 @@ export class EventRunner {
   update(now: number): boolean {
     this.now = now;
     let finished = false;
+    for (const w of this.walks) this.stepWalk(w, now);
+    this.walks = this.walks.filter((w) => !w.done);
     for (let guard = 0; guard < 1000; guard++) {
       if (!this.gen) {
         const next = this.queue.shift();
@@ -183,7 +225,7 @@ export class EventRunner {
     this.advance = false;
     this.waiting = null;
     if (ev.once || ev.trigger.type === 'visit' || ev.trigger.type === 'auto' || (ev.trigger.type === 'enter' && !ev.trigger.repeat)) this.h.rt.done.add(ev.id);
-    this.gen = this.runList(ev.commands);
+    this.gen = this.runEvent(ev.commands);
   }
 
   private end(now: number) {
@@ -199,7 +241,104 @@ export class EventRunner {
       p.alpha = retarget(p.alpha, 0, now, END_FADE_T, 'linear');
       p.removeAt = now + END_FADE_T;
     }
-    if (!this.queue.length) s.bars = retarget(s.bars, 0, now, BARS_T, 'linear');
+    if (!this.queue.length) {
+      s.bars = retarget(s.bars, 0, now, BARS_T, 'linear');
+      // 暗いまま・カメラを動かしたまま終わったら、元に戻す（続けて起きるイベントがあればそのまま）
+      if (s.dark.to > 0) s.dark = retarget(s.dark, 0, now, END_LIGHT_T, 'linear');
+      if (this.camBoard !== null) {
+        this.camBoard = null;
+        this.h.camera(null, END_CAMERA_MS, 'smooth');
+      }
+    }
+  }
+
+  /** イベントの処理を順に行い、最後に歩いているものが止まるのを待つ */
+  private *runEvent(list: Command[]): Generator<Wait, void, void> {
+    yield* this.runList(list);
+    if (this.walks.some((w) => !w.done)) yield { closed: () => this.walks.every((w) => w.done) };
+  }
+
+  /** 「歩かせる」「向きを変える」の対象（操作キャラクターなら 'player'。オブジェクトが無ければ null） */
+  private targetOf(id: string): 'player' | { obj: StoryObject; area: FieldArea } | null {
+    if (id === PLAYER_TARGET) return 'player';
+    return this.h.world.object(id);
+  }
+
+  /** 歩かせるものの今の向き */
+  private facingOf(t: 'player' | { obj: StoryObject }): Facing {
+    return t === 'player' ? this.h.player().facing : this.h.rt.facing(t.obj);
+  }
+
+  /** 「歩き去る」で、カメラに映る範囲の外へ出るまでのマス数（もう外にいれば 0） */
+  private leaveCells(from: WorldPos, dx: number, dy: number): number {
+    const area = this.h.area();
+    const bp = area.boardPos(this.camBoard ?? this.h.player().board);
+    if (!bp) return 0;
+    const x0 = bp[0] * FIELD_N, y0 = bp[1] * FIELD_N, x1 = x0 + FIELD_N - 1, y1 = y0 + FIELD_N - 1;
+    // 動かない向きの座標が映る範囲の外なら、もう見えていない
+    if ((dx === 0 && (from.wx < x0 || from.wx > x1)) || (dy === 0 && (from.wy < y0 || from.wy > y1))) return 0;
+    const ex = dx > 0 ? x1 + 1 - from.wx : dx < 0 ? from.wx - (x0 - 1) : Infinity;
+    const ey = dy > 0 ? y1 + 1 - from.wy : dy < 0 ? from.wy - (y0 - 1) : Infinity;
+    return Math.max(0, Math.min(LEAVE_MAX, ex, ey));
+  }
+
+  /** 歩かせるものを、時刻 now までの分だけ進める。instant なら時間を考えず最後まで */
+  private stepWalk(w: Walk, now: number, instant = false) {
+    if (w.done) return;
+    const t = this.targetOf(w.target);
+    if (!t) { w.done = true; return; }
+    const rt = this.h.rt;
+    for (let guard = 0; guard < 10000; guard++) {
+      if (!instant && now < w.next) return;
+      if (w.leaving) {
+        w.leaving = false;
+        if (t !== 'player') rt.setObject(t.obj.id, { gone: true }, w.keep);
+      }
+      if (w.i >= w.steps.length) { w.done = true; return; }
+      const s = w.steps[w.i];
+      if (s.type === 'face') {
+        if (t === 'player') this.h.playerFace(s.facing);
+        else rt.setObject(t.obj.id, { facing: s.facing }, w.keep);
+        w.i++;
+        continue;
+      }
+      if (s.type === 'wait') {
+        w.i++;
+        w.next += s.ms / 1000;
+        continue;
+      }
+      // 動く・歩き去る：今の位置
+      const area = t === 'player' ? this.h.area() : t.area;
+      const p = t === 'player' ? this.h.player() : rt.pos(t.obj);
+      const from = area.toWorld(p.board, p.x, p.y);
+      if (!from) { w.done = true; return; }
+      const facing: Facing = s.dx < 0 ? 'left' : s.dx > 0 ? 'right' : this.facingOf(t);
+      const hop = walkHop(w.speed);
+      if (s.type === 'leave') {
+        w.i = w.steps.length;
+        if (t === 'player') continue;
+        const here = area.id === this.h.area().id && rt.present(t.obj);
+        const n = here && !instant ? this.leaveCells(from, s.dx, s.dy) : 0;
+        if (s.dx !== 0) rt.setObject(t.obj.id, { facing }, w.keep);
+        if (n > 0) this.h.objectFx(t.obj.id, { type: 'leave', from, dx: s.dx, dy: s.dy, n, step: w.speed / 1000, hop, dur: (n * w.speed) / 1000 });
+        w.leaving = true;
+        w.next += (n * w.speed) / 1000;
+        continue;
+      }
+      if (w.moved >= s.n) { w.i++; w.moved = 0; continue; }
+      w.moved++;
+      const l = area.locate({ wx: from.wx + s.dx, wy: from.wy + s.dy });
+      // 盤面の無い所へは動けない：その1マスは飛ばす
+      if (!l) continue;
+      const to = { board: l.board, x: l.x, y: l.y };
+      if (t === 'player') this.h.playerStep(to, facing, instant ? 0 : hop);
+      else {
+        const shown = area.id === this.h.area().id && rt.present(t.obj);
+        rt.setObject(t.obj.id, { ...to, facing }, w.keep);
+        if (shown && !instant) this.h.objectFx(t.obj.id, { type: 'move', from: p, dur: hop, ease: 'linear', walk: true });
+      }
+      w.next += w.speed / 1000;
+    }
   }
 
   private *runList(list: Command[]): Generator<Wait, void, void> {
@@ -306,6 +445,47 @@ export class EventRunner {
           rt.setObject(obj.id, { gone: true }, c.keep);
         }
         if (c.wait && here && dur > 0) yield { until: t + dur };
+        return;
+      }
+      case 'walk': {
+        const t = this.targetOf(c.target);
+        if (!t || !c.steps.length) return;
+        // 同じものが歩いている途中なら、それは止める
+        for (const w of this.walks) if (w.target === c.target) w.done = true;
+        this.walks = this.walks.filter((w) => !w.done);
+        const w: Walk = { target: c.target, steps: c.steps, speed: c.speed, keep: c.keep, i: 0, moved: 0, next: now(), leaving: false, done: false };
+        // 別の区域のオブジェクトは、見えないので一度に最後まで動かす
+        const instant = t !== 'player' && t.area.id !== this.h.area().id;
+        this.stepWalk(w, now(), instant);
+        if (w.done) return;
+        this.walks.push(w);
+        if (c.wait) yield { closed: () => w.done };
+        return;
+      }
+      case 'face': {
+        const t = this.targetOf(c.target);
+        if (!t) return;
+        const cur = this.facingOf(t);
+        const to: Facing = c.facing === 'toggle' ? (cur === 'left' ? 'right' : 'left') : c.facing;
+        if (to === cur) return;
+        if (t === 'player') this.h.playerFace(to);
+        else rt.setObject(t.obj.id, { facing: to }, c.keep);
+        if (c.wait && (t === 'player' || (t.area.id === this.h.area().id && rt.present(t.obj)))) yield { until: now() + FLIP_T };
+        return;
+      }
+      case 'camera': {
+        const board = c.board || null;
+        if (board !== null && !this.h.area().hasBoard(board)) return;
+        const dur = c.ease === 'instant' ? 0 : c.time;
+        this.camBoard = board;
+        this.h.camera(board, dur, c.ease);
+        if (c.wait && dur > 0) yield { until: now() + dur / 1000 };
+        return;
+      }
+      case 'screen': {
+        const t = now(), dur = c.time / 1000;
+        s.dark = retarget(s.dark, c.dark ? 1 : 0, t, dur, 'linear');
+        if (c.wait && dur > 0) yield { until: t + dur };
         return;
       }
       case 'wait':

@@ -1,5 +1,5 @@
 // イベント中の画面：黒帯・立ち絵・テキストボックス（発言者名の札）を、フィールドの上に重ねて描く。
-// 重なり順：盤面・オブジェクト → 黒帯 → 立ち絵 → テキストボックス。
+// 重なり順：盤面・オブジェクト → 暗転 → 黒帯 → 立ち絵 → テキストボックス。
 import { BOUNCE_T, SWAP_T, tweenValue, type EventStage, type Portrait } from '../story/eventRunner';
 import { DEFAULT_FONT, fontFamily, layoutText, type TextLayout, type TextToken } from '../story/text';
 import { BOARD_PX, CANVAS_PX, CELL, PAD } from './draw';
@@ -97,6 +97,14 @@ function drawPortrait(ctx: CanvasRenderingContext2D, p: Portrait, now: number) {
 }
 
 export function drawEventLayer(ctx: CanvasRenderingContext2D, s: EventStage, now: number) {
+  // 暗転（フィールドだけを暗くする。立ち絵とテキストボックスはこの上に出る）
+  const dark = tweenValue(s.dark, now);
+  if (dark > 0.001) {
+    ctx.save();
+    ctx.fillStyle = `rgba(0,0,0,${Math.min(1, dark)})`;
+    ctx.fillRect(0, 0, CANVAS_PX, CANVAS_PX);
+    ctx.restore();
+  }
   // 黒帯（盤面の表示の上端と下端）
   const b = tweenValue(s.bars, now);
   if (b > 0.001) {
@@ -157,8 +165,8 @@ function drawTextBox(ctx: CanvasRenderingContext2D, s: EventStage, now: number) 
       ctx.globalAlpha = st.alpha ? 0.5 : 1;
       let dx = 0, dy = 0;
       if (st.shake) {
-        dx = Math.sin(now * 23 + g.i * 1.7) * g.px * 0.05;
-        dy = Math.cos(now * 19 + g.i * 2.3) * g.px * 0.06;
+        dx = Math.sin(now * 11.5 + g.i * 1.7) * g.px * 0.025;
+        dy = Math.cos(now * 9.5 + g.i * 2.3) * g.px * 0.03;
       }
       ctx.fillText(g.ch, ox + g.x + dx, oy + g.y + dy);
     }

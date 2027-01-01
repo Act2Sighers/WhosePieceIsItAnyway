@@ -1,11 +1,14 @@
 // ストーリーモードのフィールドの描画（盤面・障害物・操作キャラクター・盤面の切り替わりの演出）。
+import type { Facing } from '../story/data';
 import { easeBy, type ObjectFx } from '../story/eventRunner';
+import type { MoveEase } from '../story/eventTypes';
 import { FIELD_N, type FieldArea, type FieldState, type MoveResult, type World, type WorldPos } from '../story/field';
 import type { ObjectView } from '../story/runtime';
 import { drawBoardBase, drawBoardLines } from './boardStyle';
 import { CANVAS_PX, CELL, PAD, BOARD_PX, TEAM_COLOR, drawCharacter } from './draw';
 import { drawObject, drawShadow, roundRect } from './fieldArt';
 import { uniqueSprite } from './sprites';
+import { STEP_HOP } from '../story/routes';
 
 /** 操作キャラクターの既定の見た目（イベントの処理「操作キャラクターの見た目を変える」で変えられる） */
 export const PLAYER_LOOK = 'shogi_Hohei-Chan_Longing(Agile)';
@@ -17,7 +20,7 @@ const GAP = PAD * 2;
 /** 盤面1枚ぶんの送り幅 */
 const STRIDE = BOARD_PX + GAP;
 /** 1マス進む動きの時間 */
-const MOVE_T = 0.15;
+const MOVE_T = STEP_HOP;
 /** 盤面が切り替わるときに画面が隣へ流れる時間 */
 const PAN_T = 0.38;
 /** 左右の向きが変わるときに、くるっと回る時間 */
@@ -30,18 +33,23 @@ const BANNER_T = 1.4;
 const FX_T = 0.6;
 /** 別の区域へ移ったときに、暗転から明けるまでの時間 */
 const FADE_T = 0.45;
+/** 1マス進むときに跳ねる高さ（マスの大きさに対する割合） */
+const HOP_H = 0.08;
 
 const easeOut = (t: number) => 1 - (1 - t) ** 3;
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 const clamp01 = (t: number) => Math.max(0, Math.min(1, t));
 
 
-interface Tween { from: number; to: number; start: number; dur: number }
+interface Tween { from: number; to: number; start: number; dur: number; ease?: MoveEase }
 const tween = (v: number, now: number): Tween => ({ from: v, to: v, start: now, dur: 0 });
+/** ease はその値の既定の動き方（Tween に動き方があればそちら） */
 function valueOf(t: Tween, now: number, ease: (t: number) => number): number {
   if (t.dur <= 0) return t.to;
-  return t.from + (t.to - t.from) * ease(clamp01((now - t.start) / t.dur));
+  const k = clamp01((now - t.start) / t.dur);
+  return t.from + (t.to - t.from) * (t.ease ? easeBy(t.ease, k) : ease(k));
 }
+const angleOf = (f: Facing | undefined) => (f === 'left' ? Math.PI : 0);
 
 export class FieldView {
   /** 操作キャラクターの見た目（unique 画像の名前） */
@@ -55,7 +63,16 @@ export class FieldView {
   private angleTarget = 0;
   private bump: { dx: number; dy: number; start: number } | null = null;
   private banner: { text: string; start: number } | null = null;
+  /** 盤面の名前を大きく出したい（イベントの間は、終わるまで待ってから出す） */
+  private bannerWanted = false;
+  /** イベントの間（盤面の名前を大きく出さない） */
+  quiet = false;
+  /** イベントがカメラを合わせている盤面（null なら操作キャラクターを追う） */
+  private camBoard: string | null = null;
   private moveStart = -1;
+  private moveDur = MOVE_T;
+  /** オブジェクトの向きの角度（id → 今の角度。0 = 右向き、π = 左向き） */
+  private objAngle = new Map<string, number>();
   private lastNow = 0;
   private fadeStart = -1;
   /** オブジェクトの見た目の動き（id → 動き・始まった時刻） */
@@ -78,13 +95,61 @@ export class FieldView {
     this.py = tween(y, now);
     this.camX = tween(cx, now);
     this.camY = tween(cy, now);
-    this.angle = this.angleTarget = state.facing === 'left' ? Math.PI : 0;
+    this.angle = this.angleTarget = angleOf(state.facing);
     this.bump = null;
-    this.banner = { text: this.world.placeLabel(state.area, state.board), start: now };
+    this.banner = null;
+    this.bannerWanted = true;
+    this.camBoard = null;
     this.lastNow = now;
     this.moveStart = -1;
     this.objFx.clear();
     this.lastPresent.clear();
+    this.objAngle.clear();
+  }
+
+  /** カメラを盤面へ動かす（null なら操作キャラクターの盤面へ戻して、また追うようにする） */
+  setCamera(board: string | null, state: FieldState, ms: number, ease: MoveEase, now: number) {
+    const w = board === null ? this.map.toWorld(state.board, state.x, state.y) : this.map.toWorld(board, 0, 0);
+    if (!w) return;
+    this.camBoard = board;
+    const [cx, cy] = this.boardOrigin(w);
+    const dur = ease === 'instant' ? 0 : ms / 1000;
+    this.camX = { from: valueOf(this.camX, now, easeInOut), to: cx, start: now, dur, ease };
+    this.camY = { from: valueOf(this.camY, now, easeInOut), to: cy, start: now, dur, ease };
+  }
+
+  /** 操作キャラクターの向きを変える（くるっと回る） */
+  face(facing: Facing) {
+    this.angleTarget = angleOf(facing);
+  }
+
+  /** イベントが操作キャラクターを隣のマスへ歩かせた（hop 秒で跳ねて進む） */
+  walk(state: FieldState, changedBoard: boolean, hop: number, now: number) {
+    this.angleTarget = angleOf(state.facing);
+    const to = this.map.toWorld(state.board, state.x, state.y);
+    if (!to) return;
+    this.glide(to, hop, now);
+    if (changedBoard) this.follow(to, state, now);
+  }
+
+  /** 操作キャラクターの描く位置を、to へ dur 秒で動かす */
+  private glide(to: WorldPos, dur: number, now: number) {
+    const [fx, fy] = [valueOf(this.px, now, easeOut), valueOf(this.py, now, easeOut)];
+    const [tx, ty] = this.worldPx(to);
+    this.px = { from: fx, to: tx, start: now, dur };
+    this.py = { from: fy, to: ty, start: now, dur };
+    this.moveStart = dur > 0 ? now : -1;
+    this.moveDur = dur;
+    this.bump = null;
+  }
+
+  /** 操作キャラクターが別の盤面へ移った：カメラが追っていれば流し、盤面の名前を出す */
+  private follow(to: WorldPos, _state: FieldState, now: number) {
+    this.bannerWanted = true;
+    if (this.camBoard !== null) return;
+    const [cx, cy] = this.boardOrigin(to);
+    this.camX = { from: valueOf(this.camX, now, easeInOut), to: cx, start: now, dur: PAN_T };
+    this.camY = { from: valueOf(this.camY, now, easeInOut), to: cy, start: now, dur: PAN_T };
   }
 
   /** イベントがオブジェクトを置いた・動かした・取り除いた */
@@ -107,18 +172,8 @@ export class FieldView {
       this.fadeStart = now;
       return;
     }
-    const [fx, fy] = [valueOf(this.px, now, easeOut), valueOf(this.py, now, easeOut)];
-    const [tx, ty] = this.worldPx(r.to);
-    this.px = { from: fx, to: tx, start: now, dur: MOVE_T };
-    this.py = { from: fy, to: ty, start: now, dur: MOVE_T };
-    this.moveStart = now;
-    this.bump = null;
-    if (r.changedBoard) {
-      const [cx, cy] = this.boardOrigin(r.to);
-      this.camX = { from: valueOf(this.camX, now, easeInOut), to: cx, start: now, dur: PAN_T };
-      this.camY = { from: valueOf(this.camY, now, easeInOut), to: cy, start: now, dur: PAN_T };
-      this.banner = { text: this.world.placeLabel(state.area, state.board), start: now };
-    }
+    this.glide(r.to, MOVE_T, now);
+    if (r.changedBoard) this.follow(r.to, state, now);
   }
 
   /** 全体の位置 → 描画用の座標（盤面の間の隙間を含めた座標。マスの中心） */
@@ -185,35 +240,55 @@ export class FieldView {
       const p = view.pos(o);
       let at = cellPx(p);
       if (!at) continue;
+      let lift = 0;
       if (active?.type === 'move') {
         const from = cellPx(active.from);
         if (from) {
-          const k = easeBy(active.ease, t);
+          // 歩いている途中は、操作キャラクターと同じように跳ねて進む
+          const k = active.walk ? easeOut(t) : easeBy(active.ease, t);
           at = [from[0] + (at[0] - from[0]) * k, from[1] + (at[1] - from[1]) * k];
         }
+        if (active.walk) lift = Math.sin(Math.PI * t) * CELL * HOP_H;
+      } else if (active?.type === 'leave') {
+        // 歩き去る途中：1マスずつ跳ねて進む（盤面の外へも出る）
+        const el = (now - active.start);
+        const i = Math.min(active.n - 1, Math.floor(el / active.step));
+        const u = active.hop > 0 ? clamp01((el - i * active.step) / active.hop) : 1;
+        const [ax, ay] = this.worldPx({ wx: active.from.wx + active.dx * i, wy: active.from.wy + active.dy * i });
+        const [bx2, by2] = this.worldPx({ wx: active.from.wx + active.dx * (i + 1), wy: active.from.wy + active.dy * (i + 1) });
+        const k = easeOut(u);
+        at = [ox + ax + (bx2 - ax) * k - CELL / 2, oy + ay + (by2 - ay) * k - CELL / 2];
+        lift = u < 1 ? Math.sin(Math.PI * u) * CELL * HOP_H : 0;
       }
       const [x, y] = at;
+      // 向き：変わったら、くるっと回って変わる
+      const facing = view.facing(o);
+      const target = angleOf(facing);
+      let ang = this.objAngle.get(o.id) ?? target;
+      if (ang !== target) {
+        const stepA = (Math.PI / FLIP_T) * dt;
+        ang = Math.abs(target - ang) <= stepA ? target : ang + Math.sign(target - ang) * stepA;
+      }
+      this.objAngle.set(o.id, ang);
       if (x > CANVAS_PX || y > CANVAS_PX || x + CELL < 0 || y + CELL < 0) continue;
       // 模様は元の位置で決める（動いても模様は変わらない）
       const bp0 = this.map.boardPos(o.board) ?? [0, 0];
       const seed = ((bp0[1] * FIELD_N + o.y) * 131 + (bp0[0] * FIELD_N + o.x) * 17);
       let alpha = 1, sink = 0;
-      // 移動ルートで歩いている途中は、1マスごとに小さく跳ねる
-      if (active?.type === 'move' && active.walk) sink = -Math.sin(Math.PI * t) * CELL * 0.08;
-      const facing = view.facing(o);
       const shown = facing === (o.facing ?? 'right') ? o : { ...o, facing };
+      const pose = { scaleX: Math.cos(ang), lift };
       if (active?.type === 'vanish') { alpha = 1 - easeOut(t); sink = CELL * 0.25 * easeOut(t); }
       else if (active?.type === 'appear') { alpha = easeOut(t); sink = CELL * 0.25 * (1 - easeOut(t)); }
       draws.push({ y: y + CELL / 2, draw: () => {
-        if (alpha >= 1 && sink === 0) { drawObject(ctx, shown, x, y, CELL, seed); return; }
+        if (alpha >= 1 && sink === 0) { drawObject(ctx, shown, x, y, CELL, seed, pose); return; }
         ctx.save();
         ctx.globalAlpha = alpha;
-        drawObject(ctx, shown, x, y + sink, CELL, seed);
+        drawObject(ctx, shown, x, y + sink, CELL, seed, pose);
         ctx.restore();
       } });
     }
-    const mt = this.moveStart >= 0 ? clamp01((now - this.moveStart) / MOVE_T) : 1;
-    const hop = mt < 1 ? Math.sin(Math.PI * mt) * CELL * 0.08 : 0;
+    const mt = this.moveStart >= 0 && this.moveDur > 0 ? clamp01((now - this.moveStart) / this.moveDur) : 1;
+    const hop = mt < 1 ? Math.sin(Math.PI * mt) * CELL * HOP_H : 0;
     if (this.bump) {
       const bt = (now - this.bump.start) / BUMP_T;
       if (bt >= 1) this.bump = null;
@@ -254,7 +329,13 @@ export class FieldView {
     ctx.font = 'bold 12px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(this.world.placeLabel(state.area, state.board), CANVAS_PX / 2, PAD / 2);
+    // カメラを合わせている盤面があれば、その盤面の名前
+    const shownBoard = this.camBoard !== null && this.map.hasBoard(this.camBoard) ? this.camBoard : state.board;
+    ctx.fillText(this.world.placeLabel(state.area, shownBoard), CANVAS_PX / 2, PAD / 2);
+    if (this.bannerWanted && !this.quiet) {
+      this.bannerWanted = false;
+      this.banner = { text: this.world.placeLabel(state.area, state.board), start: now };
+    }
     if (this.banner) {
       const t = (now - this.banner.start) / BANNER_T;
       if (t >= 1) this.banner = null;
