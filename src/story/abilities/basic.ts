@@ -39,7 +39,7 @@ const BASIC_LINES: Line[] = [
   { key: 'hp', name: 'HP増加', values: BASIC.hp, effect: (v) => ({ hp: v }), text: (d, v) => `最大HPが${d}（+${pct(v)}）増加する。` },
   {
     key: 'atk', name: '攻撃力上昇', values: BASIC.atk, effect: (v) => ({ atk: v }),
-    text: (d, v) => `攻撃力全般（1マス型の攻撃・突進攻撃の両方）が${d}（+${pct(v)}）上昇する。スキルや技の決まった量のダメージは変わらない。`,
+    text: (d, v) => `攻撃力全般が${d}（+${pct(v)}）上昇する。通常の攻撃だけでなく、自身が与える法術・技・スキルなどのダメージも全て上がる。`,
   },
   {
     key: 'speed', name: '行動速度上昇', values: BASIC.speed, effect: (v) => ({ speed: v }),

@@ -388,7 +388,7 @@ export class Battle implements BoardLike {
         continue;
       }
       if (!t.isKing && isTargetable(t)) {
-        let dmg = Math.max(1, Math.round(RICH.cutDamage * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
+        let dmg = Math.max(1, Math.round(this.power(c.src, RICH.cutDamage) * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
         dmg = this.armorCut(t, dmg);
         this.emit({ type: 'hurt', uid: c.src.uid, target: t.uid, dmg, time: this.time, guard: this.guardOf(t)?.uid });
         this.damage(c.src, t, dmg);
@@ -456,10 +456,19 @@ export class Battle implements BoardLike {
     return free[0];
   }
 
+  /**
+   * 攻撃力上昇（ストーリーモードの駒の強化 atk）を、決まった量のダメージ（法術・技・スキルなど）に掛ける。
+   * 駒の攻撃力から計算する通常の攻撃は、駒の定義の攻撃力に既に掛かっているので使わない
+   */
+  private power(u: Unit | null | undefined, dmg: number): number {
+    const k = u?.mods?.atk;
+    return k ? dmg * (1 + k) : dmg;
+  }
+
   /** 法術による敵へのダメージ */
   private spellHit(u: Unit, e: Unit, base: number) {
     if (!isTargetable(e) || e.team === u.team) return;
-    let dmg = Math.max(1, Math.round(base * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
+    let dmg = Math.max(1, Math.round(this.power(u, base) * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
     dmg = this.armorCut(e, dmg);
     this.emit({ type: 'hurt', uid: u.uid, target: e.uid, dmg, time: this.time, guard: this.guardOf(e)?.uid });
     this.damage(u, e, dmg);
@@ -504,7 +513,7 @@ export class Battle implements BoardLike {
       this.emit({ type: 'flowerStep', id: f.id, uid: f.src.uid, target: u.uid, amount, heal: true, time: this.time });
       return;
     }
-    let dmg = Math.max(1, Math.round(RICH.flowerDamage * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
+    let dmg = Math.max(1, Math.round(this.power(f.src, RICH.flowerDamage) * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
     dmg = this.armorCut(u, dmg);
     this.emit({ type: 'flowerStep', id: f.id, uid: f.src.uid, target: u.uid, amount: dmg, heal: false, time: this.time, guard: this.guardOf(u)?.uid });
     this.damage(f.src, u, dmg);
@@ -524,7 +533,7 @@ export class Battle implements BoardLike {
     if (!u.alive || !isTargetable(u)) return;
     const f = this.emberAt(u.x, u.y);
     if (!f || f.team === u.team) return;
-    let dmg = Math.max(1, Math.round(RICH.emberDamage * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
+    let dmg = Math.max(1, Math.round(this.power(f.src, RICH.emberDamage) * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
     dmg = this.armorCut(u, dmg);
     this.emit({ type: 'emberBurn', id: f.id, uid: f.src.uid, target: u.uid, dmg, time: this.time, guard: this.guardOf(u)?.uid });
     this.damage(f.src, u, dmg);
@@ -659,7 +668,7 @@ export class Battle implements BoardLike {
               for (const e of this.units) {
                 if (this.result) return;
                 if (e.team === h.team || !isTargetable(e) || cheb(h.x, h.y, e.x, e.y) > RICH.remainsRadius) continue;
-                const dmg = this.armorCut(e, aura.dmg);
+                const dmg = this.armorCut(e, h.mods?.atk ? Math.max(1, Math.round(this.power(h, aura.dmg))) : aura.dmg);
                 this.emit({ type: 'hurt', uid: h.uid, target: e.uid, dmg, time: this.time, guard: this.guardOf(e)?.uid });
                 this.damage(h, e, dmg);
               }
@@ -850,7 +859,7 @@ export class Battle implements BoardLike {
       if (!a.via) this.leaveVeins(u, fx, fy, a.endX, a.endY, a.dist);
       this.moveUnit(u, a.endX, a.endY);
     }
-    let base = a.mode === 'slide' ? slideDamage(def, a.dist) : a.mode === 'cannon' ? RICH.cannonDamage : def.stepAtk;
+    let base = a.mode === 'slide' ? slideDamage(def, a.dist) : a.mode === 'cannon' ? this.power(u, RICH.cannonDamage) : def.stepAtk;
     // 蒼の炎：突進の移動距離による上乗せ分が増える
     const flame = flameOf(u);
     if (flame?.blue && a.mode === 'slide' && a.dist > 0) base += def.atk * SLIDE_PER_SQUARE * a.dist * flame.blue;
@@ -963,7 +972,7 @@ export class Battle implements BoardLike {
     for (const e of foes) {
       if (this.result) return;
       if (!isTargetable(e) || e.team === u.team) continue;
-      let dmg = Math.max(1, Math.round(RICH.rockDamage * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
+      let dmg = Math.max(1, Math.round(this.power(u, RICH.rockDamage) * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
       dmg = this.armorCut(e, dmg);
       this.emit({ type: 'hurt', uid: u.uid, target: e.uid, dmg, time: this.time, guard: this.guardOf(e)?.uid });
       this.damage(u, e, dmg);
@@ -999,7 +1008,7 @@ export class Battle implements BoardLike {
     for (const { e, d } of hits) {
       if (this.result) return;
       if (!isTargetable(e) || e.team === u.team) continue;
-      const base = RICH.gustDamage * (1 + RICH.gustPerCell * (d - 1));
+      const base = this.power(u, RICH.gustDamage * (1 + RICH.gustPerCell * (d - 1)));
       let dmg = Math.max(1, Math.round(base * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
       dmg = this.armorCut(e, dmg);
       this.emit({ type: 'hurt', uid: u.uid, target: e.uid, dmg, time: this.time, guard: this.guardOf(e)?.uid });
@@ -1070,7 +1079,7 @@ export class Battle implements BoardLike {
     this.setCooldown(u, def.interval);
     if (r.alive && r.team !== u.team && isTargetable(r)) {
       this.emit({ type: 'relay', uid: u.uid, target: r.uid, fx, fy, rx: vx, ry: vy, tx, ty, time: this.time });
-      const dmg = this.armorCut(r, RICH.relayDamage);
+      const dmg = this.armorCut(r, u.mods?.atk ? Math.max(1, Math.round(this.power(u, RICH.relayDamage))) : RICH.relayDamage);
       this.emit({ type: 'hurt', uid: u.uid, target: r.uid, dmg, time: this.time, guard: this.guardOf(r)?.uid });
       this.damage(u, r, dmg);
       if (this.result || !u.alive) return;
@@ -1127,7 +1136,7 @@ export class Battle implements BoardLike {
     for (const e of foes) {
       if (this.result) return;
       if (!isTargetable(e) || e.team === u.team) continue;
-      let dmg = Math.max(1, Math.round(base * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
+      let dmg = Math.max(1, Math.round(this.power(u, base) * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
       dmg = this.armorCut(e, dmg);
       this.emit({ type: 'hurt', uid: u.uid, target: e.uid, dmg, time: this.time, guard: this.guardOf(e)?.uid });
       this.damage(u, e, dmg);
@@ -1225,7 +1234,7 @@ export class Battle implements BoardLike {
     const i = u.y * BOARD_SIZE + u.x;
     if (!this.fallCells.has(i) || this.darkSpent[k.team].has(i) || this.overlaid(u.x, u.y)) return;
     this.darkSpent[k.team].add(i);
-    const raw = this.darknessDamage();
+    const raw = k.mods?.atk ? Math.max(1, Math.round(this.power(k, this.darknessDamage()))) : this.darknessDamage();
     const dmg = this.armorCut(u, raw);
     this.emit({ type: 'darkness', uid: k.uid, target: u.uid, x: u.x, y: u.y, dmg, time: this.time, armored: dmg !== raw || undefined, guard: this.guardOf(u)?.uid });
     this.damage(k, u, dmg);
@@ -1273,7 +1282,7 @@ export class Battle implements BoardLike {
     if (i < 0) return;
     const v = this.tiles[i];
     this.tiles.splice(i, 1);
-    let dmg = Math.max(1, Math.round(RICH.veinDamage * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
+    let dmg = Math.max(1, Math.round(this.power(v.src, RICH.veinDamage) * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
     dmg = this.armorCut(u, dmg);
     this.emit({ type: 'veinBurst', id: v.id, uid: v.src.uid, target: u.uid, dmg, time: this.time, guard: this.guardOf(u)?.uid });
     this.damage(v.src, u, dmg);
@@ -1459,7 +1468,7 @@ export class Battle implements BoardLike {
       const towers = this.units.filter((w) => w.alive && w.kind === 'CV' && w.fieldType === 'tower' && w.team !== e.team && w.y === e.y);
       if (!towers.length) continue;
       const w = towers.reduce((a, b) => ((b.fieldPower ?? 1) > (a.fieldPower ?? 1) ? b : a));
-      const dmg = this.armorCut(e, Math.max(1, Math.round(RICH.towerDamage * (w.fieldPower ?? 1))));
+      const dmg = this.armorCut(e, Math.max(1, Math.round(this.power(w, RICH.towerDamage * (w.fieldPower ?? 1)))));
       this.emit({ type: 'hurt', uid: w.uid, target: e.uid, dmg, time: this.time, guard: this.guardOf(e)?.uid });
       this.damage(w, e, dmg);
     }
@@ -1494,7 +1503,7 @@ export class Battle implements BoardLike {
   /** 【手管】歯車 c を失った主人がダメージを受ける（by は原因を作った駒） */
   private cogLoss(c: Unit, master: Unit | null, by: Unit) {
     if (!master || !master.alive || this.result) return;
-    const dmg = Math.max(1, Math.round(master.maxHp * RICH.cogLossDamage));
+    const dmg = Math.max(1, Math.round(this.power(by, master.maxHp * RICH.cogLossDamage)));
     this.emit({ type: 'cogLost', uid: c.uid, master: master.uid, time: this.time });
     this.emit({ type: 'hurt', uid: c.uid, target: master.uid, dmg, time: this.time, guard: this.guardOf(master)?.uid });
     this.damage(by, master, dmg);
@@ -1564,7 +1573,7 @@ export class Battle implements BoardLike {
     for (const e of victims) {
       if (this.result) return;
       if (!isTargetable(e)) continue;
-      const dmg = this.armorCut(e, power.get(e)!);
+      const dmg = this.armorCut(e, u.mods?.atk ? Math.max(1, Math.round(this.power(u, power.get(e)!))) : power.get(e)!);
       this.emit({ type: 'hurt', uid: u.uid, target: e.uid, dmg, time: this.time, guard: this.guardOf(e)?.uid });
       this.damage(u, e, dmg);
     }
@@ -1963,7 +1972,7 @@ export class Battle implements BoardLike {
     for (const e of targets) {
       if (this.result) return;
       if (!isTargetable(e) || e.team === u.team) continue;
-      let dmg = Math.max(1, Math.round(e.maxHp * RICH.lionDamage));
+      let dmg = Math.max(1, Math.round(this.power(u, e.maxHp * RICH.lionDamage)));
       dmg = this.armorCut(e, dmg);
       this.emit({ type: 'hurt', uid: u.uid, target: e.uid, dmg, time: this.time, guard: this.guardOf(e)?.uid });
       this.damage(u, e, dmg);
@@ -1982,7 +1991,7 @@ export class Battle implements BoardLike {
     for (const e of targets) {
       if (this.result) return;
       if (!isTargetable(e) || e.team === u.team) continue;
-      let dmg = Math.max(1, Math.round(RICH.onslaughtDamage * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
+      let dmg = Math.max(1, Math.round(this.power(u, RICH.onslaughtDamage) * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
       dmg = this.armorCut(e, dmg);
       this.emit({ type: 'hurt', uid: u.uid, target: e.uid, dmg, time: this.time, guard: this.guardOf(e)?.uid });
       this.damage(u, e, dmg);
@@ -2128,7 +2137,7 @@ export class Battle implements BoardLike {
     for (const e of targets) {
       if (this.result) return;
       if (!isTargetable(e)) continue;
-      let dmg = Math.max(1, Math.round(RICH.bombDamage * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
+      let dmg = Math.max(1, Math.round(this.power(b, RICH.bombDamage) * this.rng.range(1 - DAMAGE_SPREAD, 1 + DAMAGE_SPREAD)));
       dmg = this.armorCut(e, dmg);
       this.emit({ type: 'hurt', uid: b.uid, target: e.uid, dmg, time: this.time, guard: this.guardOf(e)?.uid });
       this.damage(b, e, dmg);
