@@ -1,6 +1,6 @@
 {
   "format": 6,
-  "start": {"area":"origin","board":"A","x":3,"y":4,"facing":"right","look":"outsider_Strategist"},
+  "start": {"area":"origin","board":"B","x":7,"y":4,"facing":"right","look":"outsider_Strategist"},
   "areas": [
     {
       "id": "base",
@@ -202,17 +202,19 @@
         {"id":"obj62","board":"A","x":4,"y":8,"kind":"image","image":"shogi_Fruit_2"},
         {"id":"obj63","board":"A","x":5,"y":8,"kind":"image","image":"shogi_Fruit_2"},
         {"id":"obj64","board":"A","x":6,"y":8,"kind":"image","image":"shogi_Fruit_2"},
-        {"id":"obj65","board":"A","x":7,"y":2,"kind":"none","name":"オープニング","events":[
+        {"id":"opening","board":"B","x":8,"y":2,"kind":"none","name":"オープニング","events":[
           {"id":"opening1","name":"オープニング","trigger":{"type":"visit","scope":"area"},"conds":[],"once":false,"freeze":true,"bounce":true,"dim":true,"commands":[
-              {"type":"move","target":"hohei_c","board":"A","x":1,"y":5,"ease":"smooth","time":500,"wait":false,"keep":true},
-              {"type":"wait","ms":400},
-              {"type":"move","target":"hohei_b","board":"A","x":2,"y":3,"ease":"smooth","time":500,"wait":false,"keep":true},
-              {"type":"wait","ms":500},
-              {"type":"move","target":"hohei_c","board":"A","x":2,"y":5,"ease":"smooth","time":500,"wait":false,"keep":true},
-              {"type":"wait","ms":1200},
+              {"type":"screen","dark":true,"time":0,"wait":true},
+              {"type":"screen","dark":false,"time":3000,"wait":false},
+              {"type":"camera","board":"A","ease":"instant","time":400,"wait":true},
+              {"type":"walk","target":"@player","steps":[{"type":"move","dx":1,"dy":0,"n":5}],"speed":700,"wait":false,"keep":true},
+              {"type":"walk","target":"hohei_b","steps":[{"type":"move","dx":1,"dy":0,"n":5}],"speed":600,"wait":false,"keep":true},
+              {"type":"walk","target":"hohei_c","steps":[{"type":"move","dx":1,"dy":0,"n":5}],"speed":460,"wait":false,"keep":true},
+              {"type":"walk","target":"hohei_a","steps":[{"type":"move","dx":1,"dy":0,"n":6},{"type":"wait","ms":500},{"type":"face","facing":"left"},{"type":"wait","ms":800}],"speed":500,"wait":true,"keep":true},
               {"type":"show","character":"strategist","variant":"通常","pos":0,"z":0,"flip":false,"time":300,"wait":false},
               {"type":"show","character":"hohei(partner)","variant":"通常","pos":4,"z":0,"flip":true,"time":300,"wait":true},
               {"type":"text","speaker":"歩兵","text":"……さあ、@w[150]この先が玉将様の拠点だぞ。"},
+              {"type":"walk","target":"hohei_a","steps":[{"type":"wait","ms":90},{"type":"move","dx":-1,"dy":0,"n":1}],"speed":400,"wait":false,"keep":true},
               {"type":"change","character":"hohei(partner)","variant":null,"pos":3,"z":null,"flip":"keep","ease":"smooth","time":400,"wait":true},
               {"type":"text","speaker":"歩兵","text":"もし無礼な真似をすればどうなるか、@w[150]分かっているんだろうな！"},
               {"type":"text","speaker":"軍師","text":"（……）"},
@@ -223,12 +225,19 @@
               {"type":"text","speaker":"歩兵","text":"@~[1]@v[70]（な、@w[150]何か言ったらどうなんだ！）"},
               {"type":"change","character":"hohei(partner)","variant":null,"pos":4,"z":null,"flip":"keep","ease":"smooth","time":400,"wait":true},
               {"type":"text","speaker":"歩兵","text":"@~[1]何かしでかして叱られても、@w[150]し@w[150]…@w[150]知らないからなっ！"},
-              {"type":"textClose"}
+              {"type":"hide","character":"strategist","time":300,"wait":false},
+              {"type":"hide","character":"hohei(partner)","time":300,"wait":false},
+              {"type":"textClose"},
+              {"type":"walk","target":"hohei_a","steps":[{"type":"leave","dx":1,"dy":0}],"speed":300,"wait":false,"keep":true},
+              {"type":"wait","ms":1600},
+              {"type":"walk","target":"hohei_b","steps":[{"type":"move","dx":1,"dy":0,"n":2},{"type":"move","dx":0,"dy":1,"n":1},{"type":"move","dx":1,"dy":0,"n":2},{"type":"face","facing":"left"},{"type":"wait","ms":1500},{"type":"face","facing":"right"},{"type":"wait","ms":300},{"type":"leave","dx":1,"dy":0}],"speed":400,"wait":false,"keep":true},
+              {"type":"wait","ms":120},
+              {"type":"walk","target":"hohei_c","steps":[{"type":"move","dx":1,"dy":0,"n":2},{"type":"wait","ms":400},{"type":"move","dx":0,"dy":-1,"n":1},{"type":"move","dx":1,"dy":0,"n":1},{"type":"wait","ms":2000},{"type":"leave","dx":1,"dy":0}],"speed":380,"wait":true,"keep":true}
             ]}
         ]},
-        {"id":"hohei_a","board":"A","x":5,"y":4,"kind":"image","image":"shogi_Hohei-Chan","name":"歩兵A","facing":"left","route":{"loop":false,"speed":400,"steps":[{"type":"face","facing":"right"},{"type":"move","dx":1,"dy":0,"n":3}]}},
-        {"id":"hohei_c","board":"A","x":0,"y":5,"kind":"image","image":"shogi_Hohei-Chan","name":"歩兵C","route":{"loop":false,"speed":400,"steps":[{"type":"move","dx":1,"dy":0,"n":2},{"type":"move","dx":0,"dy":-1,"n":1},{"type":"wait","ms":1000},{"type":"move","dx":1,"dy":0,"n":2}]}},
-        {"id":"hohei_b","board":"A","x":1,"y":3,"kind":"image","image":"shogi_Hohei-Chan","name":"歩兵B","route":{"loop":false,"speed":400,"steps":[{"type":"move","dx":1,"dy":0,"n":3},{"type":"move","dx":0,"dy":1,"n":1},{"type":"face","facing":"left"},{"type":"wait","ms":1000},{"type":"face","facing":"right"},{"type":"move","dx":1,"dy":0,"n":2}]}},
+        {"id":"hohei_a","board":"B","x":8,"y":4,"kind":"image","name":"歩兵A","image":"shogi_Hohei-Chan"},
+        {"id":"hohei_c","board":"B","x":6,"y":5,"kind":"image","name":"歩兵C","image":"shogi_Hohei-Chan"},
+        {"id":"hohei_b","board":"B","x":6,"y":3,"kind":"image","name":"歩兵B","image":"shogi_Hohei-Chan"},
         {"id":"obj66","board":"B","x":8,"y":0,"kind":"image","image":"shogi_Fruit_1"},
         {"id":"obj67","board":"B","x":7,"y":0,"kind":"image","image":"shogi_Fruit_1"},
         {"id":"obj68","board":"B","x":6,"y":0,"kind":"image","image":"shogi_Fruit_1"},
