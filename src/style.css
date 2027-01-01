@@ -440,6 +440,9 @@ canvas.field-canvas { width: 100%; height: auto; display: block; border-radius: 
 .shop-foot { display: flex; justify-content: flex-end; margin-top: 6px; }
 .shop-foot button { padding: 7px 18px; }
 .shop-box .hint { font-size: 12px; color: var(--muted); }
+.shop-looks { list-style: none; margin: 0 0 8px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
+.shop-look { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 4px; font-size: 13px; }
+.shop-look.active { border-color: var(--accent); background: rgba(47, 111, 214, 0.18); }
 @media (max-width: 640px) { .shop-attach { grid-template-columns: minmax(0, 1fr); } .shop-pieces { flex-direction: row; flex-wrap: wrap; } .shop-pieces li { flex: 1 1 140px; } }
 /* ステージ（連戦）の画面：出している間はフィールドと右の欄を隠し、同じ並びに置き換える */
 .story-screen.in-stage > .field-wrap,

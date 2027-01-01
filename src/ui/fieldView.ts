@@ -7,8 +7,10 @@ import { CANVAS_PX, CELL, PAD, BOARD_PX, TEAM_COLOR, drawCharacter } from './dra
 import { drawObject, drawShadow, roundRect } from './fieldArt';
 import { uniqueSprite } from './sprites';
 
-/** 操作キャラクターの見た目（後で選べるようにする予定。今は固定） */
+/** 操作キャラクターの既定の見た目（イベントの処理「操作キャラクターの見た目を変える」で変えられる） */
 export const PLAYER_LOOK = 'shogi_Hohei-Chan_Longing(Agile)';
+/** 軍師（ストーリーモードの主人公）の見た目。試作 */
+export const STRATEGIST_LOOK = 'outsider_Strategist';
 
 /** 隣の盤面との間の隙間（ふだんは画面の外。盤面が切り替わるときに、境目として見える） */
 const GAP = PAD * 2;
@@ -42,6 +44,8 @@ function valueOf(t: Tween, now: number, ease: (t: number) => number): number {
 }
 
 export class FieldView {
+  /** 操作キャラクターの見た目（unique 画像の名前） */
+  look = PLAYER_LOOK;
   private px = tween(0, 0);
   private py = tween(0, 0);
   private camX = tween(0, 0);
@@ -222,7 +226,7 @@ export class FieldView {
     }
     draws.push({ y: cy + 0.01, draw: () => {
       drawShadow(ctx, cx, cy, CELL, 1 - hop / CELL);
-      const sp = uniqueSprite(PLAYER_LOOK);
+      const sp = uniqueSprite(this.look) ?? uniqueSprite(PLAYER_LOOK);
       if (sp) drawCharacter(ctx, sp, cx, cy - hop, CELL * 0.92, Math.cos(this.angle), TEAM_COLOR[0]);
       else {
         ctx.fillStyle = TEAM_COLOR[0];

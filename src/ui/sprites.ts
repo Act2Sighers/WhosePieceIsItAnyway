@@ -4,7 +4,8 @@
 //   graphics/ui/        タイトルロゴなど、駒以外
 //   graphics/typical/   原作準拠のドット絵
 //   graphics/unique/    キャラクター画像（既定の表示スタイル）
-//     pieces/  編成で置ける駒種／forms/ 成り・変身・状態変化／summons/ 召喚・設置／motions/ モーション差分
+//     pieces/  編成で置ける駒種／forms/ 成り・変身・状態変化／summons/ 召喚・設置／motions/ モーション差分／
+//     outsiders/ フィールドにだけ出て、戦闘の盤面には出ない駒の見た目（ファイル名は outsider_〇〇。outsider は仮の流派名）
 // 読み込みでは表示スタイルとファイル名だけを見て、用途のフォルダは区別しない
 // （用途のフォルダは管理のためのもの。同じ表示スタイルの中でファイル名が重ならなければよい）。
 // どのルールでどの画像を使うかはコード側で決める。画像が無いときの代用の順番は resolveSprite() を参照。
@@ -327,6 +328,12 @@ export function resolveSprite(
   if (c) return { sprite: c, counted: true };
   // 編成の look は置いた駒の種類のもの。成り・変身の後（筒子 → 赤牌など）は使わない
   return { sprite: typicalFor(kind, promoted, variant, kind === original ? look : undefined), label: skin?.name };
+}
+
+/** 駒種の標準の unique 画像の名前（無ければ undefined） */
+export function standardUniqueName(kind: PieceId): string | undefined {
+  const name = UNIQUE[kind];
+  return name && uniqueSprite(name) ? name : undefined;
 }
 
 /** unique 画像を名前で取り出す（ストーリーモードの操作キャラクターなど、駒の種類に結びつかない絵） */

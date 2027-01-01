@@ -60,7 +60,9 @@ export type Command =
   /** 店を開く（閉じるまで待つ） */
   | { type: 'shop'; shop: string }
   /** アビリティの付け外しの窓口を開く（閉じるまで待つ） */
-  | { type: 'attach' };
+  | { type: 'attach' }
+  /** 操作キャラクターの見た目を選ぶ画面を開く（閉じるまで待つ） */
+  | { type: 'look' };
 
 export type CommandType = Command['type'];
 
@@ -69,7 +71,7 @@ export const COMMAND_LABEL: Record<CommandType, string> = {
   show: '立ち絵の登場', change: '立ち絵の遷移', hide: '立ち絵の退場', fx: '立ち絵の演出の切り替え',
   place: 'オブジェクトを置く', move: 'オブジェクトを動かす', remove: 'オブジェクトを取り除く',
   wait: 'ウェイト', flag: 'フラグの ON／OFF', if: '条件分岐',
-  shop: '店を開く', attach: '付け外しの窓口を開く',
+  shop: '店を開く', attach: '付け外しの窓口を開く', look: '操作キャラクターの見た目を変える',
 };
 
 export interface StoryEvent {
@@ -120,6 +122,7 @@ export function newCommand(type: CommandType): Command {
     case 'if': return { type, conds: [], then: [], else: [] };
     case 'shop': return { type, shop: '' };
     case 'attach': return { type };
+    case 'look': return { type };
   }
 }
 
@@ -182,6 +185,7 @@ export function parseCommands(v: unknown, where: string): Command[] {
       case 'if': return { type: 'if', conds: parseConds(c.conds, where), then: parseCommands(c.then, where), else: parseCommands(c.else, where) };
       case 'shop': return { type: 'shop', shop: str(c.shop) };
       case 'attach': return { type: 'attach' };
+      case 'look': return { type: 'look' };
     }
     throw new EventFormatError(`${where}の処理の種類「${String(c.type)}」が分かりません`);
   });

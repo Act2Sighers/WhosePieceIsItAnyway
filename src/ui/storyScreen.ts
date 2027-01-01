@@ -14,7 +14,7 @@ import { CANVAS_PX, setupCanvas } from './draw';
 import { StageScreen, type DialogButton } from './stageScreen';
 import { ShopScreen } from './shopScreen';
 import { drawEventLayer, layoutEventText } from './eventView';
-import { FieldView } from './fieldView';
+import { FieldView, PLAYER_LOOK } from './fieldView';
 
 /** 押しっぱなしにしたとき、連続で進み始めるまでの時間（最初の1マスは押した瞬間に進む） */
 const HOLD_DELAY = 0.8;
@@ -159,6 +159,10 @@ export class StoryScreen {
       openAttach: (done) => {
         this.hold = null;
         this.shop.openAttach(done);
+      },
+      openLook: (done) => {
+        this.hold = null;
+        this.shop.openLook(done);
       },
     });
   }
@@ -543,6 +547,7 @@ export class StoryScreen {
     if (this.runner.update(now)) this.checkTriggers();
     // 移動ルート：「他のオブジェクトの自律的な動きを止める」イベントの間と、確認の窓が開いている間は止める
     this.routes.update(now, !!this.runner.running?.freeze || !this.dialogEl().classList.contains('hidden'));
+    this.view.look = this.rt.look ?? PLAYER_LOOK;
     this.view.render(this.ctx, this.field, this.rt, now);
     drawEventLayer(this.ctx, this.runner.stage, now);
   }

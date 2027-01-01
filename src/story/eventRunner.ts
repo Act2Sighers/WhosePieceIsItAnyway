@@ -100,6 +100,8 @@ export interface RunnerHooks {
   openShop(shop: string, done: () => void): void;
   /** 付け外しの窓口を開く（閉じたら done を呼ぶ） */
   openAttach(done: () => void): void;
+  /** 操作キャラクターの見た目を選ぶ画面を開く（閉じたら done を呼ぶ） */
+  openLook(done: () => void): void;
 }
 
 type Wait = { until: number } | { text: true } | { closed: () => boolean };
@@ -317,14 +319,15 @@ export class EventRunner {
       case 'if':
         yield* this.runList(rt.condsOk(c.conds) ? c.then : c.else);
         return;
-      case 'shop': case 'attach': {
+      case 'shop': case 'attach': case 'look': {
         // 画面を開いている間はテキストボックスを隠す（閉じたら次のテキストでまた出る）
         s.box = false;
         s.text = null;
         this.updateDim();
         let closed = false;
         if (c.type === 'shop') this.h.openShop(c.shop, () => { closed = true; });
-        else this.h.openAttach(() => { closed = true; });
+        else if (c.type === 'attach') this.h.openAttach(() => { closed = true; });
+        else this.h.openLook(() => { closed = true; });
         if (!closed) yield { closed: () => closed };
         return;
       }

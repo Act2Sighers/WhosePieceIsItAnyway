@@ -51,6 +51,8 @@ export interface StoryProgress {
   pz: number;
   /** 中断した連戦（戦いの間でセーブしたとき） */
   run?: RunState;
+  /** 操作キャラクターの見た目（unique 画像の名前。無ければ既定の見た目） */
+  look?: string;
 }
 
 const sortedRecord = (r: Record<string, number>) => Object.fromEntries(Object.entries(r).filter(([, v]) => v > 0).sort((a, b) => (a[0] < b[0] ? -1 : 1)));
@@ -87,6 +89,8 @@ export class StoryRuntime implements ObjectView {
   pz: number;
   /** 連戦の途中（戦いの間にいる間だけ。戦闘中は直前の戦いの間の状態のまま） */
   run: RunState | undefined;
+  /** 操作キャラクターの見た目（unique 画像の名前。無ければ既定の見た目） */
+  look: string | undefined;
 
   constructor(p: StoryProgress) {
     this.cleared = new Set(p.cleared);
@@ -101,6 +105,7 @@ export class StoryRuntime implements ObjectView {
     this.bought = { pieces: { ...(p.bought?.pieces ?? {}) }, abilities: { ...(p.bought?.abilities ?? {}) } };
     this.pz = p.pz ?? 0;
     this.run = p.run ? structuredClone(p.run) : undefined;
+    this.look = p.look;
   }
 
   /** セーブする形にする */
@@ -115,6 +120,7 @@ export class StoryRuntime implements ObjectView {
         ? { bought: { pieces: sortedRecord(this.bought.pieces), abilities: sortedRecord(this.bought.abilities) } } : {}),
       pz: this.pz,
       ...(this.run ? { run: structuredClone(this.run) } : {}),
+      ...(this.look ? { look: this.look } : {}),
     };
   }
 

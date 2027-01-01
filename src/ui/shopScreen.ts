@@ -1,4 +1,5 @@
-// 拠点の店と、アビリティの付け外しの窓口の画面（イベントの処理「店を開く」「付け外しの窓口を開く」で開く）。
+// 拠点の店と、アビリティの付け外しの窓口と、操作キャラクターの見た目を選ぶ画面
+// （イベントの処理「店を開く」「付け外しの窓口を開く」「操作キャラクターの見た目を変える」で開く）。
 // フィールドの上に重ねて出し、閉じるとイベントの続きへ戻る。買う・付けるときは確認の窓を出す。
 import { PIECES, type PieceId } from '../core/pieces';
 import { abilitiesOfGroup, abilityById, allAbilities } from '../story/abilities/catalog';
@@ -9,6 +10,9 @@ import { addToRoster, holderOf, type RosterPiece } from '../story/run/run';
 import { pieceCost } from '../story/run/tables';
 import type { StoryRuntime } from '../story/runtime';
 import { pieceIcon } from './codexView';
+import { drawCharacter, TEAM_COLOR } from './draw';
+import { PLAYER_LOOK, STRATEGIST_LOOK } from './fieldView';
+import { standardUniqueName, uniqueSprite } from './sprites';
 import type { DialogButton } from './stageScreen';
 
 export interface ShopHost {
@@ -24,7 +28,10 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 /** 店に並ぶ品1つ */
 type Offer = { type: 'piece'; kind: PieceId } | { type: 'ability'; def: AbilityDef };
 
-type Mode = { kind: 'shop'; def: ShopDef } | { kind: 'attach'; sel: string | null };
+type Mode = { kind: 'shop'; def: ShopDef } | { kind: 'attach'; sel: string | null } | { kind: 'look' };
+
+/** 操作キャラクターの見た目の候補1つ */
+interface LookChoice { image: string; name: string }
 
 export class ShopScreen {
   readonly el: HTMLElement;
@@ -52,6 +59,11 @@ export class ShopScreen {
     this.show(onClose);
   }
 
+  openLook(onClose: () => void) {
+    this.mode = { kind: 'look' };
+    this.show(onClose);
+  }
+
   close() {
     if (!this.mode) return;
     this.mode = null;
@@ -76,8 +88,8 @@ export class ShopScreen {
   private render() {
     const m = this.mode;
     if (!m) return;
-    const title = m.kind === 'shop' ? m.def.name : 'アビリティの付け外し';
-    const body = m.kind === 'shop' ? this.shopBody(m.def) : this.attachBody(m);
+    const title = m.kind === 'shop' ? m.def.name : m.kind === 'attach' ? 'アビリティの付け外し' : '操作キャラクターの見た目';
+    const body = m.kind === 'shop' ? this.shopBody(m.def) : m.kind === 'attach' ? this.attachBody(m) : this.lookBody();
     this.el.innerHTML = `
       <div class="shop-box" tabindex="-1">
         <div class="shop-head"><h3>${esc(title)}</h3><span class="shop-pz">${this.rt.pz} PZ</span></div>
@@ -86,6 +98,7 @@ export class ShopScreen {
         <div class="shop-foot"><button type="button" class="shop-close">閉じる</button></div>
       </div>`;
     this.el.querySelectorAll<HTMLElement>('[data-icon]').forEach((x) => x.prepend(pieceIcon(x.dataset.icon as PieceId, 32)));
+    this.el.querySelectorAll<HTMLElement>('[data-look-img]').forEach((x) => x.prepend(lookCanvas(x.dataset.lookImg!, 72)));
   }
 
   // ---------------- 店 ----------------
@@ -258,6 +271,40 @@ export class ShopScreen {
     ]);
   }
 
+  // ---------------- 操作キャラクターの見た目 ----------------
+
+  /**
+   * 選べる見た目（仮）：軍師・歩兵（【憧れ】）と、常駐駒にいる駒種の標準の見た目（常駐駒の並び順、同じ駒種は1つ）。
+   * 後で、条件によって変身後の見た目や特別な見た目も足す
+   */
+  private lookChoices(): LookChoice[] {
+    const out: LookChoice[] = [
+      { image: STRATEGIST_LOOK, name: '軍師' },
+      { image: PLAYER_LOOK, name: '歩兵（【憧れ】）' },
+    ];
+    for (const p of this.rt.roster ?? []) {
+      const image = standardUniqueName(p.kind);
+      if (image && !out.some((c) => c.image === image)) out.push({ image, name: PIECES[p.kind].name });
+    }
+    return out.filter((c) => uniqueSprite(c.image));
+  }
+
+  private lookBody(): string {
+    const cur = this.rt.look ?? PLAYER_LOOK;
+    const items = this.lookChoices().map((c) => `<li><button type="button" class="shop-look${c.image === cur ? ' active' : ''}" data-look="${esc(c.image)}" data-look-img="${esc(c.image)}"${c.image === cur ? ' aria-pressed="true"' : ''}>
+      <span>${esc(c.name)}</span></button></li>`).join('');
+    return `<ul class="shop-looks">${items}</ul><p class="hint">押した見た目にすぐ変わります。</p>`;
+  }
+
+  private setLook(image: string) {
+    const c = this.lookChoices().find((x) => x.image === image);
+    if (!c) return;
+    this.rt.look = image === PLAYER_LOOK ? undefined : image;
+    this.note = `見た目を「${c.name}」にしました。`;
+    this.host.changed();
+    this.render();
+  }
+
   // ---------------- 操作 ----------------
 
   private click(e: MouseEvent) {
@@ -275,6 +322,21 @@ export class ShopScreen {
       this.render();
     } else if (t.dataset.attach !== undefined) {
       this.tryAttach(t.dataset.attach);
+    } else if (t.dataset.look !== undefined && m.kind === 'look') {
+      this.setLook(t.dataset.look);
     }
   }
+}
+
+/** 見た目の候補の絵（縁取り付き） */
+function lookCanvas(image: string, px: number): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  const dpr = window.devicePixelRatio || 1;
+  c.width = c.height = Math.round(px * dpr);
+  c.style.width = c.style.height = `${px}px`;
+  const ctx = c.getContext('2d')!;
+  ctx.scale(dpr, dpr);
+  const sp = uniqueSprite(image);
+  if (sp) drawCharacter(ctx, sp, px / 2, px / 2, px * 0.9, 1, TEAM_COLOR[0]);
+  return c;
 }

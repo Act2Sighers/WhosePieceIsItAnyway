@@ -79,6 +79,7 @@ function commandSummary(c: Command, d: StoryData, area: StoryArea): string {
     case 'if': return c.conds.length ? c.conds.map((x) => condSummary(x, d)).join(' かつ ') : '（条件なし）';
     case 'shop': return `「${d.shops.find((x) => x.id === c.shop)?.name ?? (c.shop || '？')}」`;
     case 'attach': return '';
+    case 'look': return '';
   }
 }
 
@@ -217,6 +218,7 @@ const PALETTE: { title: string; types: CommandType[] }[] = [
   { title: '立ち絵', types: ['show', 'change', 'hide', 'fx'] },
   { title: 'オブジェクト', types: ['place', 'move', 'remove'] },
   { title: '進行', types: ['wait', 'flag', 'if'] },
+  { title: '拠点', types: ['shop', 'attach', 'look'] },
 ];
 
 export class EventEditor {
@@ -653,6 +655,8 @@ export class EventEditor {
         ];
       case 'attach':
         return [note('常駐駒にアビリティを付ける窓口を開き、閉じられるまで次の処理を待ちます。')];
+      case 'look':
+        return [note('操作キャラクターの見た目を選ぶ画面を開き、閉じられるまで次の処理を待ちます。選べるのは、軍師・歩兵（【憧れ】）と、常駐駒にいる駒種の標準の見た目です（仮）。選んだ見た目はセーブに残ります。')];
     }
   }
 }

@@ -20,8 +20,9 @@ const SAVE_KEY = 'wpiia.story.save';
  *   6：常駐駒・プライズ（PZ）・中断した連戦を足した（版5までは、常駐駒をまだ選んでいない・PZ 0 として読む）
  *   7：アビリティ（手持ち・常駐駒に付けたもの）と購入した回数を足した（版6までは、どちらも無いものとして読む。
  *      版6の常駐駒の mods は使われていなかったので読まない）
+ *   8：操作キャラクターの見た目を足した（版7までは既定の見た目として読む）
  */
-const SAVE_VERSION = 7;
+const SAVE_VERSION = 8;
 /** 読み替えられる一番古い版（これより古いものは起動時に消す） */
 const OLDEST_READABLE = 2;
 
@@ -42,6 +43,7 @@ export interface StorySave {
   bought?: Bought;
   pz?: number;
   run?: RunState;
+  look?: string;
 }
 
 /**
@@ -116,6 +118,7 @@ export function loadStory(world: World): LoadResult {
     // 中断した連戦は、常駐駒があり、読める形のときだけ続ける（読めなければ連戦は無かったことにする）
     const run = s.run !== undefined && progress.roster ? parseRun(s.run) : null;
     if (run) progress.run = run;
+    if (typeof s.look === 'string' && s.look) progress.look = s.look;
     if (!validField(world, s.field, progress)) return { ok: false, reason: 'broken' };
     return { ok: true, progress, savedAt: s.savedAt };
   } catch {
@@ -136,7 +139,7 @@ export function writeStory(p: StoryProgress): boolean {
   const s: StorySave = {
     v: SAVE_VERSION, savedAt: new Date().toISOString(), field: { ...p.field }, cleared: [...p.cleared],
     flags: [...p.flags], done: [...p.done], visited: [...p.visited], objects: p.objects, routes: p.routes,
-    roster: p.roster, abilities: p.abilities, bought: p.bought, pz: p.pz, run: p.run,
+    roster: p.roster, abilities: p.abilities, bought: p.bought, pz: p.pz, run: p.run, look: p.look,
   };
   try {
     localStorage.setItem(SAVE_KEY, JSON.stringify(s));
@@ -162,5 +165,5 @@ export function sameProgress(a: StoryProgress, b: StoryProgress): boolean {
   return f.area === g.area && f.board === g.board && f.x === g.x && f.y === g.y && f.facing === g.facing
     && same(a.cleared, b.cleared) && same(a.flags, b.flags) && same(a.done, b.done) && same(a.visited, b.visited)
     && JSON.stringify(a.objects) === JSON.stringify(b.objects) && JSON.stringify(a.routes) === JSON.stringify(b.routes)
-    && JSON.stringify(a.roster) === JSON.stringify(b.roster) && a.pz === b.pz && JSON.stringify(a.run) === JSON.stringify(b.run);
+    && JSON.stringify(a.roster) === JSON.stringify(b.roster) && a.pz === b.pz && JSON.stringify(a.run) === JSON.stringify(b.run) && a.look === b.look;
 }
