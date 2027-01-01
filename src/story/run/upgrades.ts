@@ -8,6 +8,7 @@ import type { UnitMods } from '../../core/types';
 import type { StageRunDef } from '../stages';
 import type { RunMember, RunState } from './run';
 import { STAT_LABEL, storyPieceDef, TEAM_MAX, UPGRADE, UPGRADE_WEIGHT, type StatKey } from './tables';
+import { nakiTableText } from '../abilities/school';
 
 /** 行動方向の増え方：attack＝そのマスに攻撃だけできる／step＝移動（2マス以上は跳躍）も攻撃もできる／slide＝その方向に突進できる */
 export type DirMode = 'attack' | 'step' | 'slide';
@@ -320,7 +321,12 @@ export function describeMods(kind: PieceId, m: UnitMods, team: Partial<Record<St
     if (parts.length) out.push(`【聖骸】：${parts.join('・')}`);
   }
   if (m.field) out.push(`【開拓】で${m.field.type === 'altar' ? '祭壇' : m.field.type === 'tower' ? '物見櫓' : '開拓地'}になる${m.field.power ? `（効果${m.field.power}倍）` : ''}`);
-  if (m.rulumMax) out.push(`法力の上限：${m.rulumMax}以上`);
+  if (m.stiffCut) out.push(`硬直：-${Math.round(m.stiffCut * 100)}%`);
+  if (m.healPow) out.push(`自身が起こす回復：+${Math.round(m.healPow * 100)}%`);
+  if (m.rulumMax) out.push(`法力の上限：${m.rulumMax}以上${m.rulumDouble ? `（${Math.round(m.rulumDouble * 100)}%で一度に2得る）` : ''}`);
+  if (m.growEvery) out.push(`持ち数の成長：${m.growEvery}秒ごと`);
+  if (m.naki) out.push(`鳴き：${nakiTableText(m.naki)}`);
+  if (m.bloom) out.push(`月の強化：${m.bloom.duration}秒間・攻撃力+${Math.round(m.bloom.atk * 100)}%・行動ゲージ+${Math.round(m.bloom.haste * 100)}%`);
   if (m.flame) {
     const f = m.flame;
     const parts = [

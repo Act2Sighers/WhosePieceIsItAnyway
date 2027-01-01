@@ -46,8 +46,20 @@ export interface UnitMods {
   honors?: PieceId[];
   /** 【成り】専用（炎）：on の駒種（【成り】の成り先）になっている間だけ働く */
   flame?: FlameMods;
-  /** 法力体質：法力の上限（元の上限と比べて大きい方。法力を持つ駒種だけ） */
+  /** 硬直軽減：特殊な移動・特殊な効果の後の硬直（行動間隔に足される分）を減らす割合 */
+  stiffCut?: number;
+  /** 回復力上昇：自身に起因する回復の回復量を増やす割合 */
+  healPow?: number;
+  /** 法力循環：法力の上限（元の上限と比べて大きい方。法力を持つ駒種だけ） */
   rulumMax?: number;
+  /** 法力循環Ⅲ：法力を得るときに一度に2得る確率（開拓地の分に足す） */
+  rulumDouble?: number;
+  /** 数的超越：持ち数が成長する間隔（秒。時間経過で成長するときだけ） */
+  growEvery?: number;
+  /** 鳴き狂い：鳴きで数えた同じ色の駒の数（1体＝自分だけ、から順）ごとの翻の増減。表より多い数は最後の値 */
+  naki?: number[];
+  /** 月合わせ：自身の月が回ってきたときの強化（秒数・攻撃力・行動ゲージの溜まる速さ） */
+  bloom?: { duration: number; atk: number; haste: number };
   /** 強がり：【憧れ】で回復する割合・【目覚め】で復活するときのHPの割合（RICH の値の代わり） */
   longingHeal?: number;
   reviveHp?: number;

@@ -192,6 +192,10 @@ export function parseMods(v: unknown): UnitMods {
     if (ks.length) out[k] = ks;
   }
   if (isNum(o.rulumMax) && (o.rulumMax as number) > 0) out.rulumMax = o.rulumMax as number;
+  for (const k of ['stiffCut', 'healPow', 'rulumDouble', 'growEvery'] as const) if (isNum(o[k]) && (o[k] as number) > 0) out[k] = o[k] as number;
+  if (Array.isArray(o.naki) && o.naki.length && o.naki.every((v) => isInt(v, -20, 20))) out.naki = [...(o.naki as number[])];
+  const bl = o.bloom && typeof o.bloom === 'object' ? (o.bloom as Record<string, unknown>) : null;
+  if (bl && isNum(bl.duration) && isNum(bl.atk) && isNum(bl.haste)) out.bloom = { duration: bl.duration as number, atk: bl.atk as number, haste: bl.haste as number };
   for (const k of ['longingHeal', 'reviveHp'] as const) if (isNum(o[k]) && (o[k] as number) > 0) out[k] = o[k] as number;
   const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : null);
   const bomb = obj(o.bomb);

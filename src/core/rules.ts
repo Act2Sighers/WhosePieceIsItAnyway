@@ -307,6 +307,17 @@ export function flameOf(u: Unit): FlameMods | undefined {
   return f && f.on.includes(u.kind) ? f : undefined;
 }
 
+/** 硬直（行動間隔に足される分 extra）を硬直軽減で減らした、行動ゲージの長さ（secs は extra を含む全体） */
+export function stiffened(u: Unit, secs: number, extra: number): number {
+  const cut = u.mods?.stiffCut;
+  return cut && extra > 0 ? secs - extra * Math.min(1, cut) : secs;
+}
+
+/** 持ち数が時間経過で成長する間隔（秒） */
+export function growEvery(u: Unit, every: number): number {
+  return u.mods?.growEvery ? Math.min(every, u.mods.growEvery) : every;
+}
+
 /** 行動ゲージの溜まる速さの倍率（ストーリーモードの強化） */
 export function speedFactor(u: Unit): number {
   return 1 + (u.mods?.speed ?? 0);
@@ -727,7 +738,6 @@ export interface NakiResult {
 export function nakiResult(board: BoardLike, u: Unit): NakiResult | null {
   const color = tileColorOf(u);
   if (!color) return null;
-  const rank = (d: number) => (d < 0 ? -1 : d);
   let best: NakiResult | null = null;
   for (const line of ['row', 'col'] as const) {
     const cells: [number, number][] = [];
@@ -736,8 +746,8 @@ export function nakiResult(board: BoardLike, u: Unit): NakiResult | null {
       if (line === 'row' ? a.y !== u.y : a.x !== u.x) continue;
       if (tileColorOf(a) === color) cells.push([a.x, a.y]);
     }
-    const r: NakiResult = { delta: nakiDelta(cells.length), n: cells.length, color, line, cells };
-    if (!best || rank(r.delta) > rank(best.delta)) best = r;
+    const r: NakiResult = { delta: nakiDelta(cells.length, u.mods?.naki), n: cells.length, color, line, cells };
+    if (!best || r.delta > best.delta) best = r;
   }
   return best;
 }
@@ -748,6 +758,11 @@ export function nakiResult(board: BoardLike, u: Unit): NakiResult | null {
 export function monthOf(u: Unit): number | undefined {
   const d = PIECES[u.kind];
   return d.month ?? (d.monthly ? u.month : undefined);
+}
+
+/** 月の強化の中身（ストーリーモードの月合わせで変わる） */
+export function bloomOf(u: Unit): { duration: number; atk: number; haste: number } {
+  return u.mods?.bloom ?? MONTH;
 }
 
 /** 時刻 time に月の強化を受けているか */
@@ -765,7 +780,7 @@ export function moveBlocked(u: Unit, dx: number, dy: number): boolean {
 /** 攻撃力の倍率（【手管】の歯車・主人、【お喋り】、翻、月の強化）。(x,y) は攻撃の始点 */
 export function attackMultiplier(board: BoardLike, u: Unit, x = u.x, y = u.y): number {
   let m = 1;
-  if (isBlooming(u, board.time)) m *= 1 + MONTH.atk;
+  if (isBlooming(u, board.time)) m *= 1 + bloomOf(u).atk;
   const han = hanOf(u, board.time);
   if (han !== undefined && han !== 1) m *= hanFactor(han);
   if (u.master?.alive && u.master.team === u.team) m *= 1 + RICH.cogAtk;

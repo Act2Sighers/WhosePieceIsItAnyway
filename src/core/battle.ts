@@ -1,12 +1,12 @@
 import {
-  BOARD_SIZE, COUNT_MAX, DAMAGE_SPREAD, GROWTH, MONTH, NAKI, PIECES, ROYAL_HP_BONUS, SLIDE_PER_SQUARE, START_JITTER, STIFF_PER_SQUARE, TIME_LIMIT, WAIT_FACTOR,
+  BOARD_SIZE, COUNT_MAX, DAMAGE_SPREAD, GROWTH, NAKI, PIECES, ROYAL_HP_BONUS, SLIDE_PER_SQUARE, START_JITTER, STIFF_PER_SQUARE, TIME_LIMIT, WAIT_FACTOR,
   maxHpOf, monthAt, type PieceId,
 } from './pieces';
 import { Rng } from './rng';
 import { allCells, fullBounds, inBounds as inBoard, useBounds, type Bounds } from './bounds';
 import {
   KNIGHT_JUMPS, aimLightning, flameOf, forgetModded, remainsAura, type RemainsAura, hasTech, speedFactor, attackMultiplier, blazeCells, blessCells, cutCells, gatePath, dashPath, evokeFactor, evokeTargets, foesOn, strikeLine, waveDamage, waveStreams, canAct, canBeHealed, chattyFactor, dayPhase, defOf, isEdgeCell, lunarFactor, onSunLine, forwardSign, galeCells, galeDamage, hailCells, inBounds, isCounted, isTargetable,
-  aimOnslaught, canNaki, hanOf, isBlooming, monthOf, lightningCells, lightningDamageAt, liveCogs, nakiResult, royalTrait, slideDamage,
+  aimOnslaught, bloomOf, growEvery, stiffened, canNaki, hanOf, isBlooming, monthOf, lightningCells, lightningDamageAt, liveCogs, nakiResult, royalTrait, slideDamage,
   type BoardLike,
 } from './rules';
 import { chooseAction, zombieAction } from './ai';
@@ -96,6 +96,8 @@ export class Battle implements BoardLike {
           u.mods = structuredClone(p.mods);
           u.maxHp = u.hp = this.maxHpFor(u, u.kind);
           if (this.learnedOnly && p.mods.promo) u.promoKind = u.kind;
+          // 数的超越：持ち数の成長の間隔が短くなる
+          if (p.mods.growEvery && u.growAt !== undefined) u.growAt = this.time + growEvery(u, GROWTH.every);
         }
       }
     }
@@ -154,7 +156,7 @@ export class Battle implements BoardLike {
       return;
     }
     u.count ??= start;
-    if (GROWTH.mode === 'time') u.growAt ??= this.time + GROWTH.every;
+    if (GROWTH.mode === 'time') u.growAt ??= this.time + growEvery(u, GROWTH.every);
   }
 
   /** 成長：持ち数が1増える（上限 COUNT_MAX） */
@@ -169,7 +171,7 @@ export class Battle implements BoardLike {
     for (const u of this.units) {
       if (u.count === undefined || u.growAt === undefined || !u.alive) continue;
       while (this.time >= u.growAt) {
-        u.growAt += GROWTH.every;
+        u.growAt += growEvery(u, GROWTH.every);
         this.grow(u);
       }
     }
@@ -216,12 +218,12 @@ export class Battle implements BoardLike {
     return 1 + RICH.cultivateHaste * this.fields(team);
   }
 
-  /** 移動・攻撃で法力を得る（開拓地があれば、一度に2得ることがある） */
+  /** 移動・攻撃で法力を得る（開拓地か法力循環Ⅲがあれば、一度に2得ることがある） */
   private gainRulum(u: Unit) {
     const max = rulumMax(u);
     if (!max) return;
-    const n = this.fields(u.team);
-    const amount = n > 0 && this.rng.next() < Math.min(1, RICH.cultivateRulum * n) ? 2 : 1;
+    const chance = RICH.cultivateRulum * this.fields(u.team) + (u.mods?.rulumDouble ?? 0);
+    const amount = chance > 0 && this.rng.next() < Math.min(1, chance) ? 2 : 1;
     const before = u.rulum ?? 0;
     u.rulum = Math.min(max, before + amount);
     if (u.rulum > before) this.emit({ type: 'rulum', uid: u.uid, amount: u.rulum - before, time: this.time });
@@ -235,7 +237,8 @@ export class Battle implements BoardLike {
     const gate = a.spell === 'gate' ? gatePath(this, u, a.dir!) : null;
     const dash = a.spell === 'slash' ? RICH.slashDist : a.spell === 'strike' ? RICH.strikeDist : 0;
     const moved = gate ? Math.min(gate.cells.length, RICH.gateStiffCap) : dash;
-    this.setCooldown(u, def.interval + STIFF_PER_SQUARE * moved + (sp.big ? RICH.bigSpellStiff : 0));
+    const stiff = STIFF_PER_SQUARE * moved + (sp.big ? RICH.bigSpellStiff : 0);
+    this.setCooldown(u, stiffened(u, def.interval + stiff, stiff));
     const base = { type: 'spell' as const, uid: u.uid, spell: a.spell, cost: sp.cost, time: this.time };
     switch (a.spell) {
       case 'evoke': {
@@ -299,7 +302,7 @@ export class Battle implements BoardLike {
         for (const c of area) {
           const t = this.at(c.x, c.y);
           if (!t || t.team !== u.team || !isCounted(t)) continue;
-          const amount = this.heal(t, c.d <= 1 ? RICH.blessLarge : RICH.blessMedium);
+          const amount = this.heal(t, c.d <= 1 ? RICH.blessLarge : RICH.blessMedium, u);
           u.stats.healDone += amount;
           healed.push(t.uid);
           if (amount > 0) mends.push([t, amount]);
@@ -496,7 +499,7 @@ export class Battle implements BoardLike {
     this.tiles = this.tiles.filter((t) => t !== f);
     f.src.bloomSpent = (f.src.bloomSpent ?? 0) + 1;
     if (ally) {
-      const amount = this.heal(u, RICH.flowerHeal);
+      const amount = this.heal(u, RICH.flowerHeal, f.src);
       f.src.stats.healDone += amount;
       this.emit({ type: 'flowerStep', id: f.id, uid: f.src.uid, target: u.uid, amount, heal: true, time: this.time });
       return;
@@ -529,7 +532,7 @@ export class Battle implements BoardLike {
 
   /** 駒の行動ゲージが溜まる速さの倍率 */
   actionRate(u: Unit): number {
-    const bloom = (isBlooming(u, this.time) ? 1 + MONTH.haste : 1) * speedFactor(u);
+    const bloom = (isBlooming(u, this.time) ? 1 + bloomOf(u).haste : 1) * speedFactor(u);
     if (this.rule !== 'rich') return bloom;
     let r = this.haste(u.team);
     for (const h of this.units) {
@@ -555,7 +558,7 @@ export class Battle implements BoardLike {
     const uids: number[] = [];
     for (const u of this.units) {
       if (!u.alive || u.bombAt !== undefined || monthOf(u) !== m) continue;
-      u.bloomUntil = this.time + MONTH.duration;
+      u.bloomUntil = this.time + bloomOf(u).duration;
       uids.push(u.uid);
     }
     if (uids.length) this.emit({ type: 'bloom', month: m, uids, time: this.time });
@@ -638,7 +641,7 @@ export class Battle implements BoardLike {
         if (u.lunar) r *= lunarFactor(this.units, u);
         if (u.hasteUntil !== undefined && this.time < u.hasteUntil) r *= RICH.deliveryHaste;
         if (u.evokeHasteUntil !== undefined || u.evokeSlowUntil !== undefined) r *= evokeFactor(u, this.time);
-        if (isBlooming(u, this.time)) r *= 1 + MONTH.haste;
+        if (isBlooming(u, this.time)) r *= 1 + bloomOf(u).haste;
         if (u.mods) r *= speedFactor(u);
         u.cd -= dt * r;
         if (u.cd <= 0) ready.push(u);
@@ -667,20 +670,20 @@ export class Battle implements BoardLike {
           for (const a of this.units) {
             if (a === h || a.team !== h.team || !isCounted(a) || a.hp >= a.maxHp) continue;
             if (cheb(h.x, h.y, a.x, a.y) > RICH.remainsRadius) continue;
-            const amount = this.heal(a, aura.heal);
+            const amount = this.heal(a, aura.heal, h);
             if (amount > 0) this.emit({ type: 'heal', uid: a.uid, amount, time: this.time });
           }
         }
         // 【人形教典】主人と歯車の回復
         for (const m of this.units) {
           if (!m.alive || !m.dolled || !m.cogs) continue;
-          for (const a of [m, ...m.cogs.filter((c) => c.alive && c.master === m)]) m.stats.healDone += this.heal(a, RICH.dolledRegen);
+          for (const a of [m, ...m.cogs.filter((c) => c.alive && c.master === m)]) m.stats.healDone += this.heal(a, RICH.dolledRegen, m);
         }
       }
     } else {
       for (const u of this.units) {
         if (!canAct(u)) continue;
-        u.cd -= (isBlooming(u, this.time) ? dt * (1 + MONTH.haste) : dt) * speedFactor(u);
+        u.cd -= (isBlooming(u, this.time) ? dt * (1 + bloomOf(u).haste) : dt) * speedFactor(u);
         if (u.cd <= 0) ready.push(u);
       }
     }
@@ -763,7 +766,7 @@ export class Battle implements BoardLike {
       // 【灯篭】移動・攻撃の代わりに味方を回復する
       const t = a.target;
       // 金の炎：【灯篭】の回復量が増える
-      const amount = this.heal(t, Math.round(RICH.lamplightHeal * (1 + (flameOf(u)?.gold ?? 0))));
+      const amount = this.heal(t, Math.round(RICH.lamplightHeal * (1 + (flameOf(u)?.gold ?? 0))), u);
       u.stats.healDone += amount;
       this.emit({ type: 'mend', uid: u.uid, target: t.uid, amount, time: this.time });
       this.setCooldown(u, def.interval);
@@ -806,7 +809,11 @@ export class Battle implements BoardLike {
       if (avoid) u.recentDirs = [...(u.recentDirs ?? []), [Math.sign(a.x - fx), Math.sign(a.y - fy)] as [number, number]].slice(-avoid);
       this.emit({ type: 'move', uid: u.uid, fx, fy, tx: a.x, ty: a.y, time: this.time, slide: a.slide, via: a.via, path: a.path, warp: a.warp });
       // ナーガの連続移動は動いたマス数の硬直、デーヴァの瞬間移動は行動間隔が長くなる
-      this.setCooldown(u, a.warp ? def.interval * RICH.warpFactor : def.interval + (a.slide || a.path ? STIFF_PER_SQUARE * a.dist : 0));
+      if (a.warp) this.setCooldown(u, stiffened(u, def.interval * RICH.warpFactor, def.interval * (RICH.warpFactor - 1)));
+      else {
+        const stiff = a.slide || a.path ? STIFF_PER_SQUARE * a.dist : 0;
+        this.setCooldown(u, stiffened(u, def.interval + stiff, stiff));
+      }
       this.growFruit(u, fx, fy);
       this.landOn(u);
       if (this.result) return;
@@ -869,7 +876,8 @@ export class Battle implements BoardLike {
       dmg, mode: a.mode, dist: a.dist, time: this.time, armored, guard: this.guardOf(t)?.uid, via: a.via,
       overwhelm: overwhelm || undefined, snap: a.snap || undefined,
     });
-    this.setCooldown(u, def.interval + (a.mode === 'slide' ? STIFF_PER_SQUARE * (a.dist + (a.kick?.dist ?? 0)) : 0));
+    const stiff = a.mode === 'slide' ? STIFF_PER_SQUARE * (a.dist + (a.kick?.dist ?? 0)) : 0;
+    this.setCooldown(u, stiffened(u, def.interval + stiff, stiff));
     const hp0 = t.hp;
     this.damage(u, t, dmg);
     if (this.result) return;
@@ -1037,11 +1045,11 @@ export class Battle implements BoardLike {
       u.traveled += moved;
       this.moveUnit(u, a.endX, a.endY);
     }
-    const amount = this.heal(t, RICH.deliveryHeal * (1 + RICH.deliveryPerCell * moved));
+    const amount = this.heal(t, RICH.deliveryHeal * (1 + RICH.deliveryPerCell * moved), u);
     u.stats.healDone += amount;
     t.hasteUntil = this.time + RICH.deliveryDuration;
     this.emit({ type: 'deliver', uid: u.uid, target: t.uid, fx, fy, ax: u.x, ay: u.y, amount, mode: a.mode, time: this.time });
-    this.setCooldown(u, def.interval + STIFF_PER_SQUARE * moved);
+    this.setCooldown(u, stiffened(u, def.interval + STIFF_PER_SQUARE * moved, STIFF_PER_SQUARE * moved));
     if (moved > 0) {
       this.landOn(u);
       if (this.result || !u.alive) return;
@@ -1067,7 +1075,7 @@ export class Battle implements BoardLike {
       this.damage(u, r, dmg);
       if (this.result || !u.alive) return;
     } else {
-      const amount = r.alive && r.team === u.team && canBeHealed(r) ? this.heal(r, RICH.relayHeal) : 0;
+      const amount = r.alive && r.team === u.team && canBeHealed(r) ? this.heal(r, RICH.relayHeal, u) : 0;
       u.stats.healDone += amount;
       this.emit({ type: 'relay', uid: u.uid, target: r.uid, fx, fy, rx: vx, ry: vy, tx, ty, heal: amount, time: this.time });
     }
@@ -1228,7 +1236,7 @@ export class Battle implements BoardLike {
     if (!u.alive || !isCounted(u) || u.hp >= u.maxHp) return;
     const k = this.morningOwner(u.team);
     if (!k || !this.sanctuaryAt(u.team, u.x, u.y) || !this.sanctuaryFresh(u)) return;
-    const amount = this.heal(u, u.maxHp * RICH.sanctuaryHeal);
+    const amount = this.heal(u, u.maxHp * RICH.sanctuaryHeal, k);
     if (amount <= 0) return;
     this.sanctSpent[u.team].add(u.y * BOARD_SIZE + u.x);
     this.sanctUsed.set(u.uid, dayPhase(this.time).index);
@@ -1247,14 +1255,14 @@ export class Battle implements BoardLike {
     if (!isCounted(u) || u.hp >= u.maxHp) return;
     const s = this.sunFor(u);
     if (!s) return;
-    const amount = this.heal(u, u.maxHp * RICH.sunshineRate * secs);
+    const amount = this.heal(u, u.maxHp * RICH.sunshineRate * secs, s);
     if (amount <= 0) return;
     s.stats.healDone += amount;
     const bank = s.sunshine!;
     bank.bank += amount * RICH.sunshineShare;
     const whole = Math.floor(bank.bank);
     bank.bank -= whole;
-    const self = whole > 0 ? this.heal(s, whole) : 0;
+    const self = whole > 0 ? this.heal(s, whole, s) : 0;
     this.emit({ type: 'sunshine', uid: s.uid, target: u.uid, amount, self, time: this.time });
   }
 
@@ -1290,7 +1298,7 @@ export class Battle implements BoardLike {
         if (!inBounds(x, y)) continue;
         const a = this.at(x, y);
         if (!a || a.team !== f.team || !isCounted(a) || a.hp >= a.maxHp) continue;
-        const amount = this.heal(a, RICH.fruitHeal);
+        const amount = this.heal(a, RICH.fruitHeal, f.summoner ?? f);
         (f.summoner ?? f).stats.healDone += amount;
         if (amount > 0) this.emit({ type: 'mend', uid: f.uid, target: a.uid, amount, time: this.time });
       }
@@ -1328,7 +1336,10 @@ export class Battle implements BoardLike {
   }
 
   /** HPを回復する。実際の回復量を返す */
-  private heal(u: Unit, amount: number): number {
+  /** 回復する（by：回復を起こした駒。回復力上昇で回復量が増える） */
+  private heal(u: Unit, amount: number, by?: Unit): number {
+    const pow = by?.mods?.healPow;
+    if (pow) amount *= 1 + pow;
     const a = Math.max(0, Math.min(Math.round(amount), u.maxHp - u.hp));
     u.hp += a;
     return a;
@@ -1545,7 +1556,7 @@ export class Battle implements BoardLike {
     u.awakenReadyAt = this.time + RICH.comebackRearm;
     const cells = lightningCells(u.x, u.y, dir, RICH.unleashWidth);
     this.emit({ type: 'lightning', uid: u.uid, dir, cells, time: this.time });
-    u.cd = RICH.unleashStiff;
+    u.cd = stiffened(u, RICH.unleashStiff, RICH.unleashStiff);
     u.cdTotal = u.cd;
     const ox = u.x, oy = u.y;
     const victims = cells.map(([x, y]) => this.at(x, y)).filter((e): e is Unit => !!e && e !== u && isTargetable(e));
@@ -1729,7 +1740,7 @@ export class Battle implements BoardLike {
     this.changeKind(u, to);
     // 王位を持っている歩兵は、なった先の駒の成りも使える（ストーリーモードでは、その駒種の栄誉があれば王位が無くても）
     u.promoKind = (u.isKing || !!u.mods?.honors?.includes(to)) && promotionOf(this.rule, to) ? to : null;
-    this.heal(u, u.maxHp * (u.mods?.longingHeal ?? RICH.longingHeal));
+    this.heal(u, u.maxHp * (u.mods?.longingHeal ?? RICH.longingHeal), u);
     u.skin = { image: `shogi_Hohei-Chan_Longing(${longingLook(to)})`, label: true };
     u.stats.promotedAt = this.time;
     this.emit({ type: 'promote', uid: u.uid, from, to, time: this.time, name: '憧れ' });
@@ -1844,7 +1855,7 @@ export class Battle implements BoardLike {
         if (wounded < judged.length * RICH.glowRatio) continue;
         u.awakenUsed = true;
         for (const a of team) {
-          const amount = this.heal(a, a.maxHp * RICH.glowHeal);
+          const amount = this.heal(a, a.maxHp * RICH.glowHeal, u);
           u.stats.healDone += amount;
           if (amount > 0) this.emit({ type: 'mend', uid: u.uid, target: a.uid, amount, time: this.time });
         }
@@ -2059,7 +2070,7 @@ export class Battle implements BoardLike {
     a.mods = { ...(a.mods ?? {}), hp: (a.mods?.hp ?? 0) + k, atk: (a.mods?.atk ?? 0) + k, speed: (a.mods?.speed ?? 0) + k };
     forgetModded(a);
     this.setMaxHp(a, this.maxHpFor(a, a.kind), 'add');
-    const amount = this.heal(a, a.maxHp * RICH.apostleHeal);
+    const amount = this.heal(a, a.maxHp * RICH.apostleHeal, t);
     if (amount > 0) this.emit({ type: 'heal', uid: a.uid, amount, time: this.time });
     this.announce(t, '福音', `${PIECES[a.kind].name} を使徒にした`);
   }
@@ -2107,7 +2118,7 @@ export class Battle implements BoardLike {
     if (medic) {
       for (const a of this.units) {
         if (a === b || a.team !== b.team || !isCounted(a) || cheb(b.x, b.y, a.x, a.y) > r) continue;
-        const amount = this.heal(a, a.maxHp * medic);
+        const amount = this.heal(a, a.maxHp * medic, b);
         b.stats.healDone += amount;
         if (amount > 0) this.emit({ type: 'heal', uid: a.uid, amount, time: this.time });
       }

@@ -570,8 +570,9 @@ export const NAKI = {
   /** 攻撃力の倍率の下限 */
   minFactor: 0.4,
 };
-/** 同じ色の駒の数 → 翻の増減 */
-export function nakiDelta(n: number): number {
+/** 同じ色の駒の数 → 翻の増減（table：ストーリーモードの鳴き狂い。1体から順の表で、表より多い数は最後の値） */
+export function nakiDelta(n: number, table?: readonly number[]): number {
+  if (table?.length) return n < 1 ? 0 : table[Math.min(n, table.length) - 1];
   if (n >= 4) return -1;
   if (n === 3) return 2;
   if (n === 2) return 1;

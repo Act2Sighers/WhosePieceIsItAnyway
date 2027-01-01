@@ -282,7 +282,7 @@ export const RULUM_MAX: Partial<Record<PieceId, number>> = { CP: 3, KL: 3, CA: 5
 export function rulumMax(u: Unit): number {
   const base = u.rich ? RULUM_MAX[u.kind] : undefined;
   if (!base) return 0;
-  // 法力体質（ストーリーモード）：上限は元の上限と比べて大きい方
+  // 法力循環（ストーリーモード）：上限は元の上限と比べて大きい方
   const m = Math.max(base, u.mods?.rulumMax ?? 0);
   if (u.spells?.length) return m;
   const o = u.stats.originalKind;

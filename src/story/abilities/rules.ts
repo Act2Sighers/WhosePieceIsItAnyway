@@ -91,6 +91,10 @@ export function mergeMods(a: UnitMods, b: UnitMods): UnitMods {
   if (b.remains) out.remains = { ...(out.remains ?? {}), ...b.remains };
   if (b.field) out.field = { ...(out.field ?? {}), ...b.field };
   if (b.rulumMax) out.rulumMax = Math.max(out.rulumMax ?? 0, b.rulumMax);
+  for (const k of ['stiffCut', 'healPow', 'rulumDouble'] as const) if (b[k]) out[k] = Math.max(out[k] ?? 0, b[k]!);
+  if (b.growEvery) out.growEvery = Math.min(out.growEvery ?? Infinity, b.growEvery);
+  if (b.naki) out.naki = [...b.naki];
+  if (b.bloom) out.bloom = { ...b.bloom };
   if (b.flame) {
     const f = out.flame;
     const n = b.flame;

@@ -1,7 +1,7 @@
 import type { Battle } from '../core/battle';
 import { RICH, SPELLS, promotionProgress, rulumMax, unitPromotion } from '../core/abilities';
-import { BOARD_SIZE as BOARD_N, MONTH, PIECES, TILE_COLOR_LABEL } from '../core/pieces';
-import { dayPhase, hanOf, isCounted, monthOf, isEdgeCell, lightningCells, lightningDamageAt, liveCogs, onSunLine, remainsAura, royalTrait } from '../core/rules';
+import { BOARD_SIZE as BOARD_N, PIECES, TILE_COLOR_LABEL } from '../core/pieces';
+import { bloomOf, dayPhase, hanOf, isCounted, monthOf, isEdgeCell, lightningCells, lightningDamageAt, liveCogs, onSunLine, remainsAura, royalTrait } from '../core/rules';
 import type { BattleEvent, Unit } from '../core/types';
 import { CANVAS_PX, CELL, PAD, TEAM_COLOR, TEAM_PLATE, TILE_COLOR_HEX, cellCenter, drawBoard, drawCrown, drawPiece, hpColor } from './draw';
 import { resolveSprite, shortName } from './sprites';
@@ -1876,8 +1876,8 @@ export class BattleView {
       ctx.roundRect(cx - CELL / 2 + 3, cy - CELL / 2 + 3, CELL - 6, CELL - 6, 8);
       ctx.fill();
       // 花札：月の強化を受けている間は、台座の上に桃色の光（終わり際は薄れる）
-      if (u.alive && v?.bloomT !== undefined && t >= v.bloomT && t < v.bloomT + MONTH.duration) {
-        const left = v.bloomT + MONTH.duration - t;
+      if (u.alive && v?.bloomT !== undefined && t >= v.bloomT && t < v.bloomT + bloomOf(u).duration) {
+        const left = v.bloomT + bloomOf(u).duration - t;
         const a = Math.min(1, left / 0.6, (t - v.bloomT) / 0.15) * (0.75 + 0.25 * Math.sin(t * 6));
         const g = ctx.createRadialGradient(cx, cy - 4, CELL * 0.12, cx, cy - 4, CELL * 0.5);
         g.addColorStop(0, `rgba(255,160,205,${0.55 * a})`);
@@ -1905,7 +1905,7 @@ export class BattleView {
           countPop: v?.growT !== undefined && t >= v.growT && t - v.growT < 0.35 ? 1 - (t - v.growT) / 0.35 : 0,
           han: u.alive ? hanOf(u, t) : undefined,
           month: monthOf(u),
-          bloom: u.alive && v?.bloomT !== undefined && t >= v.bloomT && t < v.bloomT + MONTH.duration,
+          bloom: u.alive && v?.bloomT !== undefined && t >= v.bloomT && t < v.bloomT + bloomOf(u).duration,
           bloomPop: v?.bloomT !== undefined && t >= v.bloomT && t - v.bloomT < 0.35 ? 1 - (t - v.bloomT) / 0.35 : 0,
           hanPop: v?.nakiT !== undefined && t >= v.nakiT && t - v.nakiT < 0.35 ? 1 - (t - v.nakiT) / 0.35 : 0,
         });

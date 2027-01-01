@@ -4,7 +4,8 @@ import { EASE_ABILITIES } from './ease';
 import { LEARN_ABILITIES } from './learn';
 import { LONGING_ABILITIES } from './longing';
 import { FLAME_ABILITIES } from './flame';
-import { RULUM_ABILITIES } from './rulum';
+import { SCHOOL_ABILITIES } from './school';
+import { BASIC_ABILITIES } from './basic';
 import { PAWN_ABILITIES } from './pawns';
 import type { AbilityDef } from './types';
 
@@ -51,8 +52,9 @@ export function abilitiesOfGroup(group: string): AbilityDef[] {
 
 registerAbilities(LEARN_ABILITIES);
 registerAbilities(DIRECTION_ABILITIES);
+registerAbilities(BASIC_ABILITIES);
 registerAbilities(EASE_ABILITIES);
 registerAbilities(LONGING_ABILITIES);
 registerAbilities(FLAME_ABILITIES);
-registerAbilities(RULUM_ABILITIES);
+registerAbilities(SCHOOL_ABILITIES);
 registerAbilities(PAWN_ABILITIES);
