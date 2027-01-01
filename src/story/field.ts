@@ -10,7 +10,7 @@
 // 区域の外側の辺には出入口を置ける。出入口は別の区域の出入口か、ステージにつながる。
 // オブジェクトが今あるか・どこにあるかは進行の状態（src/story/runtime.ts）で決まる。
 import { BOARD_N, boardGlyph, edgeCell, isSolid, type Facing, type Side, type StoryArea, type StoryData, type StoryGate, type StoryObject } from './data';
-import type { ObjectView } from './runtime';
+import { newProgress, type ObjectView, type StoryProgress } from './runtime';
 import type { StageId } from './stages';
 
 export type { Facing } from './data';
@@ -126,7 +126,15 @@ export class World {
 
   /** 「はじめから」の開始位置 */
   start(): FieldState {
-    return { ...this.data.start };
+    const s = this.data.start;
+    return { area: s.area, board: s.board, x: s.x, y: s.y, facing: s.facing };
+  }
+
+  /** 「はじめから」の進行（開始位置と、開始時の操作キャラクターの見た目） */
+  startProgress(field: FieldState = this.start(), cleared: StageId[] = [], flags: string[] = []): StoryProgress {
+    const p = newProgress(field, cleared, flags);
+    if (this.data.start.look) p.look = this.data.start.look;
+    return p;
   }
 
   /** そのマスへ進めるか（盤面の外・ぶつかるオブジェクトのあるマスは進めない） */

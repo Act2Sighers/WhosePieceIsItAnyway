@@ -8,12 +8,13 @@ import {
   type ObjectKind, type StoryArea, type StoryData, type StoryGate, type StoryObject,
 } from '../story/data';
 import { World } from '../story/field';
-import { newProgress, StoryRuntime, type StoryProgress } from '../story/runtime';
+import { StoryRuntime, type StoryProgress } from '../story/runtime';
 import { STAGES, stageTitle, type StageId } from '../story/stages';
 import { setupCanvas } from '../ui/draw';
 import { uniqueNames, uniqueSprite } from '../ui/sprites';
 import { StoryScreen } from '../ui/storyScreen';
 import { boardOrigin, edgeAt, geometry, hitTest, renderArea, type Geo, type Hit, type Selection } from './areaCanvas';
+import { PLAYER_LOOK } from '../ui/fieldView';
 import { button, el, field, fill, type Kid } from './dom';
 import { allEventIds, condEditor, countRefs, EventEditor, renameRefs, triggerSummary } from './eventEditor';
 import { newEvent, walkCommands, type ShopItem, type StoryEvent } from '../story/eventTypes';
@@ -1198,6 +1199,22 @@ export class StoryEditor {
     ];
   }
 
+  /** 開始時の操作キャラクターの見た目（空なら既定の見た目） */
+  private startLookField(): HTMLElement {
+    const look = this.data.start.look;
+    const known = !look || this.images.includes(look);
+    return el('div', {},
+      field('開始時の見た目', el('select', { onchange: (e: Event) => this.change((d) => {
+        const v = (e.target as HTMLSelectElement).value;
+        if (v) d.start.look = v;
+        else delete d.start.look;
+      }) },
+        el('option', { value: '', text: `（既定：${PLAYER_LOOK}）`, selected: !look }),
+        ...(known ? [] : [el('option', { value: look, text: `（見つからない：${look}）`, selected: true })]),
+        ...this.images.map((n) => el('option', { value: n, text: n, selected: n === look })))),
+      el('p', { class: 'ed-note', text: '「はじめから」で始めた直後の操作キャラクターの見た目です（テストプレイにも使います）。ゲーム中はイベントの処理「操作キャラクターの見た目を変える」で変えられます。' }));
+  }
+
   private cellInspector(board: string, x: number, y: number): Kid[] {
     const a = this.area();
     const st = this.data.start;
@@ -1206,7 +1223,8 @@ export class StoryEditor {
     if (isStart) {
       out.push(el('p', { class: 'ed-note', text: 'ここが「はじめから」の開始位置です。' }),
         field('開始時の向き', el('select', { onchange: (e: Event) => this.change((d) => { d.start.facing = (e.target as HTMLSelectElement).value === 'left' ? 'left' : 'right'; }) },
-          el('option', { value: 'right', text: '右', selected: st.facing === 'right' }), el('option', { value: 'left', text: '左', selected: st.facing === 'left' }))));
+          el('option', { value: 'right', text: '右', selected: st.facing === 'right' }), el('option', { value: 'left', text: '左', selected: st.facing === 'left' }))),
+        this.startLookField());
     } else {
       out.push(el('div', { class: 'ed-row' }, button('ここを開始位置にする', () => this.change((d) => { d.start = { ...d.start, area: a.id, board, x, y }; }))));
     }
@@ -1336,7 +1354,7 @@ export class StoryEditor {
           ? { area: a.id, board: s.board, x: s.x, y: s.y, facing: this.data.start.facing }
           : world.start();
         const flags = [...this.testOpts.flags].filter((f) => this.data.flags.some((x) => x.id === f));
-        const progress = newProgress(field, [...this.testOpts.cleared], flags);
+        const progress = world.startProgress(field, [...this.testOpts.cleared], flags);
         if (!world.validPosition(field, new StoryRuntime(progress))) {
           return this.alert('始められません', 'そのマスはオブジェクトで塞がれています。');
         }

@@ -194,7 +194,7 @@ export function renderArea(ctx: CanvasRenderingContext2D, g: Geo, data: StoryDat
       ctx.save();
       ctx.globalAlpha = 0.9;
       drawShadow(ctx, cx, cy, z);
-      const sp = uniqueSprite(PLAYER_LOOK);
+      const sp = (data.start.look ? uniqueSprite(data.start.look) : undefined) ?? uniqueSprite(PLAYER_LOOK);
       if (sp) drawCharacter(ctx, sp, cx, cy, z * 0.92, data.start.facing === 'left' ? -1 : 1, TEAM_COLOR[0]);
       ctx.restore();
       tag(ctx, '開始', cx, og[1] + data.start.y * z + z * 0.1, z, '#2f6fd6');

@@ -19,8 +19,9 @@ import { parseRoute, routePath, type Route } from './routes';
  *   2：イベント・出現条件・キャラクター・フラグを足した（版1はそれらが空のものとして読む）
  *   3：オブジェクトの移動ルートを足した（版2までは移動ルートが無いものとして読む）
  *   4：店を足した（版3までは店が無いものとして読む）
+ *   5：開始時の操作キャラクターの見た目を足した（版4までは既定の見た目として読む）
  */
-export const STORY_FORMAT = 4;
+export const STORY_FORMAT = 5;
 /** 盤面の一辺のマス数 */
 export const BOARD_N = 9;
 
@@ -89,6 +90,8 @@ export interface StoryStart {
   x: number;
   y: number;
   facing: Facing;
+  /** 「はじめから」の操作キャラクターの見た目（unique 画像の名前。無ければ既定の見た目） */
+  look?: string;
 }
 
 export interface StoryData {
@@ -231,7 +234,10 @@ function parseBody(r: Record<string, unknown>, fail: (msg: string) => never): St
   const st = s as Record<string, unknown>;
   return {
     format: STORY_FORMAT,
-    start: { area: st.area as string, board: st.board as string, x: st.x as number, y: st.y as number, facing: st.facing === 'left' ? 'left' : 'right' },
+    start: {
+      area: st.area as string, board: st.board as string, x: st.x as number, y: st.y as number, facing: st.facing === 'left' ? 'left' : 'right',
+      ...(typeof st.look === 'string' && st.look ? { look: st.look } : {}),
+    },
     areas,
     gates,
     characters: parseCharacters(r.characters),
